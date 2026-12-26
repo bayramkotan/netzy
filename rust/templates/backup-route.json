@@ -1,0 +1,118 @@
+{
+ "netzy": 1,
+ "name": "backup-route",
+ "devices": [
+  {
+   "name": "PC1",
+   "kind": "host",
+   "id": 1,
+   "x": 0,
+   "y": 150,
+   "config": [
+    "ip 192.168.1.10/24 192.168.1.1"
+   ]
+  },
+  {
+   "name": "R1",
+   "kind": "router",
+   "id": 2,
+   "x": 160,
+   "y": 150,
+   "config": [
+    "hostname R1",
+    "interface GigabitEthernet0/0",
+    " description LAN",
+    " ip address 192.168.1.1 255.255.255.0",
+    " no shutdown",
+    "interface GigabitEthernet0/1",
+    " description to R2",
+    " ip address 10.0.12.1 255.255.255.252",
+    " no shutdown",
+    "interface GigabitEthernet0/2",
+    " description to R3, backup",
+    " ip address 10.0.13.1 255.255.255.252",
+    " no shutdown",
+    "ip route 192.168.2.0 255.255.255.0 10.0.12.2",
+    "ip route 192.168.2.0 255.255.255.0 10.0.13.2 200",
+    "ip route 10.0.23.0 255.255.255.252 10.0.13.2"
+   ]
+  },
+  {
+   "name": "R2",
+   "kind": "router",
+   "id": 3,
+   "x": 480,
+   "y": 150,
+   "config": [
+    "hostname R2",
+    "interface GigabitEthernet0/0",
+    " description LAN",
+    " ip address 192.168.2.1 255.255.255.0",
+    " no shutdown",
+    "interface GigabitEthernet0/1",
+    " description to R1",
+    " ip address 10.0.12.2 255.255.255.252",
+    " no shutdown",
+    "interface GigabitEthernet0/2",
+    " description to R3, backup",
+    " ip address 10.0.23.1 255.255.255.252",
+    " no shutdown",
+    "ip route 192.168.1.0 255.255.255.0 10.0.12.1",
+    "ip route 192.168.1.0 255.255.255.0 10.0.23.2 200",
+    "ip route 10.0.13.0 255.255.255.252 10.0.23.2"
+   ]
+  },
+  {
+   "name": "R3",
+   "kind": "router",
+   "id": 4,
+   "x": 320,
+   "y": 0,
+   "config": [
+    "hostname R3",
+    "interface GigabitEthernet0/1",
+    " description to R1",
+    " ip address 10.0.13.2 255.255.255.252",
+    " no shutdown",
+    "interface GigabitEthernet0/2",
+    " description to R2",
+    " ip address 10.0.23.2 255.255.255.252",
+    " no shutdown",
+    "ip route 192.168.1.0 255.255.255.0 10.0.13.1",
+    "ip route 192.168.2.0 255.255.255.0 10.0.23.1"
+   ]
+  },
+  {
+   "name": "PC2",
+   "kind": "host",
+   "id": 5,
+   "x": 640,
+   "y": 150,
+   "config": [
+    "ip 192.168.2.10/24 192.168.2.1"
+   ]
+  }
+ ],
+ "links": [
+  {
+   "a": "PC1:eth0",
+   "b": "R1:g0/0"
+  },
+  {
+   "a": "R1:g0/1",
+   "b": "R2:g0/1"
+  },
+  {
+   "a": "R1:g0/2",
+   "b": "R3:g0/1"
+  },
+  {
+   "a": "R2:g0/2",
+   "b": "R3:g0/2"
+  },
+  {
+   "a": "R2:g0/0",
+   "b": "PC2:eth0"
+  }
+ ]
+}

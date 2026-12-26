@@ -1,0 +1,87 @@
+{
+ "netzy": 1,
+ "name": "l3-switch",
+ "devices": [
+  {
+   "name": "R1",
+   "kind": "router",
+   "id": 1,
+   "x": 200,
+   "y": 0,
+   "config": [
+    "hostname R1",
+    "interface GigabitEthernet0/0",
+    " description to DSW1",
+    " ip address 10.0.0.1 255.255.255.252",
+    " no shutdown",
+    "interface Loopback0",
+    " ip address 203.0.113.1 255.255.255.255",
+    "ip route 192.168.0.0 255.255.0.0 10.0.0.2"
+   ]
+  },
+  {
+   "name": "DSW1",
+   "kind": "l3switch",
+   "id": 2,
+   "x": 200,
+   "y": 140,
+   "config": [
+    "hostname DSW1",
+    "ip routing",
+    "vlan 10",
+    " name SALES",
+    "vlan 20",
+    " name IT",
+    "interface GigabitEthernet1/0/24",
+    " description to R1",
+    " no switchport",
+    " ip address 10.0.0.2 255.255.255.252",
+    "interface GigabitEthernet1/0/1",
+    " switchport mode access",
+    " switchport access vlan 10",
+    "interface GigabitEthernet1/0/2",
+    " switchport mode access",
+    " switchport access vlan 20",
+    "interface Vlan10",
+    " ip address 192.168.10.1 255.255.255.0",
+    "interface Vlan20",
+    " ip address 192.168.20.1 255.255.255.0",
+    "ip route 0.0.0.0 0.0.0.0 10.0.0.1"
+   ]
+  },
+  {
+   "name": "PC1",
+   "kind": "host",
+   "id": 3,
+   "x": 80,
+   "y": 280,
+   "config": [
+    "ip 192.168.10.10/24 192.168.10.1"
+   ]
+  },
+  {
+   "name": "PC2",
+   "kind": "host",
+   "id": 4,
+   "x": 320,
+   "y": 280,
+   "config": [
+    "ip 192.168.20.10/24 192.168.20.1"
+   ]
+  }
+ ],
+ "links": [
+  {
+   "a": "R1:g0/0",
+   "b": "DSW1:g1/0/24"
+  },
+  {
+   "a": "DSW1:g1/0/1",
+   "b": "PC1:eth0"
+  },
+  {
+   "a": "DSW1:g1/0/2",
+   "b": "PC2:eth0"
+  }
+ ]
+}

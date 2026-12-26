@@ -1,0 +1,80 @@
+{
+ "netzy": 1,
+ "name": "router-on-a-stick",
+ "devices": [
+  {
+   "name": "R1",
+   "kind": "router",
+   "id": 1,
+   "x": 200,
+   "y": 0,
+   "config": [
+    "hostname R1",
+    "interface GigabitEthernet0/0",
+    " no shutdown",
+    "interface GigabitEthernet0/0.10",
+    " encapsulation dot1Q 10",
+    " ip address 192.168.10.1 255.255.255.0",
+    "interface GigabitEthernet0/0.20",
+    " encapsulation dot1Q 20",
+    " ip address 192.168.20.1 255.255.255.0"
+   ]
+  },
+  {
+   "name": "SW1",
+   "kind": "switch",
+   "id": 2,
+   "x": 200,
+   "y": 140,
+   "config": [
+    "hostname SW1",
+    "vlan 10",
+    " name SALES",
+    "vlan 20",
+    " name IT",
+    "interface GigabitEthernet0/1",
+    " switchport mode access",
+    " switchport access vlan 10",
+    "interface GigabitEthernet0/2",
+    " switchport mode access",
+    " switchport access vlan 20",
+    "interface GigabitEthernet0/24",
+    " switchport mode trunk"
+   ]
+  },
+  {
+   "name": "PC1",
+   "kind": "host",
+   "id": 3,
+   "x": 80,
+   "y": 280,
+   "config": [
+    "ip 192.168.10.10/24 192.168.10.1"
+   ]
+  },
+  {
+   "name": "PC2",
+   "kind": "host",
+   "id": 4,
+   "x": 320,
+   "y": 280,
+   "config": [
+    "ip 192.168.20.10/24 192.168.20.1"
+   ]
+  }
+ ],
+ "links": [
+  {
+   "a": "R1:g0/0",
+   "b": "SW1:g0/24"
+  },
+  {
+   "a": "SW1:g0/1",
+   "b": "PC1:eth0"
+  },
+  {
+   "a": "SW1:g0/2",
+   "b": "PC2:eth0"
+  }
+ ]
+}

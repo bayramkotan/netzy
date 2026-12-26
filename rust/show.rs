@@ -1,0 +1,551 @@
+//! What a Cisco device prints: `show` commands, configuration text and the help words.
+use crate::ios::Reply;
+use crate::model::*;
+use crate::net::*;
+
+fn ok(out: String) -> Reply {
+    Reply { out, ..Default::default() }
+}
+
+/// `compact` leaves out ports nobody touched and says `no shutdown` where it matters,
+/// so the text rebuilds the device exactly. Otherwise the text is what the device would print.
+pub fn config(d: &Device, compact: bool) -> Vec<String> {
+    let mut t = vec![format!("hostname {}", d.hostname), "!".to_string()];
+    if !d.domain_lookup {
+        t.push("no ip domain-lookup".into());
+    }
+    if d.kind == Kind::L3Switch && d.ip_routing {
+        t.push("ip routing".into());
+    }
+    if !d.domain_lookup || (d.kind == Kind::L3Switch && d.ip_routing) {
+        t.push("!".into());
+    }
+    for (v, name) in d.vlans.iter().filter(|v| *v.0 != 1) {
+        t.push(format!("vlan {v}"));
+        if *name != format!("VLAN{v:04}") {
+            t.push(format!(" name {name}"));
+        }
+        t.push("!".into());
+    }
+    for i in d.ordered() {
+        let lines = iface_config(d, i);
+        let f = &d.ifaces[i];
+        let off = f.shutdown;
+        let rest = off as u8;
+        let touched = match (d.kind, f.kind) {
+            (Kind::Router, PortKind::Physical) => !off || lines.len() as u8 > 2 + rest,
+            (_, PortKind::Physical) => lines.len() > 2,
+            (_, PortKind::Svi(1)) => !off || lines.len() as u8 > 3 + rest,
+            _ => true,
+        };
+        if !compact || touched {
+            t.extend(lines);
+            if compact && !off && (d.kind == Kind::Router && f.kind == PortKind::Physical || f.kind == PortKind::Svi(1)) {
+                let end = t.len() - 1;
+                t.insert(end, " no shutdown".into());
+            }
+        }
+    }
+    if let Some(g) = d.gateway {
+        t.push(format!("ip default-gateway {g}"));
+    }
+    for r in &d.routes {
+        let mut l = format!("ip route {} {}", r.net.ip, r.net.mask());
+        if let Some(o) = &r.out {
+            l += &format!(" {o}");
+        }
+        if let Some(v) = r.via {
+            l += &format!(" {v}");
+        }
+        if r.distance != 1 {
+            l += &format!(" {}", r.distance);
+        }
+        if !r.name.is_empty() {
+            l += &format!(" name {}", r.name);
+        }
+        t.push(l);
+    }
+    if d.gateway.is_some() || !d.routes.is_empty() {
+        t.push("!".into());
+    }
+    if !d.banner.is_empty() {
+        t.extend(format!("banner motd ^C{}^C", d.banner).split('\n').map(String::from));
+        t.push("!".into());
+    }
+    t
+}
+
+pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
+    let f = &d.ifaces[i];
+    let mut t = vec![format!("interface {}", f.name)];
+    let mut p = |s: String| t.push(format!(" {s}"));
+    if !f.desc.is_empty() {
+        p(format!("description {}", f.desc));
+    }
+    if let Some((v, native)) = f.tag {
+        p(format!("encapsulation dot1Q {v}{}", if native { " native" } else { "" }));
+    }
+    if f.kind == PortKind::Physical && d.kind.switches() {
+        if f.mode == Mode::Routed {
+            p("no switchport".into());
+        } else {
+            if f.access != 1 {
+                p(format!("switchport access vlan {}", f.access));
+            }
+            if f.native != 1 {
+                p(format!("switchport trunk native vlan {}", f.native));
+            }
+            if f.allowed != Vlans::all() {
+                p(format!("switchport trunk allowed vlan {}", f.allowed));
+            }
+            match f.mode {
+                Mode::Access => p("switchport mode access".into()),
+                Mode::Trunk => p("switchport mode trunk".into()),
+                Mode::Desirable => p("switchport mode dynamic desirable".into()),
+                _ => {}
+            }
+            if !f.negotiate {
+                p("switchport nonegotiate".into());
+            }
+        }
+    }
+    if !d.is_switchport(i) {
+        if f.ips.is_empty() {
+            p("no ip address".into());
+        }
+        // Secondary addresses come first in the text of a real device; order does not matter to it, but to us it does.
+        for (k, n) in f.ips.iter().enumerate() {
+            p(format!("ip address {} {}{}", n.ip, n.mask(), if k > 0 { " secondary" } else { "" }));
+        }
+    }
+    if f.speed != "auto" {
+        p(format!("speed {}", f.speed));
+    }
+    if f.duplex != "auto" {
+        p(format!("duplex {}", f.duplex));
+    }
+    if f.shutdown {
+        p("shutdown".into());
+    }
+    t.push("!".into());
+    t
+}
+
+pub fn running(d: &Device) -> String {
+    let body = config(d, false).join("\n");
+    format!("Building configuration...\n\nCurrent configuration : {} bytes\n!\n{body}\nend", body.len() + 6)
+}
+
+fn pad_mode(s: &str) -> String {
+    match s {
+        "full" => "Full".into(),
+        "half" => "Half".into(),
+        _ => "Auto".into(),
+    }
+}
+
+fn span(us: u64) -> String {
+    let s = us / 1_000_000;
+    format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
+
+fn mask_name(v: u16) -> String {
+    if v == 0 { "all".into() } else { v.to_string() }
+}
+
+impl Lab {
+    /// "up", "down" or "administratively down".
+    pub fn status(&self, d: usize, i: usize) -> &'static str {
+        if self.devices[d].ifaces[i].shutdown {
+            "administratively down"
+        } else if self.up(d, i) {
+            "up"
+        } else {
+            "down"
+        }
+    }
+
+    pub(crate) fn ios_show(&self, d: usize, id: &str, a: &[String]) -> Reply {
+        let dev = &self.devices[d];
+        let one = |n: Option<&String>| -> Result<Vec<usize>, Reply> {
+            match n {
+                None => Ok(dev.ordered()),
+                Some(n) => dev.iface(n).map(|i| vec![i]).ok_or_else(|| Reply {
+                    out: "% Interface does not exist".into(),
+                    error: Some("rejected"),
+                    closed: false,
+                }),
+            }
+        };
+        let mut t: Vec<String> = vec![];
+        match id {
+            "sh-ver" => {
+                let what = match dev.kind {
+                    Kind::Router => "router",
+                    Kind::Switch => "layer 2 switch",
+                    _ => "layer 3 switch",
+                };
+                t.push(format!("netzy {} simulated {what}, Cisco IOS command dialect", env!("CARGO_PKG_VERSION")));
+                t.push("This is not Cisco software.".into());
+                t.push(String::new());
+                t.push(format!("{} uptime is {}", dev.hostname, span(self.now - dev.booted)));
+                t.push(format!("{} Gigabit Ethernet interfaces", dev.ports));
+                t.push(format!("Base ethernet MAC address: {}", dev.base_mac()));
+            }
+            "sh-clock" => t.push(format!("*{}.{:03} UTC, simulated time since the lab started", span(self.now), self.now / 1000 % 1000)),
+            "sh-arp" => {
+                t.push("Protocol  Address          Age (min)  Hardware Addr   Type   Interface".into());
+                let mut rows = vec![];
+                for (i, f) in dev.ifaces.iter().enumerate().filter(|(i, f)| self.up(d, *i) && f.kind != PortKind::Loopback) {
+                    rows.extend(f.ips.iter().map(|n| (n.ip, "-".to_string(), f.mac, i)));
+                }
+                rows.extend(dev.arp.iter().map(|(ip, l)| (*ip, ((self.now - l.at) / 60_000_000).to_string(), l.mac, l.iface)));
+                rows.sort_by_key(|r| r.0);
+                for (ip, age, mac, i) in rows {
+                    t.push(format!("Internet  {:<15} {age:>8}   {}  ARPA   {}", ip.to_string(), mac.dotted(), dev.ifaces[i].name));
+                }
+            }
+            "sh-cdp" => {
+                t.push("Capability Codes: R - Router, S - Switch\n".into());
+                t.push("Device ID        Local Intrfce     Holdtme    Capability  Platform  Port ID".into());
+                let mut n = 0;
+                for i in (0..dev.ports).filter(|&i| self.up(d, i)) {
+                    let Some((pd, pi, _)) = dev.ifaces[i].peer else { continue };
+                    let p = &self.devices[pd];
+                    let cap = match p.kind {
+                        Kind::Router => "R",
+                        Kind::Switch => "S",
+                        Kind::L3Switch => "R S",
+                        Kind::Host => continue,
+                    };
+                    let sp = |n: &str| Device::short(n).replacen("Gi", "Gig ", 1);
+                    t.push(format!("{:<17}{:<18}{:<14}{:<9}{:<10}{}", p.hostname, sp(&dev.ifaces[i].name), 180, cap, "netzy", sp(&p.ifaces[pi].name)));
+                    n += 1;
+                }
+                t.push(format!("\nTotal cdp entries displayed : {n}"));
+            }
+            "sh-int" => {
+                let list = match one(a.first()) {
+                    Ok(l) => l,
+                    Err(r) => return r,
+                };
+                for i in list {
+                    let f = &dev.ifaces[i];
+                    let up = self.up(d, i);
+                    let line = if up { "up (connected)" } else if self.status(d, i) == "down" { "down (notconnect)" } else { "down (disabled)" };
+                    let line = if dev.is_switchport(i) { line } else if up { "up" } else { "down" };
+                    t.push(format!("{} is {}, line protocol is {line}", f.name, self.status(d, i)));
+                    let hw = match f.kind {
+                        PortKind::Physical => "Gigabit Ethernet",
+                        PortKind::Sub { .. } => "Gigabit Ethernet",
+                        PortKind::Svi(_) => "EtherSVI",
+                        PortKind::Loopback => "Loopback",
+                    };
+                    if f.kind == PortKind::Loopback {
+                        t.push("  Hardware is Loopback".into());
+                    } else {
+                        t.push(format!("  Hardware is {hw}, address is {} (bia {})", f.mac.dotted(), f.mac.dotted()));
+                    }
+                    if !f.desc.is_empty() {
+                        t.push(format!("  Description: {}", f.desc));
+                    }
+                    if let Some(n) = f.ips.first() {
+                        t.push(format!("  Internet address is {n}"));
+                    }
+                    let (bw, delay) = if f.kind == PortKind::Loopback { (8_000_000, 5000) } else { (1_000_000, 10) };
+                    t.push(format!("  MTU 1500 bytes, BW {bw} Kbit/sec, DLY {delay} usec,"));
+                    if let Some((v, _)) = f.tag {
+                        t.push(format!("  Encapsulation 802.1Q Virtual LAN, Vlan ID  {v}."));
+                    } else {
+                        t.push(format!("  Encapsulation {}", if f.kind == PortKind::Loopback { "LOOPBACK" } else { "ARPA" }));
+                    }
+                    if f.kind == PortKind::Physical {
+                        t.push(format!("  {}-duplex, {}", pad_mode(&f.duplex), if f.speed == "auto" { "Auto-speed".into() } else { format!("{}Mb/s", f.speed) }));
+                        t.push(format!("     {} packets input, {} bytes", f.count.rx, f.count.rx_bytes));
+                        t.push(format!("     {} packets output, {} bytes", f.count.tx, f.count.tx_bytes));
+                    }
+                }
+            }
+            "sh-int-desc" => {
+                t.push("Interface                      Status         Protocol Description".into());
+                for i in dev.ordered() {
+                    let s = if self.status(d, i).starts_with("admin") { "admin down" } else { self.status(d, i) };
+                    let p = if self.up(d, i) { "up" } else { "down" };
+                    t.push(format!("{:<31}{s:<15}{p:<9}{}", Device::short(&dev.ifaces[i].name), dev.ifaces[i].desc).trim_end().into());
+                }
+            }
+            "sh-int-status" => {
+                t.push("\nPort      Name               Status       Vlan       Duplex  Speed Type".into());
+                for i in 0..dev.ports {
+                    let f = &dev.ifaces[i];
+                    let s = match self.status(d, i) {
+                        "up" => "connected",
+                        "down" => "notconnect",
+                        _ => "disabled",
+                    };
+                    let v = match f.mode {
+                        Mode::Routed => "routed".into(),
+                        _ if self.trunking(d, i) => "trunk".into(),
+                        _ => f.access.to_string(),
+                    };
+                    let auto = |s: &str, on: &str| if s == "auto" && self.up(d, i) { on.to_string() } else { s.to_string() };
+                    let name: String = f.desc.chars().take(18).collect();
+                    t.push(format!("{:<10}{name:<19}{s:<13}{v:<11}{:>6}  {:>5} 10/100/1000BaseTX", Device::short(&f.name), auto(&f.duplex, "a-full"), auto(&f.speed, "a-1000")));
+                }
+            }
+            "sh-int-trunk" => {
+                let list: Vec<usize> = (0..dev.ports).filter(|&i| dev.is_switchport(i) && self.up(d, i) && self.trunking(d, i)).collect();
+                if list.is_empty() {
+                    return ok(String::new());
+                }
+                t.push("\nPort        Mode             Encapsulation  Status        Native vlan".into());
+                for &i in &list {
+                    let f = &dev.ifaces[i];
+                    let m = match f.mode {
+                        Mode::Trunk => "on",
+                        Mode::Auto => "auto",
+                        _ => "desirable",
+                    };
+                    t.push(format!("{:<12}{m:<17}{:<15}{:<14}{}", Device::short(&f.name), "802.1q", "trunking", f.native));
+                }
+                t.push("\nPort        Vlans allowed on trunk".into());
+                for &i in &list {
+                    t.push(format!("{:<12}{}", Device::short(&dev.ifaces[i].name), dev.ifaces[i].allowed));
+                }
+                t.push("\nPort        Vlans allowed and active in management domain".into());
+                for &i in &list {
+                    let mut v = Vlans::none();
+                    dev.vlans.keys().filter(|n| dev.ifaces[i].allowed.has(**n)).for_each(|n| v.set(*n, true));
+                    t.push(format!("{:<12}{v}", Device::short(&dev.ifaces[i].name)));
+                }
+            }
+            "sh-int-sw" => {
+                let list = match one(a.first()) {
+                    Ok(l) => l,
+                    Err(r) => return r,
+                };
+                for i in list.into_iter().filter(|&i| dev.ifaces[i].kind == PortKind::Physical) {
+                    let f = &dev.ifaces[i];
+                    let on = dev.is_switchport(i);
+                    t.push(format!("Name: {}", Device::short(&f.name)));
+                    t.push(format!("Switchport: {}", if on { "Enabled" } else { "Disabled" }));
+                    if on {
+                        let m = match f.mode {
+                            Mode::Access => "static access",
+                            Mode::Trunk => "trunk",
+                            Mode::Desirable => "dynamic desirable",
+                            _ => "dynamic auto",
+                        };
+                        let vname = |v: u16| dev.vlans.get(&v).cloned().unwrap_or("Inactive".into());
+                        let trunk = self.trunking(d, i);
+                        t.push(format!("Administrative Mode: {m}"));
+                        t.push(format!("Operational Mode: {}", if !self.up(d, i) { "down" } else if trunk { "trunk" } else { "static access" }));
+                        t.push("Administrative Trunking Encapsulation: dot1q".into());
+                        t.push(format!("Negotiation of Trunking: {}", if f.negotiate && f.mode != Mode::Access { "On" } else { "Off" }));
+                        t.push(format!("Access Mode VLAN: {} ({})", f.access, vname(f.access)));
+                        t.push(format!("Trunking Native Mode VLAN: {} ({})", f.native, vname(f.native)));
+                        t.push(format!("Trunking VLANs Enabled: {}", if f.allowed == Vlans::all() { "ALL".into() } else { f.allowed.to_string() }));
+                    }
+                    t.push(String::new());
+                }
+            }
+            "sh-ip-brief" => {
+                t.push("Interface              IP-Address      OK? Method Status                Protocol".into());
+                for i in dev.ordered() {
+                    let f = &dev.ifaces[i];
+                    let ip = f.ips.first().map(|n| n.ip.to_string());
+                    t.push(format!(
+                        "{:<23}{:<16}YES {:<7}{:<22}{}",
+                        f.name,
+                        ip.clone().unwrap_or("unassigned".into()),
+                        if ip.is_some() { "manual" } else { "unset" },
+                        self.status(d, i),
+                        if self.up(d, i) { "up" } else { "down" }
+                    ));
+                }
+            }
+            "sh-route" | "sh-route-s" | "sh-route-c" => {
+                if !dev.routes_packets() {
+                    t.push(match dev.gateway {
+                        Some(g) => format!("Default gateway is {g}\n"),
+                        None => "Default gateway is not set\n".into(),
+                    });
+                    t.push("Host               Gateway           Last Use    Total Uses  Interface\nICMP redirect cache is empty".into());
+                    return ok(t.join("\n"));
+                }
+                self.route_table(d, id, &mut t);
+            }
+            "sh-route-to" => {
+                let dst: Ip = a[0].parse().unwrap_or(Ip::UNSPECIFIED);
+                let table = self.table(d);
+                let best = table.iter().filter(|r| r.net.len > 0 && r.net.contains(dst)).map(|r| r.net).max_by_key(|n| n.len);
+                let Some(net) = best else {
+                    return ok("% Network not in table".into());
+                };
+                t.push(format!("Routing entry for {net}"));
+                for (k, r) in table.iter().filter(|r| r.net == net).enumerate() {
+                    if k == 0 {
+                        let how = if r.code == 'S' { "static" } else { "connected" };
+                        t.push(format!("  Known via \"{how}\", distance {}, metric 0{}", r.distance, if r.code == 'S' { "" } else { " (connected, via interface)" }));
+                        t.push("  Routing Descriptor Blocks:".into());
+                    }
+                    let to = match (r.via, &r.out) {
+                        (Some(v), Some(o)) => format!("{v}, via {o}"),
+                        (Some(v), None) => v.to_string(),
+                        (None, o) => format!("directly connected, via {}", o.as_deref().unwrap_or("")),
+                    };
+                    t.push(format!("  {} {to}", if k == 0 { "*" } else { " " }));
+                    t.push("      Route metric is 0, traffic share count is 1".into());
+                }
+            }
+            "sh-mac" | "sh-mac-vlan" | "sh-mac-if" => {
+                t.push("          Mac Address Table\n-------------------------------------------\n".into());
+                t.push("Vlan    Mac Address       Type        Ports\n----    -----------       --------    -----".into());
+                let mut n = 0;
+                for ((v, mac), l) in &dev.macs {
+                    let skip = id == "sh-mac-vlan" && v.to_string() != a[0] || id == "sh-mac-if" && dev.ifaces[l.iface].name != a[0];
+                    if !skip && self.now - l.at < crate::sim::MAC_AGE && self.up(d, l.iface) {
+                        t.push(format!("{:>4}    {}    DYNAMIC     {}", mask_name(*v), mac.dotted(), Device::short(&dev.ifaces[l.iface].name)));
+                        n += 1;
+                    }
+                }
+                t.push(format!("Total Mac Addresses for this criterion: {n}"));
+            }
+            "sh-vlan" | "sh-vlan-id" => {
+                let want: Option<u16> = a.first().and_then(|v| v.parse().ok());
+                if want.is_some_and(|v| !dev.vlans.contains_key(&v)) {
+                    return ok(format!("VLAN id {} not found in current VLAN database", a[0]));
+                }
+                t.push("\nVLAN Name                             Status    Ports".into());
+                t.push("---- -------------------------------- --------- -------------------------------".into());
+                for (v, name) in dev.vlans.iter().filter(|x| want.is_none_or(|w| w == *x.0)) {
+                    let ports: Vec<String> = (0..dev.ports)
+                        .filter(|&i| {
+                            let trunk = self.trunking(d, i);
+                            let here = if want.is_some() { self.carries(d, i, *v) } else { !trunk && dev.ifaces[i].access == *v };
+                            dev.is_switchport(i) && here
+                        })
+                        .map(|i| Device::short(&dev.ifaces[i].name))
+                        .collect();
+                    let mut rows = ports.chunks(4).map(|c| c.join(", "));
+                    t.push(format!("{v:<5}{name:<33}{:<10}{}", "active", rows.next().unwrap_or_default()).trim_end().into());
+                    t.extend(rows.map(|r| format!("{:48}{r}", "")));
+                }
+                if want.is_none() {
+                    for (v, n) in [(1002, "fddi-default"), (1003, "token-ring-default"), (1004, "fddinet-default"), (1005, "trnet-default")] {
+                        t.push(format!("{v:<5}{n:<33}act/unsup"));
+                    }
+                }
+            }
+            _ => return Reply { out: crate::ios::NOT_YET.into(), error: Some("unsupported"), closed: false },
+        }
+        ok(t.join("\n"))
+    }
+
+    fn route_table(&self, d: usize, id: &str, t: &mut Vec<String>) {
+        let all = self.table(d);
+        t.push(
+            "Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP\n       D - EIGRP, O - OSPF, IA - OSPF inter area, i - IS-IS\n       * - candidate default, + - replicated route\n"
+                .into(),
+        );
+        let gw = all.iter().find(|r| r.net.len == 0);
+        t.push(match gw {
+            Some(Route { via: Some(v), .. }) => format!("Gateway of last resort is {v} to network 0.0.0.0\n"),
+            Some(_) => "Gateway of last resort is 0.0.0.0 to network 0.0.0.0\n".into(),
+            None => "Gateway of last resort is not set\n".into(),
+        });
+        // Networks are grouped under their class, as IOS does.
+        let class = |ip: Ip| Net::new(ip, match ip.octets()[0] { 0..=127 => 8, 128..=191 => 16, _ => 24 });
+        let shown: Vec<&Route> = all
+            .iter()
+            .filter(|r| match id {
+                "sh-route-s" => r.code == 'S',
+                "sh-route-c" => r.code != 'S',
+                _ => true,
+            })
+            .collect();
+        let mut k = 0;
+        while k < shown.len() {
+            let c = class(shown[k].net.ip);
+            let major = Net::new(c.network(), c.len);
+            let mut group: Vec<&Route> = shown[k..].iter().copied().take_while(|r| r.net.len > 0 && major.contains(r.net.ip) && r.net.len >= major.len).collect();
+            if group.is_empty() {
+                group.push(shown[k]);
+            }
+            k += group.len();
+            let mut nets: Vec<Net> = group.iter().map(|r| r.net).collect();
+            nets.dedup();
+            let mut lens: Vec<u8> = nets.iter().map(|n| n.len).collect();
+            lens.sort();
+            lens.dedup();
+            let sub = nets.iter().any(|n| n.len > major.len) && nets[0].len > 0;
+            let s = |n: usize| if n == 1 { "" } else { "s" };
+            if sub && lens.len() > 1 {
+                t.push(format!("      {major} is variably subnetted, {} subnet{}, {} masks", nets.len(), s(nets.len()), lens.len()));
+            } else if sub {
+                t.push(format!("      {}/{} is subnetted, {} subnet{}", major.ip, lens[0], nets.len(), s(nets.len())));
+            }
+            let mut before = None;
+            for r in group {
+                let star = if r.net.len == 0 { "*" } else { " " };
+                let name = if sub && lens.len() == 1 { r.net.ip.to_string() } else { r.net.to_string() };
+                let tail = match (r.via, &r.out, r.code) {
+                    (_, Some(o), 'C' | 'L') => format!("is directly connected, {o}"),
+                    (None, Some(o), _) => format!("is directly connected, {o}"),
+                    (Some(v), Some(o), _) => format!("[{}/0] via {v}, {o}", r.distance),
+                    (Some(v), None, _) => format!("[{}/0] via {v}", r.distance),
+                    _ => String::new(),
+                };
+                if before == Some((r.net, r.code)) {
+                    t.push(format!("{:9}{:width$} {tail}", "", "", width = name.len()));
+                } else {
+                    t.push(format!("{}{star}      {name} {tail}", r.code));
+                }
+                before = Some((r.net, r.code));
+            }
+        }
+    }
+}
+
+/// Words explained by `?`. The longest matching end of the command line wins.
+static HELP: &[(&str, &str)] = &[
+    ("<cr>", ""), ("enable", "Turn on privileged commands"), ("disable", "Turn off privileged commands"),
+    ("exit", "Exit from the current mode"), ("logout", "Exit from the EXEC"), ("end", "Exit from configure mode"),
+    ("configure", "Enter configuration mode"), ("configure terminal", "Configure from the terminal"),
+    ("ping", "Send echo messages"), ("traceroute", "Trace route to destination"), ("WORD", "Word"), ("LINE", "Text to the end of the line"),
+    ("write", "Write running configuration to memory"), ("memory", "Write to NV memory"), ("write erase", "Erase NV memory"),
+    ("copy", "Copy from one file to another"), ("running-config", "Current operating configuration"), ("startup-config", "Contents of startup configuration"),
+    ("erase", "Erase a filesystem"), ("reload", "Halt and perform a cold restart"), ("clear", "Reset functions"),
+    ("arp-cache", "Clear the entire ARP cache"), ("mac", "MAC information"), ("address-table", "MAC address table"), ("dynamic", "Learned entries"),
+    ("counters", "Clear counters on all interfaces"), ("terminal", "Set terminal line parameters"), ("length", "Set number of lines on a screen"),
+    ("width", "Set width of the display terminal"), ("monitor", "Copy messages to the current terminal"), ("show", "Show running system information"),
+    ("version", "System hardware and software status"), ("clock", "Display the simulated clock"), ("history", "Display the session command history"),
+    ("arp", "ARP table"), ("ip", "IP information"), ("cdp", "CDP information"), ("neighbors", "Neighboring devices"),
+    ("interface", "Select an interface"), ("interfaces", "Interface status and configuration"), ("description", "Interface specific description"),
+    ("status", "Show interface line status"), ("trunk", "Trunking information"), ("switchport", "Switching mode characteristics"),
+    ("brief", "Brief summary"), ("ip route", "Static routes and the routing table"), ("static", "Static routes"), ("connected", "Connected networks"),
+    ("vlan", "VLAN commands"), ("id", "VLAN by its number"), ("do", "Run an EXEC command from here"), ("hostname", "Set the network name of the system"),
+    ("no", "Negate a command or set its defaults"), ("range", "Several interfaces at once"), ("default", "Set a command to its defaults"),
+    ("banner", "Define a login banner"), ("motd", "Message of the day"), ("domain-lookup", "IP domain name system hostname translation"),
+    ("domain", "IP DNS resolver"), ("lookup", "Hostname translation"), ("routing", "Enable IP routing"),
+    ("default-gateway", "Default gateway while IP routing is off"), ("route", "Establish static routes"), ("name", "A name for this entry"),
+    ("shutdown", "Shutdown the selected interface"), ("address", "Set the IP address of an interface"), ("secondary", "One more address in this interface"),
+    ("speed", "Configure speed"), ("duplex", "Configure duplex"), ("auto", "Negotiate automatically"), ("full", "Force full duplex"), ("half", "Force half duplex"),
+    ("encapsulation", "Set encapsulation type"), ("dot1Q", "IEEE 802.1Q Virtual LAN"), ("dot1q", "IEEE 802.1Q trunking"), ("native", "The VLAN without a tag"),
+    ("mode", "Set trunking mode of the interface"), ("access", "Set access mode characteristics"), ("dynamic auto", "A trunk only if the other end asks for it"),
+    ("desirable", "Ask the other end for a trunk"), ("nonegotiate", "Do not negotiate trunking"), ("allowed", "VLANs that may use this trunk"),
+    ("add", "Add VLANs to the current list"), ("remove", "Remove VLANs from the current list"), ("except", "All VLANs except the following"),
+    ("all", "All VLANs"), ("none", "No VLANs"), ("A.B.C.D", "IP address"), ("VLANS", "VLAN numbers, for example 10,20-25"),
+    ("GigabitEthernet", "GigabitEthernet IEEE 802.3z"), ("Loopback", "Loopback interface"), ("Null", "Null interface"), ("Vlan", "Switch virtual interface"),
+    ("ip route A.B.C.D", "Destination prefix mask"), ("<1-255>", "Distance metric for this route"), ("<1-4094>", "VLAN number"),
+    ("<0-512>", "Number of lines or characters, 0 for no limit"), ("<10-1000>", "10, 100 or 1000 Mbps"),
+];
+
+pub fn help_text(line: &str, word: &str) -> &'static str {
+    let full = format!("{} {word}", line.trim_end());
+    HELP.iter()
+        .filter(|(k, _)| *k == word || full.to_lowercase().ends_with(&format!(" {}", k.to_lowercase())))
+        .max_by_key(|(k, _)| k.len())
+        .map(|(_, v)| *v)
+        .unwrap_or("")
+}

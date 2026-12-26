@@ -1,0 +1,106 @@
+{
+ "netzy": 1,
+ "name": "two-routers",
+ "devices": [
+  {
+   "name": "PC1",
+   "kind": "host",
+   "id": 1,
+   "x": 0,
+   "y": 0,
+   "config": [
+    "ip 192.168.1.10/24 192.168.1.1"
+   ]
+  },
+  {
+   "name": "SW1",
+   "kind": "switch",
+   "id": 2,
+   "x": 150,
+   "y": 0,
+   "config": [
+    "hostname SW1"
+   ]
+  },
+  {
+   "name": "R1",
+   "kind": "router",
+   "id": 3,
+   "x": 300,
+   "y": 0,
+   "config": [
+    "hostname R1",
+    "interface GigabitEthernet0/0",
+    " description LAN",
+    " ip address 192.168.1.1 255.255.255.0",
+    " no shutdown",
+    "interface GigabitEthernet0/1",
+    " description to R2",
+    " ip address 10.0.0.1 255.255.255.252",
+    " no shutdown",
+    "ip route 192.168.2.0 255.255.255.0 10.0.0.2"
+   ]
+  },
+  {
+   "name": "R2",
+   "kind": "router",
+   "id": 4,
+   "x": 450,
+   "y": 0,
+   "config": [
+    "hostname R2",
+    "interface GigabitEthernet0/0",
+    " description LAN",
+    " ip address 192.168.2.1 255.255.255.0",
+    " no shutdown",
+    "interface GigabitEthernet0/1",
+    " description to R1",
+    " ip address 10.0.0.2 255.255.255.252",
+    " no shutdown",
+    "ip route 192.168.1.0 255.255.255.0 10.0.0.1"
+   ]
+  },
+  {
+   "name": "SW2",
+   "kind": "switch",
+   "id": 5,
+   "x": 600,
+   "y": 0,
+   "config": [
+    "hostname SW2"
+   ]
+  },
+  {
+   "name": "PC2",
+   "kind": "host",
+   "id": 6,
+   "x": 750,
+   "y": 0,
+   "config": [
+    "ip 192.168.2.10/24 192.168.2.1"
+   ]
+  }
+ ],
+ "links": [
+  {
+   "a": "PC1:eth0",
+   "b": "SW1:g0/1"
+  },
+  {
+   "a": "SW1:g0/24",
+   "b": "R1:g0/0"
+  },
+  {
+   "a": "R1:g0/1",
+   "b": "R2:g0/1"
+  },
+  {
+   "a": "R2:g0/0",
+   "b": "SW2:g0/24"
+  },
+  {
+   "a": "SW2:g0/1",
+   "b": "PC2:eth0"
+  }
+ ]
+}

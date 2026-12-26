@@ -1,0 +1,834 @@
+//! The command line `netzy` / `nz`.
+use crate::api::{commands, Engine, TEMPLATES};
+use crate::edit::{self, Assist, Key, Line};
+use crate::host::ms;
+use crate::model::*;
+use serde_json::{json, Value};
+
+/// What the command line needs from the computer it runs on.
+pub trait Host {
+    fn read(&mut self, path: &str) -> Result<String, String>;
+    fn write(&mut self, path: &str, text: &str) -> Result<(), String>;
+    fn exists(&mut self, path: &str) -> bool;
+    fn print(&mut self, text: &str);
+    fn error(&mut self, text: &str);
+    fn line(&mut self) -> Option<String>;
+    fn tty(&mut self) -> bool;
+    fn color(&mut self) -> bool;
+    fn columns(&mut self) -> usize;
+    fn raw(&mut self, on: bool);
+    fn key(&mut self) -> Option<Key>;
+}
+
+pub use crate::edit::Key as TerminalKey;
+
+const FILE: &str = "lab.netzy.json";
+
+/// name, arguments, explanation
+const COMMANDS: &[(&str, &str, &str)] = &[
+    ("new", "[TEMPLATE]", "start a lab in this folder, empty or from a template"),
+    ("templates", "", "ready-made labs"),
+    ("show", "[DEVICE]", "devices, addresses and cables; or everything about one device"),
+    ("add", "KIND NAME... [--ports N]", "add devices: router, switch, l3switch or host"),
+    ("remove", "NAME...", "remove devices"),
+    ("rename", "OLD NEW", "rename a device"),
+    ("link", "A[:PORT] B[:PORT] [--latency MS]", "connect a cable; without a port, the first free one"),
+    ("unlink", "A:PORT", "pull a cable"),
+    ("power", "NAME on|off", "switch a device on or off"),
+    ("console", "DEVICE", "sit down at a device: Tab, ? and history work"),
+    ("run", "DEVICE COMMAND...", "run commands on a device; short: nz R1 \"show ip route\""),
+    ("ping", "FROM TO [--count N] [--size N]", "TO is an address or a device"),
+    ("traceroute", "FROM TO", "the routers on the way"),
+    ("trace", "FROM TO [--cold] [--all]", "follow one packet through every device; --cold: before anybody has learned an address"),
+    ("config", "DEVICE", "print the configuration"),
+    ("load", "DEVICE FILE [--replace]", "type a configuration file into a device (- reads standard input)"),
+    ("export", "[FOLDER]", "write the configuration of every device to a file"),
+    ("commands", "KIND", "device commands this version knows"),
+    ("shell", "", "stay in the lab and leave out the nz"),
+    ("rpc", "", "one JSON request per line in, one answer per line out, for programs"),
+    ("version", "", "print the version"),
+    ("help", "[COMMAND]", "this text"),
+];
+
+struct Args {
+    words: Vec<String>,
+    json: bool,
+    replace: bool,
+    all: bool,
+    cold: bool,
+    force: bool,
+    help: bool,
+    file: Option<String>,
+    ports: Option<u64>,
+    count: Option<u64>,
+    size: Option<u64>,
+    latency: Option<f64>,
+}
+
+fn parse(list: &[String]) -> Result<Args, String> {
+    let mut a = Args { words: vec![], json: false, replace: false, all: false, cold: false, force: false, help: false, file: None, ports: None, count: None, size: None, latency: None };
+    let mut i = 0;
+    let mut plain = false;
+    while i < list.len() {
+        let w = &list[i];
+        i += 1;
+        if plain || !w.starts_with('-') || w == "-" {
+            a.words.push(w.clone());
+            continue;
+        }
+        let (k, inline) = match w.split_once('=') {
+            Some((k, v)) if k.starts_with("--") => (k, Some(v.to_string())),
+            _ => (w.as_str(), None),
+        };
+        let mut value = || -> Result<String, String> {
+            if let Some(v) = &inline {
+                return Ok(v.clone());
+            }
+            i += 1;
+            list.get(i - 1).cloned().ok_or(format!("{k} needs a value"))
+        };
+        fn num<T: std::str::FromStr>(k: &str, v: String) -> Result<T, String> {
+            v.parse().map_err(|_| format!("{k}: {v} is not a number"))
+        }
+        match k {
+            "--" => plain = true,
+            "--json" => a.json = true,
+            "--replace" => a.replace = true,
+            "--all" => a.all = true,
+            "--cold" => a.cold = true,
+            "--force" => a.force = true,
+            "-h" | "--help" => a.help = true,
+            "-V" | "--version" => a.words.insert(0, "version".into()),
+            "-f" | "--file" => a.file = Some(value()?),
+            "--ports" => a.ports = Some(num(k, value()?)?),
+            "-n" | "--count" => a.count = Some(num(k, value()?)?),
+            "--size" => a.size = Some(num(k, value()?)?),
+            "--latency" => a.latency = Some(num(k, value()?)?),
+            _ => return Err(format!("unknown option {k}")),
+        }
+    }
+    Ok(a)
+}
+
+struct App<'h> {
+    h: &'h mut dyn Host,
+    file: String,
+    e: Option<Engine>,
+    /// The lab as it is in the file.
+    saved: String,
+    color: bool,
+}
+
+pub fn run(list: &[String], h: &mut dyn Host) -> i32 {
+    let a = match parse(list) {
+        Ok(a) => a,
+        Err(e) => {
+            h.error(&format!("nz: {e}"));
+            return 2;
+        }
+    };
+    let color = h.color();
+    let mut app = App { h, file: a.file.clone().unwrap_or(FILE.into()), e: None, saved: String::new(), color };
+    let r = app.command(&a, false).and_then(|c| app.save().map(|_| c));
+    match r {
+        Ok(c) => c,
+        Err(e) => {
+            if a.json {
+                app.h.print(&format!("{}\n", json!({"ok": false, "error": e})));
+            } else {
+                app.h.error(&format!("nz: {e}"));
+            }
+            1
+        }
+    }
+}
+
+type Out = Result<i32, String>;
+
+impl App<'_> {
+    fn say(&mut self, t: &str) {
+        self.h.print(t);
+        self.h.print("\n");
+    }
+
+    fn paint(&self, code: &str, t: &str) -> String {
+        if self.color { format!("\x1b[{code}m{t}\x1b[0m") } else { t.into() }
+    }
+
+    fn lab(&mut self) -> Result<&mut Engine, String> {
+        if self.e.is_none() {
+            if !self.h.exists(&self.file) {
+                return Err(format!("there is no {} here; \"nz new\" starts a lab, \"nz new two-routers\" a ready-made one", self.file));
+            }
+            let text = self.h.read(&self.file)?;
+            let v: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", self.file))?;
+            let (e, notes) = Engine::load(&v).map_err(|e| format!("{}: {e}", self.file))?;
+            for n in notes {
+                self.h.error(&format!("nz: {} line {}: {}: {}", n["device"].as_str().unwrap_or(""), n["line"], n["text"].as_str().unwrap_or(""), n["message"].as_str().unwrap_or("")));
+            }
+            self.saved = layout(&e.dump());
+            self.e = Some(e);
+        }
+        Ok(self.e.as_mut().unwrap())
+    }
+
+    fn save(&mut self) -> Result<(), String> {
+        let Some(e) = &self.e else { return Ok(()) };
+        let t = layout(&e.dump());
+        if t != self.saved {
+            self.h.write(&self.file, &t)?;
+            self.saved = t;
+        }
+        Ok(())
+    }
+
+    fn call(&mut self, q: Value) -> Result<Value, String> {
+        let mut r = self.lab()?.call(&q);
+        if r["ok"] == true { Ok(r["result"].take()) } else { Err(r["error"].as_str().unwrap_or("").into()) }
+    }
+
+    fn command(&mut self, a: &Args, shell: bool) -> Out {
+        let Some(first) = a.words.first() else {
+            self.help(None);
+            return Ok(0);
+        };
+        let w: Vec<&str> = a.words[1..].iter().map(String::as_str).collect();
+        let mut names = COMMANDS.iter().map(|c| c.0);
+        let name = names.find(|n| n == first);
+        if a.help {
+            self.help(name);
+            return Ok(0);
+        }
+        let Some(name) = name else {
+            // nz R1 "show ip route"
+            if shell || self.h.exists(&self.file) {
+                if let Ok(d) = self.lab()?.lab.find(first) {
+                    return if w.is_empty() { self.console(d) } else if shell { self.run(d, &[w.join(" ").as_str()], a.json) } else { self.run(d, &w, a.json) };
+                }
+            }
+            return Err(format!("{first} is neither a command nor a device of this lab; \"nz help\" lists the commands"));
+        };
+        let usage = || format!("usage: nz {name} {}", COMMANDS.iter().find(|c| c.0 == name).unwrap().1);
+        let mut result = json!(null);
+        match (name, w.as_slice()) {
+            ("help", w) => self.help(w.first().copied()),
+            ("version", _) => self.say(&format!("netzy {}", env!("CARGO_PKG_VERSION"))),
+            ("templates", _) => {
+                result = json!(TEMPLATES.iter().map(|t| json!({"name": t.0, "about": t.1})).collect::<Vec<_>>());
+                if !a.json {
+                    for t in TEMPLATES {
+                        let n = self.paint("1", &format!("{:<20}", t.0));
+                        self.say(&format!("{n}{}", t.1));
+                    }
+                }
+            }
+            ("new", w) if w.len() < 2 => {
+                if self.h.exists(&self.file) && !a.force {
+                    return Err(format!("{} already exists; --force replaces it, -f NAME uses another file", self.file));
+                }
+                let e = match w.first() {
+                    Some(t) => Engine::template(t)?,
+                    None => Engine::new("lab"),
+                };
+                self.e = Some(e);
+                self.saved.clear();
+                self.save()?;
+                if !a.json {
+                    self.say(&format!("{} is ready. {}", self.file.clone(), if w.is_empty() { "Next: nz add router R1" } else { "Next: nz show" }));
+                }
+            }
+            ("show", []) => {
+                result = self.call(json!({"op": "state"}))?;
+                if !a.json {
+                    self.overview(&result);
+                }
+            }
+            ("show", [d]) => {
+                result = self.call(json!({"op": "state", "device": d}))?;
+                if !a.json {
+                    self.detail(&result);
+                }
+            }
+            ("add", [kind, names @ ..]) if !names.is_empty() => {
+                for n in names {
+                    self.call(json!({"op": "add", "kind": kind, "name": n, "ports": a.ports}))?;
+                }
+            }
+            ("remove", names) if !names.is_empty() => {
+                for n in names {
+                    self.lab()?.lab.find(n)?;
+                }
+                for n in names {
+                    self.call(json!({"op": "remove", "device": n}))?;
+                }
+            }
+            ("rename", [old, new]) => {
+                self.call(json!({"op": "rename", "device": old, "name": new}))?;
+            }
+            ("link", [x, y]) => {
+                let mut q = json!({"op": "link", "a": x, "b": y});
+                if let Some(l) = a.latency {
+                    q["latency_ms"] = json!(l);
+                }
+                result = self.call(q)?;
+                if !a.json {
+                    let state = if result["up"] == true { "up" } else { "down: a port is shut down" };
+                    self.say(&format!("{} to {}, {state}", short(&result["a"]), short(&result["b"])));
+                }
+            }
+            ("unlink", [x]) if x.contains(':') => {
+                self.call(json!({"op": "unlink", "a": x}))?;
+            }
+            ("power", [d, s @ ("on" | "off")]) => {
+                self.call(json!({"op": "power", "device": d, "on": *s == "on"}))?;
+            }
+            ("console", [d]) => {
+                let d = self.lab()?.lab.find(d)?;
+                return self.console(d);
+            }
+            ("run", [d, lines @ ..]) if !lines.is_empty() => {
+                let d = self.lab()?.lab.find(d)?;
+                return self.run(d, lines, a.json);
+            }
+            ("ping", [x, y]) => {
+                let mut q = json!({"op": "ping", "from": x, "to": y, "count": a.count.unwrap_or(5)});
+                if let Some(s) = a.size {
+                    q["size"] = json!(s);
+                }
+                result = self.call(q)?;
+                let good = result["received"].as_u64().unwrap_or(0);
+                if a.json {
+                    self.json(&result);
+                } else {
+                    self.ping(x, &result);
+                }
+                return Ok((good == 0) as i32);
+            }
+            ("traceroute", [x, y]) => {
+                result = self.call(json!({"op": "traceroute", "from": x, "to": y}))?;
+                let end = result["reached"] == true;
+                if a.json {
+                    self.json(&result);
+                } else {
+                    self.hops(x, &result);
+                }
+                return Ok(!end as i32);
+            }
+            ("trace", [x, y]) => {
+                if !a.cold {
+                    // Every router on the way loses a packet while it asks for a MAC address.
+                    for _ in 0..30 {
+                        if self.call(json!({"op": "ping", "from": x, "to": y, "count": 1}))?["probes"][0]["result"] != "timeout" {
+                            break;
+                        }
+                    }
+                }
+                result = self.call(json!({"op": "ping", "from": x, "to": y, "count": 1, "trace": true}))?;
+                let good = result["received"] == 1;
+                if a.json {
+                    self.json(&result);
+                } else {
+                    self.steps(x, &result, a.all);
+                }
+                return Ok(!good as i32);
+            }
+            ("config", [d]) => {
+                result = self.call(json!({"op": "config", "device": d, "compact": true}))?;
+                if !a.json {
+                    self.say(result.as_str().unwrap_or(""));
+                }
+            }
+            ("load", [d, path]) => {
+                self.lab()?.lab.find(d)?;
+                let text = self.h.read(path)?;
+                result = self.call(json!({"op": "configure", "device": d, "text": text, "replace": a.replace}))?;
+                let bad = result["problems"].as_array().cloned().unwrap_or_default();
+                if a.json {
+                    self.json(&result);
+                } else {
+                    for p in &bad {
+                        let at = self.paint("33", &format!("line {:<4}", p["line"].to_string()));
+                        self.say(&format!("{at} {}\n          {}", p["text"].as_str().unwrap_or(""), p["message"].as_str().unwrap_or("")));
+                    }
+                    let n = bad.len();
+                    self.say(&if n == 0 { "loaded".to_string() } else { format!("loaded, except {n} line{}", if n == 1 { "" } else { "s" }) });
+                }
+                return Ok(!bad.is_empty() as i32);
+            }
+            ("export", w) if w.len() < 2 => {
+                let dir = w.first().copied().unwrap_or("configs").trim_end_matches('/').to_string();
+                let names: Vec<String> = self.lab()?.lab.devices.iter().map(|d| d.name.clone()).collect();
+                let mut files = vec![];
+                for n in names {
+                    let t = self.call(json!({"op": "config", "device": n, "compact": true}))?;
+                    let path = format!("{dir}/{n}.cfg");
+                    self.h.write(&path, &format!("{}\n", t.as_str().unwrap_or("")))?;
+                    if !a.json {
+                        self.say(&path);
+                    }
+                    files.push(path);
+                }
+                result = json!(files);
+            }
+            ("commands", [k]) => {
+                let kind = Kind::parse(k).ok_or("the kind is router, switch, l3switch or host")?;
+                let list = commands(kind);
+                if !a.json {
+                    let mut mode = String::new();
+                    for c in &list {
+                        let m = c["mode"].as_str().unwrap_or("");
+                        if m != mode {
+                            let t = self.paint("1", &format!("{}{m}", if mode.is_empty() { "" } else { "\n" }));
+                            self.say(&t);
+                            mode = m.into();
+                        }
+                        self.say(&format!("  {:<56}{}", c["command"].as_str().unwrap_or(""), c["about"].as_str().unwrap_or("")).trim_end());
+                    }
+                }
+                result = json!(list);
+            }
+            ("shell", []) if !shell => return self.shell(),
+            ("rpc", []) if !shell => return self.rpc(),
+            _ => return Err(usage()),
+        }
+        if a.json && name != "version" && name != "help" {
+            self.json(&result);
+        }
+        Ok(0)
+    }
+
+    fn json(&mut self, v: &Value) {
+        let t = serde_json::to_string_pretty(v).unwrap_or_default();
+        self.say(&t);
+    }
+
+    fn help(&mut self, one: Option<&str>) {
+        if let Some(c) = one.and_then(|n| COMMANDS.iter().find(|c| c.0 == n)) {
+            self.say(&format!("nz {} {}\n  {}", c.0, c.1, c.2));
+            return;
+        }
+        let head = self.paint("1", "netzy");
+        self.say(&format!("{head} {}: build a network, type device commands, follow every packet\n", env!("CARGO_PKG_VERSION")));
+        for (n, args, about) in COMMANDS {
+            let left = format!("nz {n} {args}");
+            let left = format!("  {:<42}", left.trim_end());
+            self.say(&format!("{}{about}", self.paint("36", &left)));
+        }
+        self.say(&format!("\nThe lab is the file {FILE} in this folder; -f NAME uses another one.\n--json prints results for programs. netzy and nz are the same command."));
+    }
+
+    // ---- output for people ----
+
+    fn table(&mut self, head: &[&str], rows: &[Vec<String>]) {
+        let mut wide: Vec<usize> = head.iter().map(|h| h.chars().count()).collect();
+        for r in rows {
+            for (i, c) in r.iter().enumerate() {
+                wide[i] = wide[i].max(c.chars().count());
+            }
+        }
+        let line = |cells: Vec<&str>| -> String {
+            cells.iter().zip(&wide).map(|(c, w)| format!("{c}{}", " ".repeat(w - c.chars().count() + 2))).collect::<String>().trim_end().to_string()
+        };
+        let h = self.paint("2", &line(head.to_vec()));
+        self.say(&h);
+        for r in rows {
+            let l = line(r.iter().map(String::as_str).collect());
+            self.say(&l);
+        }
+    }
+
+    fn overview(&mut self, v: &Value) {
+        let list = |k: &str| v[k].as_array().cloned().unwrap_or_default();
+        let devices = list("devices");
+        if devices.is_empty() {
+            return self.say("The lab is empty. nz add router R1");
+        }
+        let rows: Vec<Vec<String>> = devices
+            .iter()
+            .map(|d| {
+                let addr: Vec<String> = d["interfaces"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|i| i["addresses"].as_array().cloned().unwrap_or_default().into_iter().map(move |a| format!("{} {}{}", i["short"].as_str().unwrap_or(""), a.as_str().unwrap_or(""), if i["up"] == true { "" } else { " (down)" })))
+                    .collect();
+                let kind = d["kind"].as_str().unwrap_or("");
+                vec![d["name"].as_str().unwrap_or("").into(), if d["power"] == true { kind.into() } else { format!("{kind}, off") }, addr.join(", ")]
+            })
+            .collect();
+        self.table(&["DEVICE", "KIND", "ADDRESSES"], &rows);
+        let rows: Vec<Vec<String>> = list("links")
+            .iter()
+            .map(|l| vec![short(&l["a"]), short(&l["b"]), if l["up"] == true { "up".into() } else { "down".into() }, format!("{} ms", num(&l["latency_ms"]))])
+            .collect();
+        if !rows.is_empty() {
+            self.say("");
+            self.table(&["CABLE FROM", "TO", "STATE", "DELAY"], &rows);
+        }
+    }
+
+    fn detail(&mut self, d: &Value) {
+        let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+        let t = self.paint("1", &s(&d["name"]));
+        self.say(&format!("{t}  {}{}\n", s(&d["kind"]), if d["power"] == true { "" } else { ", off" }));
+        let list = |k: &str| d[k].as_array().cloned().unwrap_or_default();
+        let rows: Vec<Vec<String>> = list("interfaces")
+            .iter()
+            .filter(|i| !i["peer"].is_null() || i["addresses"].as_array().is_some_and(|a| !a.is_empty()))
+            .map(|i| {
+                let addr: Vec<String> = i["addresses"].as_array().into_iter().flatten().map(&s).collect();
+                let sw = &i["switchport"];
+                let vlan = if sw.is_null() {
+                    i["dot1q"]["vlan"].as_u64().map(|v| v.to_string()).unwrap_or_default()
+                } else if sw["trunk"] == true {
+                    format!("trunk {}", s(&sw["allowed"]))
+                } else {
+                    sw["vlan"].to_string()
+                };
+                vec![s(&i["short"]), s(&i["status"]), addr.join(" "), vlan, short(&i["peer"])]
+            })
+            .collect();
+        self.table(&["PORT", "STATE", "ADDRESS", "VLAN", "CABLE TO"], &rows);
+        let rows: Vec<Vec<String>> = list("routes").iter().filter(|r| r["code"] != "L").map(|r| {
+            let how = if r["code"] == "C" { "connected".into() } else { r["via"].as_str().map(|v| format!("via {v}")).unwrap_or_default() };
+            vec![s(&r["network"]), how, Device::short(&s(&r["interface"]))]
+        }).collect();
+        if !rows.is_empty() {
+            self.say("");
+            self.table(&["ROUTE", "", "PORT"], &rows);
+        }
+    }
+
+    fn storm(&mut self, r: &Value) {
+        if r["storm"] == true {
+            let t = self.paint("31", "broadcast storm: the switches form a loop, and this version has no spanning tree. Pull one cable of the loop.");
+            self.say(&t);
+        }
+    }
+
+    fn ping(&mut self, from: &str, r: &Value) {
+        self.say(&format!("{from} to {}", r["to"].as_str().unwrap_or("")));
+        for (n, p) in r["probes"].as_array().into_iter().flatten().enumerate() {
+            let t = match p["result"].as_str().unwrap_or("") {
+                "reply" => self.paint("32", &format!("reply in {} ms", num(&p["ms"]))),
+                "timeout" => self.paint("31", "no answer"),
+                "no-route" => self.paint("31", &format!("{from} has no route there")),
+                "unreachable" => self.paint("31", &format!("{} says: unreachable", p["from"].as_str().unwrap_or(""))),
+                _ => self.paint("31", &format!("{} says: TTL ran out", p["from"].as_str().unwrap_or(""))),
+            };
+            self.say(&format!("  {:<3} {t}", n + 1));
+        }
+        self.say(&format!("{} of {} answered", r["received"], r["sent"]));
+        let late = |i: usize| r["probes"][i]["result"].as_str();
+        if late(0) == Some("timeout") && r["received"].as_u64() > Some(0) {
+            let t = self.paint("2", "The first packets are lost while routers ask for MAC addresses (ARP), as on real devices.");
+            self.say(&t);
+        }
+        self.storm(r);
+    }
+
+    fn hops(&mut self, from: &str, r: &Value) {
+        self.say(&format!("{from} to {}", r["to"].as_str().unwrap_or("")));
+        for (n, h) in r["hops"].as_array().into_iter().flatten().enumerate() {
+            let h = h.as_array().cloned().unwrap_or_default();
+            let who = h.iter().find_map(|p| p["from"].as_str()).unwrap_or("no answer").to_string();
+            let times: Vec<String> = h.iter().map(|p| if p["from"].is_null() { "*".into() } else { format!("{} ms", num(&p["ms"])) }).collect();
+            self.say(&format!("  {:<3} {who:<16} {}", n + 1, times.join("  ")));
+        }
+        if r["reached"] != true {
+            self.say("not reached");
+        }
+        self.storm(r);
+    }
+
+    fn steps(&mut self, from: &str, r: &Value, all: bool) {
+        let events = r["events"].as_array().cloned().unwrap_or_default();
+        let start = events.first().map(|e| e["time_us"].as_u64().unwrap_or(0)).unwrap_or(0);
+        let kinds: Vec<(String, bool)> = self.lab().map(|e| e.lab.devices.iter().map(|d| (d.name.clone(), d.kind.switches())).collect()).unwrap_or_default();
+        self.say(&format!("{from} to {}\n", r["to"].as_str().unwrap_or("")));
+        let mut shown = 0;
+        for e in &events {
+            let (k, dev) = (e["kind"].as_str().unwrap_or(""), e["device"].as_str().unwrap_or(""));
+            let switch = kinds.iter().any(|(n, s)| n == dev && *s);
+            // A switch already says what it does with a frame, and every sent frame arrives.
+            if !all && (k == "receive" || k == "deliver" && switch || switch && k == "send") {
+                continue;
+            }
+            shown += 1;
+            if shown > 400 && !all {
+                self.say("  ... (--all shows everything)");
+                break;
+            }
+            let port = Device::short(e["interface"].as_str().unwrap_or(""));
+            let text = e["text"].as_str().unwrap_or("");
+            let vlan = e["frame"]["vlan"].as_u64().filter(|_| k == "send").map(|v| format!("  [VLAN {v}]")).unwrap_or_default();
+            let proto = if k == "send" { format!("{} ", e["frame"]["protocol"].as_str().unwrap_or("").to_uppercase()) } else { String::new() };
+            let color = match k {
+                "drop" | "storm" | "conflict" => "31",
+                "route" => "35",
+                "learn" | "arp" => "2",
+                "deliver" => "32",
+                _ => "36",
+            };
+            let at = ms(e["time_us"].as_u64().unwrap_or(0) - start);
+            let k = self.paint(color, &format!("{k:<8}"));
+            self.say(&format!("{at:>8} ms  {dev:<10} {port:<11} {k} {proto}{text}{vlan}"));
+        }
+        let p = &r["probes"][0];
+        let end = match p["result"].as_str().unwrap_or("") {
+            "reply" => self.paint("32", &format!("answered in {} ms", num(&p["ms"]))),
+            "unreachable" => self.paint("31", &format!("{} says: unreachable", p["from"].as_str().unwrap_or(""))),
+            "no-route" => self.paint("31", "no route"),
+            _ => self.paint("31", "no answer"),
+        };
+        self.say(&format!("\n{end}"));
+        self.storm(r);
+    }
+
+    // ---- device sessions ----
+
+    fn run(&mut self, d: usize, lines: &[&str], as_json: bool) -> Out {
+        let e = self.lab()?;
+        if e.lab.devices[d].kind != Kind::Host {
+            e.exec(d, "run", "enable");
+        }
+        let mut all = vec![];
+        let mut bad = false;
+        for l in lines.iter().flat_map(|l| l.split('\n')) {
+            let e = self.lab()?;
+            let p = e.prompt(d, "run");
+            let r = e.exec(d, "run", l);
+            bad |= !r["error"].is_null();
+            if as_json {
+                let mut r = r;
+                r["command"] = json!(l);
+                all.push(r);
+                continue;
+            }
+            self.say(&format!("{p}{l}"));
+            let out = r["output"].as_str().unwrap_or("").to_string();
+            if !out.is_empty() {
+                self.say(&out);
+            }
+            if r["closed"] == true {
+                break;
+            }
+        }
+        if as_json {
+            self.json(&json!(all));
+        }
+        Ok(bad as i32)
+    }
+
+    fn console(&mut self, d: usize) -> Out {
+        let e = self.lab()?;
+        let dev = &e.lab.devices[d];
+        if !dev.on {
+            return Err(format!("{} is switched off; nz power {} on", dev.name, dev.name));
+        }
+        let (host, banner) = (dev.kind == Kind::Host, dev.banner.clone());
+        if self.h.tty() {
+            self.say(&self.paint("2", if host { "help lists the commands, exit leaves" } else { "Tab completes, ? helps, exit from the first prompt leaves" }));
+        }
+        if !banner.is_empty() {
+            self.say(&format!("\n{banner}\n"));
+        }
+        let mut past: Vec<String> = vec![];
+        loop {
+            let p = self.lab()?.prompt(d, "console");
+            let e = self.e.as_mut().unwrap();
+            let got = edit::read(self.h, &p, &past, &mut Device_(e, d));
+            let (line, finish) = match got {
+                Line::Text(l) => (l, false),
+                Line::Finish(l) => (l, true),
+                Line::Cancel => continue,
+                Line::End => return Ok(0),
+            };
+            // `?` in a line that was piped in
+            if let Some(q) = line.strip_suffix('?').filter(|_| !host && !self.h.tty()) {
+                let t = self.lab()?.help(d, "console", q);
+                self.say(&t);
+                continue;
+            }
+            if !line.trim().is_empty() && past.last() != Some(&line) {
+                past.push(line.clone());
+            }
+            let mut r = self.lab()?.exec(d, "console", &line);
+            if finish && p.contains("(config") {
+                self.print_reply(&r);
+                r = self.lab()?.exec(d, "console", "end");
+            }
+            self.print_reply(&r);
+            self.save()?;
+            if r["closed"] == true {
+                return Ok(0);
+            }
+        }
+    }
+
+    fn print_reply(&mut self, r: &Value) {
+        let out = r["output"].as_str().unwrap_or("").to_string();
+        if !out.is_empty() {
+            self.say(&out);
+        }
+        for l in r["log"].as_array().cloned().unwrap_or_default() {
+            let t = self.paint("2", &format!("*{}", l.as_str().unwrap_or("")));
+            self.say(&t);
+        }
+    }
+
+    fn shell(&mut self) -> Out {
+        self.lab()?;
+        if self.h.tty() {
+            let t = self.paint("2", "Commands without nz, for example: show, ping PC1 PC2, R1. exit leaves");
+            self.say(&t);
+        }
+        let mut past: Vec<String> = vec![];
+        let mut code = 0;
+        loop {
+            let names: Vec<String> = self.lab()?.lab.devices.iter().map(|d| d.name.clone()).collect();
+            let line = match edit::read(self.h, "netzy> ", &past, &mut Shell_(names)) {
+                Line::Text(l) | Line::Finish(l) => l,
+                Line::Cancel => continue,
+                Line::End => return Ok(code),
+            };
+            let words = split(&line);
+            if words.is_empty() {
+                continue;
+            }
+            if past.last() != Some(&line) {
+                past.push(line.clone());
+            }
+            if matches!(words[0].as_str(), "exit" | "quit") {
+                return Ok(code);
+            }
+            let words: Vec<String> = if words[0] == "nz" { words[1..].to_vec() } else { words };
+            // Device commands may contain anything that looks like an option.
+            let device = self.lab()?.lab.find(words.first().map(String::as_str).unwrap_or("")).ok().filter(|_| words.len() > 1);
+            let r = match device {
+                Some(d) if !COMMANDS.iter().any(|c| c.0 == words[0]) => {
+                    let rest = line.trim_start().trim_start_matches("nz ").trim_start()[words[0].len()..].trim().to_string();
+                    self.run(d, &[&rest], false)
+                }
+                _ => parse(&words).and_then(|a| self.command(&a, true)),
+            };
+            code = match r.and_then(|c| self.save().map(|_| c)) {
+                Ok(c) => c,
+                Err(e) => {
+                    let t = self.paint("31", &e);
+                    self.say(&t);
+                    1
+                }
+            };
+        }
+    }
+
+    fn rpc(&mut self) -> Out {
+        if self.h.exists(&self.file) {
+            self.lab()?;
+        }
+        while let Some(l) = self.h.line() {
+            if l.trim().is_empty() {
+                continue;
+            }
+            let v: Value = serde_json::from_str(&l).unwrap_or(json!(null));
+            // "save" writes the file; nothing else does, so a program decides when.
+            if v["op"] == "save" {
+                let t = layout(&self.e.get_or_insert_with(Engine::default).dump());
+                let file = v["file"].as_str().map(String::from).unwrap_or(self.file.clone());
+                let r = self.h.write(&file, &t);
+                self.say(&match r {
+                    Ok(()) => json!({"ok": true, "result": file}).to_string(),
+                    Err(e) => json!({"ok": false, "error": e}).to_string(),
+                });
+                continue;
+            }
+            let mut r = self.e.get_or_insert_with(Engine::default).call_text(&l);
+            if let Some(id) = v.get("id") {
+                let mut x: Value = serde_json::from_str(&r).unwrap_or(json!(null));
+                x["id"] = id.clone();
+                r = x.to_string();
+            }
+            self.say(&r);
+        }
+        self.e = None;
+        Ok(0)
+    }
+}
+
+struct Device_<'a>(&'a mut Engine, usize);
+impl Assist for Device_<'_> {
+    fn help(&mut self, line: &str) -> Option<String> {
+        Some(self.0.help(self.1, "console", line))
+    }
+    fn complete(&mut self, line: &str) -> Option<String> {
+        self.0.complete(self.1, "console", line)
+    }
+}
+
+struct Shell_(Vec<String>);
+impl Assist for Shell_ {
+    fn help(&mut self, _: &str) -> Option<String> {
+        Some(COMMANDS.iter().filter(|c| !matches!(c.0, "shell" | "rpc")).map(|c| format!("  {:<42}{}", format!("{} {}", c.0, c.1), c.2)).collect::<Vec<_>>().join("\n"))
+    }
+    fn complete(&mut self, line: &str) -> Option<String> {
+        let last = line.rsplit(' ').next()?;
+        if last.is_empty() {
+            return None;
+        }
+        let first = !line.trim_start().contains(' ');
+        let names = self.0.iter().map(String::as_str);
+        let hits: Vec<&str> = names.chain(COMMANDS.iter().map(|c| c.0).filter(|_| first)).filter(|n| n.to_lowercase().starts_with(&last.to_lowercase())).collect();
+        let head = &line[..line.len() - last.len()];
+        if let [one] = hits.as_slice() {
+            return Some(format!("{head}{one} "));
+        }
+        // Several fit: as far as they agree.
+        let first = hits.first()?;
+        let same = (0..=first.len()).rev().find(|&n| hits.iter().all(|h| h.get(..n) == first.get(..n)))?;
+        (same > last.len()).then(|| format!("{head}{}", &first[..same]))
+    }
+}
+
+/// Words of a shell line; quotes keep spaces.
+fn split(line: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let (mut quote, mut open) = (None, false);
+    for c in line.chars() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                if !open {
+                    out.push(String::new());
+                    open = true;
+                }
+            }
+            (None, c) if c.is_whitespace() => open = false,
+            (_, c) => {
+                if !open {
+                    out.push(String::new());
+                    open = true;
+                }
+                out.last_mut().unwrap().push(c);
+            }
+        }
+    }
+    out
+}
+
+fn num(v: &Value) -> String {
+    ms((v.as_f64().unwrap_or(0.0) * 1000.0).round() as u64)
+}
+
+fn short(v: &Value) -> String {
+    match v.as_str().and_then(|s| s.split_once(':')) {
+        Some((d, p)) => format!("{d}:{}", Device::short(p)),
+        None => String::new(),
+    }
+}
+
+/// The lab file: one line per cable and per configuration line, so that Git shows what changed.
+fn layout(v: &Value) -> String {
+    format!("{}\n", serde_json::to_string_pretty(v).unwrap_or_default())
+}

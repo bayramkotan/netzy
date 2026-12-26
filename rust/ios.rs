@@ -1,0 +1,1007 @@
+//! The Cisco IOS dialect: modes, commands, messages and configuration text.
+use crate::grammar::*;
+use crate::model::*;
+use crate::net::*;
+use crate::sim::*;
+use crate::show;
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum At {
+    User,
+    Priv,
+    Config,
+    /// Interface names; several with `interface range`.
+    If(Vec<String>),
+    Vlan(Vec<u16>),
+    /// A section that is not simulated yet: its lines are reported, not applied.
+    Skip(&'static str),
+}
+
+#[derive(Clone)]
+pub struct Session {
+    pub at: At,
+    pub history: Vec<String>,
+    banner: Option<(char, String)>,
+}
+
+impl Default for Session {
+    fn default() -> Session {
+        Session { at: At::User, history: vec![], banner: None }
+    }
+}
+
+impl Session {
+    pub fn config() -> Session {
+        Session { at: At::Config, ..Default::default() }
+    }
+}
+
+#[derive(Default, Debug)]
+pub struct Reply {
+    pub out: String,
+    /// invalid, incomplete, ambiguous, unsupported or rejected.
+    pub error: Option<&'static str>,
+    pub closed: bool,
+}
+
+fn ok(out: impl Into<String>) -> Reply {
+    Reply { out: out.into(), ..Default::default() }
+}
+fn err(kind: &'static str, out: impl Into<String>) -> Reply {
+    Reply { out: out.into(), error: Some(kind), closed: false }
+}
+fn rejected(out: impl Into<String>) -> Reply {
+    err("rejected", out)
+}
+
+macro_rules! table {
+    ($($m:literal $o:literal $p:literal $i:literal)*) => { &[$(Cmd { modes: $m, only: $o, pat: $p, id: $i }),*] };
+}
+
+// Modes: U user, P privileged, C global, I interface, V vlan.
+// Devices: r router, s switch, l layer 3 switch.
+pub static CMDS: &[Cmd] = table! {
+    "U" "" "enable" "enable"
+    "P" "" "disable" "disable"
+    "UP" "" "exit" "leave"
+    "UP" "" "logout" "leave"
+    "P" "" "configure terminal" "conf"
+    "UP" "" "ping A.B.C.D" "ping"
+    "UP" "" "ping WORD" "ping"
+    "P" "" "ping A.B.C.D LINE" "ping"
+    "UP" "" "traceroute A.B.C.D" "trace"
+    "UP" "" "traceroute WORD" "trace"
+    "P" "" "write" "save"
+    "P" "" "write memory" "save"
+    "P" "" "write erase" "erase"
+    "P" "" "copy running-config startup-config" "save"
+    "P" "" "erase startup-config" "erase"
+    "P" "" "reload" "reload"
+    "P" "" "clear arp-cache" "clear-arp"
+    "P" "sl" "clear mac address-table dynamic" "clear-mac"
+    "P" "" "clear counters" "clear-count"
+    "UP" "" "terminal length <0-512>" "nothing"
+    "UP" "" "terminal width <0-512>" "nothing"
+    "P" "" "terminal monitor" "nothing"
+    "UP" "" "show version" "sh-ver"
+    "UP" "" "show clock" "sh-clock"
+    "UP" "" "show history" "sh-hist"
+    "UP" "" "show arp" "sh-arp"
+    "UP" "" "show ip arp" "sh-arp"
+    "UP" "" "show cdp neighbors" "sh-cdp"
+    "P" "" "show running-config" "sh-run"
+    "P" "" "show running-config interface IFACE" "sh-run-if"
+    "P" "" "show startup-config" "sh-start"
+    "UP" "" "show interfaces" "sh-int"
+    "UP" "" "show interfaces IFACE" "sh-int"
+    "UP" "" "show interfaces description" "sh-int-desc"
+    "UP" "sl" "show interfaces status" "sh-int-status"
+    "UP" "sl" "show interfaces trunk" "sh-int-trunk"
+    "UP" "sl" "show interfaces switchport" "sh-int-sw"
+    "UP" "sl" "show interfaces IFACE switchport" "sh-int-sw"
+    "UP" "" "show ip interface brief" "sh-ip-brief"
+    "UP" "" "show ip interface" "later"
+    "UP" "" "show ip interface IFACE" "later"
+    "UP" "sl" "show interfaces IFACE status" "later"
+    "UP" "sl" "show interfaces IFACE trunk" "later"
+    "UP" "rl" "show ip route" "sh-route"
+    "UP" "rl" "show ip route static" "sh-route-s"
+    "UP" "rl" "show ip route connected" "sh-route-c"
+    "UP" "rl" "show ip route A.B.C.D" "sh-route-to"
+    "UP" "sl" "show mac address-table" "sh-mac"
+    "UP" "sl" "show mac address-table dynamic" "sh-mac"
+    "UP" "sl" "show mac address-table vlan <1-4094>" "sh-mac-vlan"
+    "UP" "sl" "show mac address-table interface IFACE" "sh-mac-if"
+    "UP" "sl" "show vlan" "sh-vlan"
+    "UP" "sl" "show vlan brief" "sh-vlan"
+    "UP" "sl" "show vlan id <1-4094>" "sh-vlan-id"
+
+    "CIV" "" "end" "end"
+    "CIV" "" "exit" "up"
+    "CIV" "" "do LINE" "do"
+    "C" "" "hostname WORD" "host"
+    "C" "" "no hostname" "no-host"
+    "C" "" "interface IFACE" "int"
+    "C" "" "interface range LINE" "int-range"
+    "C" "" "no interface IFACE" "no-int"
+    "C" "" "default interface IFACE" "def-int"
+    "C" "" "banner motd LINE" "banner"
+    "C" "" "no banner motd" "no-banner"
+    "C" "" "ip domain-lookup" "dns"
+    "C" "" "ip domain lookup" "dns"
+    "C" "" "no ip domain-lookup" "no-dns"
+    "C" "" "no ip domain lookup" "no-dns"
+    "C" "sl" "vlan VLANS" "vlan"
+    "C" "sl" "no vlan VLANS" "no-vlan"
+    "C" "rl" "ip routing" "routing"
+    "C" "rl" "no ip routing" "no-routing"
+    "C" "sl" "ip default-gateway A.B.C.D" "gw"
+    "C" "sl" "no ip default-gateway" "no-gw"
+    "C" "sl" "no ip default-gateway A.B.C.D" "no-gw"
+    "C" "rl" "ip route A.B.C.D A.B.C.D A.B.C.D" "route-via"
+    "C" "rl" "ip route A.B.C.D A.B.C.D A.B.C.D <1-255>" "route-via"
+    "C" "rl" "ip route A.B.C.D A.B.C.D A.B.C.D name WORD" "route-via-name"
+    "C" "rl" "ip route A.B.C.D A.B.C.D IFACE" "route-out"
+    "C" "rl" "ip route A.B.C.D A.B.C.D IFACE <1-255>" "route-out"
+    "C" "rl" "ip route A.B.C.D A.B.C.D IFACE A.B.C.D" "route-both"
+    "C" "rl" "ip route A.B.C.D A.B.C.D IFACE A.B.C.D <1-255>" "route-both"
+    "C" "rl" "no ip route A.B.C.D A.B.C.D" "no-route"
+    "C" "rl" "no ip route A.B.C.D A.B.C.D A.B.C.D" "no-route-via"
+    "C" "rl" "no ip route A.B.C.D A.B.C.D A.B.C.D <1-255>" "no-route-via"
+    "C" "rl" "no ip route A.B.C.D A.B.C.D IFACE" "no-route-out"
+    "C" "rl" "no ip route A.B.C.D A.B.C.D IFACE <1-255>" "no-route-out"
+    "C" "rl" "no ip route A.B.C.D A.B.C.D IFACE A.B.C.D" "no-route-out"
+
+    "V" "sl" "name WORD" "vname"
+    "V" "sl" "no name" "no-vname"
+
+    "I" "" "description LINE" "desc"
+    "I" "" "no description" "no-desc"
+    "I" "" "shutdown" "shut"
+    "I" "" "no shutdown" "no-shut"
+    "I" "" "ip address A.B.C.D A.B.C.D" "addr"
+    "I" "" "ip address A.B.C.D A.B.C.D secondary" "addr2"
+    "I" "" "no ip address" "no-addr"
+    "I" "" "no ip address A.B.C.D A.B.C.D" "no-addr"
+    "I" "" "no ip address A.B.C.D A.B.C.D secondary" "no-addr2"
+    "I" "" "speed <10-1000>" "speed"
+    "I" "" "speed auto" "speed-auto"
+    "I" "" "no speed" "speed-auto"
+    "I" "" "duplex auto" "dup-auto"
+    "I" "" "duplex full" "dup-full"
+    "I" "" "duplex half" "dup-half"
+    "I" "" "no duplex" "dup-auto"
+    "I" "r" "encapsulation dot1Q <1-4094>" "dot1q"
+    "I" "r" "encapsulation dot1Q <1-4094> native" "dot1q-native"
+    "I" "r" "no encapsulation dot1Q <1-4094>" "no-dot1q"
+    "I" "l" "switchport" "sw-on"
+    "I" "l" "no switchport" "sw-off"
+    "I" "l" "switchport trunk encapsulation dot1q" "sw-encap"
+    "I" "sl" "switchport mode access" "sw-access"
+    "I" "sl" "switchport mode trunk" "sw-trunk"
+    "I" "sl" "switchport mode dynamic auto" "sw-auto"
+    "I" "sl" "switchport mode dynamic desirable" "sw-desirable"
+    "I" "sl" "no switchport mode" "sw-auto"
+    "I" "sl" "switchport nonegotiate" "sw-noneg"
+    "I" "sl" "no switchport nonegotiate" "sw-neg"
+    "I" "sl" "switchport access vlan <1-4094>" "sw-vlan"
+    "I" "sl" "no switchport access vlan" "no-sw-vlan"
+    "I" "sl" "switchport trunk native vlan <1-4094>" "sw-native"
+    "I" "sl" "no switchport trunk native vlan" "no-sw-native"
+    "I" "sl" "switchport trunk allowed vlan VLANS" "allow"
+    "I" "sl" "switchport trunk allowed vlan add VLANS" "allow-add"
+    "I" "sl" "switchport trunk allowed vlan remove VLANS" "allow-rem"
+    "I" "sl" "switchport trunk allowed vlan except VLANS" "allow-exc"
+    "I" "sl" "switchport trunk allowed vlan all" "allow-all"
+    "I" "sl" "switchport trunk allowed vlan none" "allow-none"
+    "I" "sl" "no switchport trunk allowed vlan" "allow-all"
+};
+
+/// Commands of real devices that this version does not simulate, by the mode they start in.
+static LATER: &[(&str, &str)] = &[
+    ("P", "debug undebug delete dir boot archive copy telnet ssh clock test monitor vtp"),
+    ("UP", "show telnet ssh"),
+    ("C", "aaa access-list alias arp archive boot cdp class-map clock control-plane crypto dot1x enable errdisable event \
+           ip ipv6 key lldp logging login mac monitor ntp policy-map port-channel privilege qos radius route-map router \
+           license mls multilink platform redundancy scheduler security service snmp-server spanning-tree standby system \
+           tacacs track username vtp"),
+    ("I", "arp bandwidth carrier-delay cdp channel-group channel-protocol clock crypto delay encapsulation glbp ip ipv6 \
+           keepalive lldp load-interval mdix media-type mls mtu negotiation ntp power service-policy snmp spanning-tree \
+           standby storm-control switchport tunnel vrf vrrp"),
+];
+
+/// Sections whose lines belong to them.
+static SECTIONS: &[(&str, &str)] = &[
+    ("line", "config-line"),
+    ("router", "config-router"),
+    ("ip dhcp pool", "dhcp-config"),
+    ("ip access-list", "config-ext-nacl"),
+    ("ipv6 router", "config-rtr"),
+    ("class-map", "config-cmap"),
+    ("policy-map", "config-pmap"),
+    ("crypto", "config-crypto"),
+    ("route-map", "config-route-map"),
+];
+
+/// Known top-level words of `show`, to tell "not yet" from "wrong".
+const SHOW_LATER: &str = "access-lists adjacency authentication boot cdp controllers crypto debugging dtp env etherchannel \
+    flash: interfaces inventory ip ipv6 lldp logging mac memory monitor ntp platform port-security power privilege processes \
+    protocols sdm sessions snmp spanning-tree ssh standby tcp tech-support terminal track users vtp";
+
+pub const NOT_YET: &str = "% netzy does not simulate this command yet.";
+
+fn starts(words: &str, typed: &str) -> bool {
+    let t = typed.to_lowercase();
+    words.split_whitespace().any(|w| w == t || (t.len() >= 3 && w.starts_with(&t)))
+}
+
+pub fn prompt(d: &Device, s: &Session) -> String {
+    if s.banner.is_some() {
+        return String::new();
+    }
+    let h: String = d.hostname.chars().take(20).collect();
+    match &s.at {
+        At::User => format!("{h}>"),
+        At::Priv => format!("{h}#"),
+        At::Config => format!("{h}(config)#"),
+        At::If(v) if v.len() > 1 => format!("{h}(config-if-range)#"),
+        At::If(v) if v.iter().any(|n| n.contains('.')) => format!("{h}(config-subif)#"),
+        At::If(_) => format!("{h}(config-if)#"),
+        At::Vlan(_) => format!("{h}(config-vlan)#"),
+        At::Skip(p) => format!("{h}({p})#"),
+    }
+}
+
+fn letter(at: &At) -> char {
+    match at {
+        At::User => 'U',
+        At::Priv => 'P',
+        At::Config | At::Skip(_) => 'C',
+        At::If(_) => 'I',
+        At::Vlan(_) => 'V',
+    }
+}
+
+pub fn available(kind: Kind, mode: char) -> Vec<&'static Cmd> {
+    let k = match kind {
+        Kind::Router => 'r',
+        Kind::Switch => 's',
+        _ => 'l',
+    };
+    CMDS.iter().filter(|c| c.modes.contains(mode) && (c.only.is_empty() || c.only.contains(k))).collect()
+}
+
+/// `show ... | include text`
+fn split_pipe(line: &str) -> (&str, Option<&str>) {
+    let first = line.split_whitespace().next().unwrap_or("").to_lowercase();
+    let show = first.len() >= 2 && ("show".starts_with(&first) || "do".starts_with(&first));
+    match line.find('|') {
+        Some(i) if show => (line[..i].trim_end(), Some(line[i + 1..].trim())),
+        _ => (line, None),
+    }
+}
+
+fn filter(text: &str, how: &str) -> Result<String, ()> {
+    let (word, pat) = how.split_once(' ').ok_or(())?;
+    let (word, pat) = (word.to_lowercase(), pat.trim());
+    if pat.is_empty() || word.is_empty() {
+        return Err(());
+    }
+    // `a|b` means either, `^a` the start of a line.
+    let hit = |l: &str| pat.split('|').any(|p| p.strip_prefix('^').map_or(l.contains(p), |p| l.starts_with(p)));
+    let lines = text.lines();
+    let keep: Vec<&str> = if "include".starts_with(&word) {
+        lines.filter(|l| hit(l)).collect()
+    } else if "exclude".starts_with(&word) {
+        lines.filter(|l| !hit(l)).collect()
+    } else if "begin".starts_with(&word) {
+        lines.skip_while(|l| !hit(l)).collect()
+    } else if "section".starts_with(&word) {
+        let mut on = false;
+        lines
+            .filter(|l| {
+                if !l.starts_with(' ') {
+                    on = hit(l);
+                }
+                on
+            })
+            .collect()
+    } else {
+        return Err(());
+    };
+    Ok(keep.join("\n"))
+}
+
+impl Lab {
+    pub fn ios_exec(&mut self, d: usize, s: &mut Session, line: &str) -> Reply {
+        if let Some((end, mut text)) = s.banner.take() {
+            let line = if end == '\u{3}' { line.replace("^C", "\u{3}") } else { line.to_string() };
+            match line.split_once(end) {
+                Some((last, _)) => {
+                    text.push_str(last);
+                    self.devices[d].banner = text.trim_end_matches('\n').into();
+                }
+                None => {
+                    text.push_str(&line);
+                    text.push('\n');
+                    s.banner = Some((end, text));
+                }
+            }
+            return ok("");
+        }
+        let body = line.trim_end();
+        let bare = body.trim_start();
+        if bare.is_empty() || bare.starts_with('!') {
+            return ok("");
+        }
+        if !matches!(s.at, At::User | At::Priv) || s.history.last().map(String::as_str) != Some(bare) {
+            s.history.push(bare.into());
+            if s.history.len() > 200 {
+                s.history.remove(0);
+            }
+        }
+        let (cmd, pipe) = split_pipe(body);
+        let mut r = self.run_line(d, s, cmd);
+        if let (Some(how), None) = (pipe, r.error) {
+            match filter(&r.out, how) {
+                Ok(t) => r.out = t,
+                Err(()) => return self.invalid(d, s, body.find('|').unwrap_or(0) + 1),
+            }
+        }
+        r
+    }
+
+    fn invalid(&self, d: usize, s: &Session, at: usize) -> Reply {
+        let pad = " ".repeat(prompt(&self.devices[d], s).chars().count() + at);
+        err("invalid", format!("{pad}^\n% Invalid input detected at '^' marker."))
+    }
+
+    fn run_line(&mut self, d: usize, s: &mut Session, line: &str) -> Reply {
+        let dev = self.devices[d].clone();
+        let find = |mode: char| {
+            Table { cmds: available(dev.kind, mode), iface: &|x: &str| dev.iface_name(x) }.find(line)
+        };
+        let mode = letter(&s.at);
+        let mut m = find(mode);
+        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_)) {
+            // Global commands work inside a section and leave it.
+            let global = find('C');
+            if matches!(global, Match::Ok(..)) {
+                s.at = At::Config;
+                m = global;
+            }
+        }
+        if let Match::Ok(id, args) = m {
+            if let (At::Skip(_), false) = (&s.at, matches!(id, "do" | "up" | "end")) {
+                s.at = At::Config;
+            }
+            return self.ios_run(d, s, id, &args);
+        }
+        let bare = line.trim_start().to_lowercase();
+        let known = bare.strip_prefix("no ").unwrap_or(&bare).trim_start();
+        if !matches!(s.at, At::User | At::Priv) && !bare.starts_with("no ") {
+            // The word itself or at least three letters of it: "line con 0", "router ospf 1".
+            let opens = |w: &str| {
+                let typed: Vec<&str> = known.split_whitespace().collect();
+                let want: Vec<&str> = w.split(' ').collect();
+                typed.len() >= want.len() && want.iter().zip(&typed).all(|(w, t)| w == t || (t.len() >= 3 && w.starts_with(t)))
+            };
+            if let Some((_, p)) = SECTIONS.iter().find(|(w, _)| opens(w)) {
+                s.at = At::Skip(p);
+                return err("unsupported", NOT_YET);
+            }
+        }
+        if let At::Skip(_) = s.at {
+            return err("unsupported", NOT_YET);
+        }
+        let mut words = known.split_whitespace();
+        let (first, second) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+        match m {
+            Match::Incomplete => return err("incomplete", "% Incomplete command."),
+            Match::Ambiguous => return err("ambiguous", format!("% Ambiguous command:  \"{}\"", line.trim())),
+            _ => {}
+        }
+        let later = LATER.iter().any(|(ms, w)| ms.contains(mode) && starts(w, first))
+            || matches!(s.at, At::If(_) | At::Vlan(_)) && LATER.iter().any(|(ms, w)| *ms == "C" && starts(w, first));
+        let show = first.len() >= 2 && "show".starts_with(first);
+        // Only when the words are right for a real device but unknown here.
+        let ours = Table { cmds: available(dev.kind, mode), iface: &|x: &str| dev.iface_name(x) };
+        let depth_ok = |words: usize| {
+            let head: Vec<&str> = known.split_whitespace().take(words).collect();
+            !matches!(ours.find(&head.join(" ")), Match::Invalid(_))
+        };
+        if show {
+            if starts(SHOW_LATER, second) && !(depth_ok(3) && known.split_whitespace().count() > 3) {
+                return err("unsupported", NOT_YET);
+            }
+        } else if later {
+            // "ip address 300.1.1.1" is a mistake, "ip nat inside" is not simulated.
+            let two_known = !second.is_empty() && depth_ok(2) && ours.cmds.iter().any(|c| c.pat.trim_start_matches("no ").starts_with(&first[..first.len().min(2)]));
+            if !two_known {
+                return err("unsupported", NOT_YET);
+            }
+        }
+        let Match::Invalid(at) = m else { return ok("") };
+        if matches!(s.at, At::User | At::Priv) && at == line.len() - line.trim_start().len() && second.is_empty() {
+            return err("invalid", "% Unknown command or computer name, or unable to find computer address");
+        }
+        self.invalid(d, s, at)
+    }
+
+    /// `?`: one line per possibility, or the matching words when the last word is unfinished.
+    pub fn ios_help(&self, d: usize, s: &Session, line: &str) -> String {
+        let dev = &self.devices[d];
+        let table = Table { cmds: available(dev.kind, letter(&s.at)), iface: &|x: &str| dev.iface_name(x) };
+        let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_)).then(|| line.trim_start().strip_prefix("do ")).flatten();
+        if let Some(rest) = doing {
+            return self.ios_help(d, &Session { at: At::Priv, ..Default::default() }, rest);
+        }
+        match table.next(line) {
+            Ok(w) if w.is_empty() => "% Unrecognized command".into(),
+            Ok(w) if !line.is_empty() && !line.ends_with(' ') => w.join("  "),
+            Ok(w) => {
+                let wide = w.iter().map(|x| x.len()).max().unwrap_or(0).max(10);
+                w.iter().map(|x| format!("  {x:wide$}  {}", show::help_text(line, x)).trim_end().to_string()).collect::<Vec<_>>().join("\n")
+            }
+            Err(Match::Ambiguous) => format!("% Ambiguous command:  \"{}\"", line.trim()),
+            Err(_) => "% Unrecognized command".into(),
+        }
+    }
+
+    pub fn ios_complete(&self, d: usize, s: &Session, line: &str) -> Option<String> {
+        let dev = &self.devices[d];
+        let try_mode = |m| Table { cmds: available(dev.kind, m), iface: &|x: &str| dev.iface_name(x) }.complete(line);
+        if let (Some(rest), false) = (line.strip_prefix("do "), matches!(s.at, At::User | At::Priv)) {
+            return self.ios_complete(d, &Session { at: At::Priv, ..Default::default() }, rest).map(|x| format!("do {x}"));
+        }
+        try_mode(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_)).then(|| try_mode('C')).flatten())
+    }
+
+    fn ios_run(&mut self, d: usize, s: &mut Session, id: &str, a: &[String]) -> Reply {
+        let ip = |i: usize| a[i].parse::<Ip>().unwrap_or(Ip::UNSPECIFIED);
+        let num = |i: usize| a[i].parse::<u16>().unwrap_or(0);
+        match id {
+            "enable" => s.at = At::Priv,
+            "disable" => s.at = At::User,
+            "leave" => {
+                s.at = At::User;
+                return Reply { closed: true, ..Default::default() };
+            }
+            "conf" => {
+                s.at = At::Config;
+                return ok("Enter configuration commands, one per line.  End with CNTL/Z.");
+            }
+            "end" => s.at = At::Priv,
+            "up" => s.at = if s.at == At::Config { At::Priv } else { At::Config },
+            "do" => {
+                let mut inner = Session { at: At::Priv, history: s.history.clone(), banner: None };
+                let mut r = self.run_line(d, &mut inner, &a[0]);
+                r.closed = false;
+                if inner.at == At::Config {
+                    return err("rejected", "% Already in configuration mode.");
+                }
+                return r;
+            }
+            "nothing" => {}
+            "later" => return err("unsupported", NOT_YET),
+            "ping" => return self.ios_ping(d, a),
+            "trace" => return self.ios_trace(d, &a[0]),
+            "save" => {
+                self.devices[d].startup = Some(show::config(&self.devices[d], true));
+                return ok("Building configuration...\n[OK]");
+            }
+            "erase" => {
+                self.devices[d].startup = None;
+                return ok("[OK]\nErase of nvram: complete");
+            }
+            "reload" => {
+                self.reload(d);
+                *s = Session::default();
+                return ok("%SYS-5-RELOAD: Reload requested by console. Reload Reason: Reload Command.");
+            }
+            "clear-arp" => self.devices[d].arp.clear(),
+            "clear-mac" => self.devices[d].macs.clear(),
+            "clear-count" => self.devices[d].ifaces.iter_mut().for_each(|f| f.count = Counters::default()),
+            "sh-hist" => return ok(s.history.iter().rev().take(20).rev().map(|h| format!("  {h}")).collect::<Vec<_>>().join("\n")),
+            "sh-run" => return ok(show::running(&self.devices[d])),
+            "sh-run-if" => {
+                let Some(i) = self.devices[d].iface(&a[0]) else { return rejected("% Interface does not exist") };
+                let mut t = vec!["Building configuration...\n".to_string(), "Current configuration:".into(), "!".into()];
+                t.extend(show::iface_config(&self.devices[d], i));
+                t.push("end".into());
+                return ok(t.join("\n"));
+            }
+            "sh-start" => {
+                return match &self.devices[d].startup {
+                    Some(t) => ok(t.join("\n")),
+                    None => rejected("startup-config is not present"),
+                }
+            }
+            _ if id.starts_with("sh-") => return self.ios_show(d, id, a),
+
+            // ---- global configuration ----
+            "host" => {
+                let n = &a[0];
+                let good = n.starts_with(|c: char| c.is_ascii_alphabetic()) && n.len() <= 63 && n.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+                if !good {
+                    return rejected("% Hostname contains one or more illegal characters.");
+                }
+                self.devices[d].hostname = n.clone();
+            }
+            "no-host" => self.devices[d].hostname = if self.devices[d].kind == Kind::Router { "Router".into() } else { "Switch".into() },
+            "int" => {
+                if a[0] == "Null0" {
+                    return rejected("% netzy has no settings for Null0");
+                }
+                self.devices[d].ensure_iface(&a[0]);
+                s.at = At::If(vec![a[0].clone()]);
+            }
+            "int-range" => match self.devices[d].iface_range(&a[0]) {
+                Some(v) => s.at = At::If(v),
+                None => return rejected("% Invalid interface range"),
+            },
+            "no-int" => {
+                let dev = &mut self.devices[d];
+                match dev.iface(&a[0]) {
+                    None => return rejected("% Interface does not exist"),
+                    Some(i) if dev.ifaces[i].kind == PortKind::Physical || a[0] == "Vlan1" => {
+                        return rejected("% Removal of physical interfaces is not permitted")
+                    }
+                    Some(i) => dev.drop_iface(i),
+                }
+            }
+            "def-int" => {
+                let dev = &mut self.devices[d];
+                let Some(i) = dev.iface(&a[0]) else { return rejected("% Interface does not exist") };
+                let mut f = dev.blank(a[0].clone(), dev.ifaces[i].kind);
+                f.mac = dev.ifaces[i].mac;
+                f.peer = dev.ifaces[i].peer;
+                f.shutdown = dev.kind == Kind::Router && f.kind == PortKind::Physical;
+                f.mode = if dev.kind.switches() && f.kind == PortKind::Physical { Mode::Auto } else { Mode::Routed };
+                dev.ifaces[i] = f;
+                return ok(format!("Interface {} set to default configuration", a[0]));
+            }
+            "banner" => {
+                let mut c = a[0].chars();
+                let mut end = c.next().unwrap_or('#');
+                let mut rest = c.as_str();
+                if end == '^' && rest.starts_with('C') {
+                    end = '\u{3}'; // a saved configuration writes Ctrl-C as the two characters ^C
+                    rest = &rest[1..];
+                }
+                let rest = rest.replace("^C", "\u{3}");
+                match rest.split_once(end) {
+                    Some((t, _)) => self.devices[d].banner = t.into(),
+                    None => {
+                        s.banner = Some((end, if rest.is_empty() { String::new() } else { format!("{rest}\n") }));
+                        return ok(format!("Enter TEXT message.  End with the character '{}'.", if end == '\u{3}' { "^C".into() } else { end.to_string() }));
+                    }
+                }
+            }
+            "no-banner" => self.devices[d].banner.clear(),
+            "dns" => self.devices[d].domain_lookup = true,
+            "no-dns" => self.devices[d].domain_lookup = false,
+            "vlan" => {
+                let v: Vec<u16> = Vlans::parse(&a[0]).map(|v| v.iter().collect()).unwrap_or_default();
+                if v.iter().any(|v| (1002..=1005).contains(v)) {
+                    return rejected("% VLANs 1002 to 1005 are reserved");
+                }
+                for n in &v {
+                    self.devices[d].vlans.entry(*n).or_insert(format!("VLAN{n:04}"));
+                }
+                s.at = At::Vlan(v);
+            }
+            "no-vlan" => {
+                for v in Vlans::parse(&a[0]).iter().flat_map(|v| v.iter().collect::<Vec<_>>()) {
+                    if v == 1 {
+                        return rejected("%Default VLAN 1 may not be deleted.");
+                    }
+                    self.devices[d].vlans.remove(&v);
+                    self.devices[d].macs.retain(|k, _| k.0 != v);
+                }
+            }
+            "routing" => self.devices[d].ip_routing = true,
+            "no-routing" => self.devices[d].ip_routing = false,
+            "gw" => self.devices[d].gateway = Some(ip(0)),
+            "no-gw" => self.devices[d].gateway = None,
+            _ if id.starts_with("route-") => return self.add_route(d, id, a),
+            _ if id.starts_with("no-route") => {
+                let len = len_of(ip(1));
+                let n = self.devices[d].routes.len();
+                self.devices[d].routes.retain(|r| {
+                    let same = Some(r.net.len) == len && r.net.ip == ip(0);
+                    !(same
+                        && match id {
+                            "no-route" => true,
+                            "no-route-via" => r.via == Some(ip(2)),
+                            _ => r.out.as_deref() == Some(&a[2]),
+                        })
+                });
+                if n == self.devices[d].routes.len() {
+                    return rejected("%No matching route to delete");
+                }
+            }
+            "vname" | "no-vname" => {
+                let At::Vlan(v) = s.at.clone() else { return ok("") };
+                if v.contains(&1) {
+                    return rejected("%Default VLAN 1 may not have its name changed.");
+                }
+                if id == "vname" && (v.len() > 1 || self.devices[d].vlans.iter().any(|(n, x)| *x == a[0] && *n != v[0])) {
+                    return rejected("% A VLAN name must be used only once.");
+                }
+                for n in v {
+                    self.devices[d].vlans.insert(n, if id == "vname" { a[0].clone() } else { format!("VLAN{n:04}") });
+                }
+            }
+            _ => {
+                // ---- interface configuration ----
+                let At::If(names) = s.at.clone() else { return ok("") };
+                let mut out = Reply::default();
+                for n in names {
+                    if let Some(i) = self.devices[d].iface(&n) {
+                        let r = self.iface_set(d, i, id, a, num);
+                        out.error = out.error.or(r.error);
+                        if !r.out.is_empty() && !out.out.contains(&r.out) {
+                            out.out += &format!("{}{}", if out.out.is_empty() { "" } else { "\n" }, r.out);
+                        }
+                    }
+                }
+                return out;
+            }
+        }
+        ok("")
+    }
+
+    fn add_route(&mut self, d: usize, id: &str, a: &[String]) -> Reply {
+        let ip = |i: usize| a[i].parse::<Ip>().unwrap_or(Ip::UNSPECIFIED);
+        let (to, mask) = (ip(0), ip(1));
+        let Some(len) = len_of(mask) else { return rejected("%Inconsistent address and mask") };
+        let net = Net::new(to, len);
+        if net.network() != to {
+            return rejected("%Inconsistent address and mask");
+        }
+        let (via, out, more) = match id {
+            "route-out" => (None, Some(a[2].clone()), a.get(3)),
+            "route-both" => (Some(ip(3)), Some(a[2].clone()), a.get(4)),
+            _ => (Some(ip(2)), None, a.get(3)),
+        };
+        if let Some(v) = via {
+            if !usable(v) || self.devices[d].ifaces.iter().any(|f| f.ips.iter().any(|n| n.ip == v)) {
+                return rejected("%Invalid next hop address (it's this router)");
+            }
+        }
+        let named = id == "route-via-name";
+        let distance = if named { 1 } else { more.and_then(|m| m.parse().ok()).unwrap_or(1) };
+        let name = if named { more.cloned().unwrap_or_default() } else { String::new() };
+        let r = Static { net, via, out, distance, name };
+        let dev = &mut self.devices[d];
+        dev.routes.retain(|o| !(o.net == r.net && o.via == r.via && o.out == r.out));
+        dev.routes.push(r);
+        ok("")
+    }
+
+    fn iface_set(&mut self, d: usize, i: usize, id: &str, a: &[String], num: impl Fn(usize) -> u16) -> Reply {
+        let ip = |i: usize| a[i].parse::<Ip>().unwrap_or(Ip::UNSPECIFIED);
+        let port = self.devices[d].is_switchport(i);
+        let physical = self.devices[d].ifaces[i].kind == PortKind::Physical;
+        if (id.starts_with("sw-") || id.starts_with("no-sw") || id.starts_with("allow")) && !(port || id == "sw-on" && physical) {
+            return rejected(if physical { "Command rejected: this is a routed port." } else { "% Invalid command for this interface" });
+        }
+        let kind = self.devices[d].kind;
+        let mut note = String::new();
+        if id.starts_with("addr") {
+            if port {
+                return rejected(match kind {
+                    Kind::L3Switch => "% IP addresses may not be configured on L2 links.",
+                    _ => "% This is a layer 2 port. Give the address to an interface vlan.",
+                });
+            }
+            if self.devices[d].ifaces[i].kind != PortKind::Loopback && matches!(self.devices[d].ifaces[i].kind, PortKind::Sub { .. }) && self.devices[d].ifaces[i].tag.is_none() {
+                return rejected("% Configuring IP routing on a LAN subinterface is only allowed if that\nsubinterface is already configured as part of an IEEE 802.10, IEEE 802.1Q,\nor ISL vLAN.");
+            }
+            let Some(len) = len_of(ip(1)).filter(|l| *l > 0) else {
+                return rejected(format!("Bad mask 0x{:X} for address {}", u32::from(ip(1)), a[0]));
+            };
+            let n = Net::new(ip(0), len);
+            if !usable(n.ip) {
+                return rejected(format!("Not a valid host address - {}", n.ip));
+            }
+            if !n.is_host() {
+                return rejected(format!("Bad mask /{len} for address {}", n.ip));
+            }
+            let dev = &self.devices[d];
+            for (o, f) in dev.ifaces.iter().enumerate() {
+                for (k, x) in f.ips.iter().enumerate() {
+                    let replaced = o == i && k == 0 && id == "addr";
+                    if !replaced && x.overlaps(n) && !(o == i && x.network() == n.network() && x.len == n.len && x.ip != n.ip) {
+                        return rejected(format!("% {} overlaps with {}", n.network(), f.name));
+                    }
+                }
+            }
+            let ips = &mut self.devices[d].ifaces[i].ips;
+            if id == "addr" {
+                if ips.is_empty() { ips.push(n) } else { ips[0] = n }
+            } else if ips.is_empty() {
+                return rejected("% Primary address must be configured first");
+            } else {
+                ips.push(n);
+            }
+            self.devices[d].arp.retain(|_, l| l.iface != i);
+            return ok("");
+        }
+        let vlans = || Vlans::parse(&a[0]).unwrap_or(Vlans::none());
+        let dev = &mut self.devices[d];
+        let used: Option<String> = dev.ifaces.iter().enumerate().find_map(|(o, f)| {
+            let same = matches!((f.kind, dev.ifaces[i].kind), (PortKind::Sub { parent: x }, PortKind::Sub { parent: y }) if x == y);
+            (id.starts_with("dot1q") && o != i && same && f.tag.is_some_and(|t| t.0 == num(0))).then(|| f.name.clone())
+        });
+        let f = &mut dev.ifaces[i];
+        match id {
+            "desc" => f.desc = a[0].clone(),
+            "no-desc" => f.desc.clear(),
+            "shut" => f.shutdown = true,
+            "no-shut" => f.shutdown = false,
+            "no-addr" => {
+                if a.is_empty() {
+                    f.ips.clear();
+                } else if f.ips.first().map(|n| n.ip) != Some(ip(0)) {
+                    return rejected("% Invalid address");
+                } else if f.ips.len() > 1 {
+                    return rejected("% Must delete secondary before deleting primary");
+                } else {
+                    f.ips.clear();
+                }
+                dev.arp.retain(|_, l| l.iface != i);
+            }
+            "no-addr2" => {
+                let n = f.ips.len();
+                let mut k = 0;
+                f.ips.retain(|x| {
+                    k += 1;
+                    k == 1 || x.ip != ip(0)
+                });
+                if n == f.ips.len() {
+                    return rejected("% Invalid address");
+                }
+            }
+            "speed" if !matches!(num(0), 10 | 100 | 1000) => return rejected("% The speed is 10, 100, 1000 or auto"),
+            "speed" => f.speed = a[0].clone(),
+            "speed-auto" => f.speed = "auto".into(),
+            "dup-auto" | "dup-full" | "dup-half" => f.duplex = id[4..].into(),
+            "dot1q" | "dot1q-native" => {
+                if physical {
+                    return rejected("% 802.1Q belongs on a subinterface, for example interface g0/0.10");
+                }
+                if let Some(o) = used {
+                    return rejected(format!("%Configuration of multiple subinterfaces of the same main\ninterface with the same VID ({}) is not permitted.\nThis VID is already configured on {o}.", a[0]));
+                }
+                f.tag = Some((num(0), id == "dot1q-native"));
+            }
+            "no-dot1q" => {
+                f.tag = None;
+                f.ips.clear();
+            }
+            "sw-on" => {
+                if f.mode == Mode::Routed {
+                    f.mode = Mode::Auto;
+                    f.ips.clear();
+                }
+            }
+            "sw-off" => {
+                f.mode = Mode::Routed;
+                dev.macs.retain(|_, m| m.iface != i);
+            }
+            "sw-encap" => {}
+            "sw-access" => f.mode = Mode::Access,
+            "sw-trunk" => f.mode = Mode::Trunk,
+            "sw-auto" | "sw-desirable" if !f.negotiate => {
+                return rejected("Command rejected: Conflict between 'nonegotiate' and 'dynamic' status.")
+            }
+            "sw-auto" => f.mode = Mode::Auto,
+            "sw-desirable" => f.mode = Mode::Desirable,
+            "sw-noneg" if matches!(f.mode, Mode::Auto | Mode::Desirable) => {
+                return rejected("Command rejected: Conflict between 'nonegotiate' and 'dynamic' status.")
+            }
+            "sw-noneg" => f.negotiate = false,
+            "sw-neg" => f.negotiate = true,
+            "sw-vlan" => {
+                f.access = num(0);
+                if let std::collections::btree_map::Entry::Vacant(e) = dev.vlans.entry(num(0)) {
+                    e.insert(format!("VLAN{:04}", num(0)));
+                    note = format!("% Access VLAN does not exist. Creating vlan {}", num(0));
+                }
+            }
+            "no-sw-vlan" => f.access = 1,
+            "sw-native" => f.native = num(0),
+            "no-sw-native" => f.native = 1,
+            "allow" => f.allowed = vlans(),
+            "allow-add" => vlans().iter().for_each(|v| f.allowed.set(v, true)),
+            "allow-rem" => vlans().iter().for_each(|v| f.allowed.set(v, false)),
+            "allow-exc" => {
+                f.allowed = Vlans::all();
+                vlans().iter().for_each(|v| f.allowed.set(v, false));
+            }
+            "allow-all" => f.allowed = Vlans::all(),
+            "allow-none" => f.allowed = Vlans::none(),
+            _ => return err("unsupported", NOT_YET),
+        }
+        ok(note)
+    }
+
+    fn ios_ping(&mut self, d: usize, a: &[String]) -> Reply {
+        let Ok(dst) = a[0].parse::<Ip>() else {
+            return rejected(format!("% Unrecognized host or address, or protocol not running.\n% netzy has no DNS yet: use the IP address of {}.", a[0]));
+        };
+        let (mut spec, mut count) = (ProbeSpec::to(dst), 5u16);
+        let mut w = a.get(1).map(String::as_str).unwrap_or("").split_whitespace();
+        while let Some(k) = w.next() {
+            let k = k.to_lowercase();
+            let mut v = w.next().unwrap_or("").to_string();
+            let n: u32 = v.parse().unwrap_or(0);
+            if "repeat".starts_with(&k) && (1..=1000).contains(&n) {
+                count = n as u16;
+            } else if "size".starts_with(&k) && (36..=1500).contains(&n) {
+                spec.size = n as u16;
+            } else if "timeout".starts_with(&k) && n <= 3600 && !v.is_empty() {
+                spec.timeout = n as u64 * 1_000_000;
+            } else if "source".starts_with(&k) && !v.is_empty() {
+                if v.chars().all(|c| c.is_ascii_alphabetic()) {
+                    v += w.next().unwrap_or("");
+                }
+                let dev = &self.devices[d];
+                let src = match v.parse::<Ip>() {
+                    Ok(ip) => self.owns(d, ip).map(|_| ip),
+                    Err(_) => dev.iface_name(&v).and_then(|n| dev.iface(&n)).filter(|&i| self.up(d, i)).and_then(|i| dev.ifaces[i].ips.first()).map(|n| n.ip),
+                };
+                if src.is_none() {
+                    return rejected("% Invalid source. Must use same-VRF IP address or full interface name without spaces (e.g. Serial0/1)");
+                }
+                spec.src = src;
+            } else {
+                return rejected("% ping takes: repeat 1-1000, size 36-1500, timeout 0-3600, source interface or address");
+            }
+        }
+        let probes = self.ping(d, spec, count);
+        let mut t = format!("Type escape sequence to abort.\nSending {count}, {}-byte ICMP Echos to {dst}, timeout is {} seconds:\n", spec.size, spec.timeout / 1_000_000);
+        if let Some(src) = spec.src {
+            t += &format!("Packet sent with a source address of {src} \n");
+        }
+        for (n, p) in probes.iter().enumerate() {
+            if n > 0 && n % 70 == 0 {
+                t.push('\n');
+            }
+            t.push(match p.answer {
+                Answer::Reply => '!',
+                Answer::Unreachable(_) => 'U',
+                Answer::Exceeded => '&',
+                _ => '.',
+            });
+        }
+        let good: Vec<u64> = probes.iter().filter(|p| p.answer == Answer::Reply).map(|p| p.us.div_ceil(1000)).collect();
+        t += &format!("\nSuccess rate is {} percent ({}/{count})", good.len() * 100 / count as usize, good.len());
+        if let (Some(a), Some(b)) = (good.iter().min(), good.iter().max()) {
+            t += &format!(", round-trip min/avg/max = {a}/{}/{b} ms", good.iter().sum::<u64>() / good.len() as u64);
+        }
+        if self.sim.storm {
+            t += "\n% netzy: the switches form a loop and this version has no spanning tree. Shut one port of the loop.";
+        }
+        ok(t)
+    }
+
+    fn ios_trace(&mut self, d: usize, to: &str) -> Reply {
+        let Ok(dst) = to.parse::<Ip>() else {
+            return rejected("% Unrecognized host or address, or protocol not running.");
+        };
+        let spec = ProbeSpec { udp: true, timeout: 3_000_000, size: 60, ..ProbeSpec::to(dst) };
+        let hops = self.traceroute(d, spec, 3, 30);
+        let mut t = format!("Type escape sequence to abort.\nTracing the route to {dst}\nVRF info: (vrf in name/id, vrf out name/id)");
+        for (n, hop) in hops.iter().enumerate() {
+            t += &format!("\n {:>2} ", n + 1);
+            let mut last = None;
+            for p in hop {
+                match p.from {
+                    None => t += " * ",
+                    Some(ip) => {
+                        if last != Some(ip) {
+                            t += &format!("{ip} ");
+                        }
+                        last = Some(ip);
+                        t += if p.answer == Answer::Unreachable(1) { "!H " } else { "" };
+                        t += &format!("{} msec ", p.us.div_ceil(1000));
+                    }
+                }
+            }
+        }
+        ok(t)
+    }
+
+    /// Restart from the startup configuration.
+    pub fn reload(&mut self, d: usize) {
+        let start = self.devices[d].startup.clone();
+        self.devices[d].factory();
+        self.devices[d].booted = self.now;
+        if let Some(lines) = start {
+            self.load_config(d, &lines.join("\n"), true);
+        }
+    }
+
+    /// Applies configuration text. `boot`: start empty, and an interface that is mentioned
+    /// without `shutdown` comes up, as when a device starts. Returns the lines that did not work.
+    pub fn load_config(&mut self, d: usize, text: &str, boot: bool) -> Vec<(usize, String, &'static str, String)> {
+        let host = self.devices[d].kind == Kind::Host;
+        if boot {
+            self.devices[d].factory();
+            if !host {
+                // `hostname` is always in a saved configuration; an SVI is up unless it says shutdown.
+                for l in text.lines() {
+                    let name = l.strip_prefix("interface ").and_then(|n| self.devices[d].iface_name(n.trim()));
+                    if let Some(i) = name.and_then(|n| self.devices[d].iface(&n)) {
+                        self.devices[d].ifaces[i].shutdown = false;
+                    }
+                }
+            }
+        }
+        let mut s = Session::config();
+        let mut bad = vec![];
+        for (n, l) in text.lines().enumerate() {
+            let t = l.trim();
+            // The frame around a pasted `show running-config`.
+            if s.banner.is_none()
+                && (t.is_empty()
+                    || t.starts_with("Building configuration")
+                    || t.starts_with("Current configuration")
+                    || t.starts_with("version ")
+                    || matches!(t, "end" | "configure terminal" | "conf t" | "enable" | "en"))
+            {
+                continue;
+            }
+            // Indentation is what ends a section in a saved configuration.
+            if s.banner.is_none() && !l.starts_with(' ') && matches!(s.at, At::Skip(_)) {
+                s.at = At::Config;
+            }
+            let before = s.at.clone();
+            let r = if host { self.host_exec(d, l) } else { self.ios_exec(d, &mut s, l) };
+            // The lines under an interface this device lacks must not land in the one before it.
+            if r.error.is_some() && !l.starts_with(' ') && s.at == before && t.to_lowercase().starts_with("int") {
+                s.at = At::Skip("config");
+            }
+            if let Some(e) = r.error {
+                let msg = r.out.lines().map(str::trim).find(|x| !x.is_empty() && *x != "^").unwrap_or("").to_string();
+                bad.push((n + 1, t.to_string(), e, msg));
+            }
+        }
+        bad
+    }
+}
+
+impl Device {
+    /// `g0/1 - 4 , g0/7`, `g0/1-4`, `vlan 10 - 12`
+    fn iface_range(&self, s: &str) -> Option<Vec<String>> {
+        let mut out: Vec<String> = vec![];
+        for part in s.split(',') {
+            let part = part.replace(' ', "");
+            let (first, last) = match part.split_once('-') {
+                Some((a, b)) => (a.to_string(), Some(b.to_string())),
+                None => (part, None),
+            };
+            let name = self.iface_name(&first)?;
+            let cut = name.rfind(|c: char| !c.is_ascii_digit())? + 1;
+            let from: u32 = name[cut..].parse().ok()?;
+            let to: u32 = match last {
+                None => from,
+                Some(l) => l.rsplit(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?,
+            };
+            if to < from || to - from > 512 {
+                return None;
+            }
+            for n in from..=to {
+                let one = format!("{}{n}", &name[..cut]);
+                self.iface(&one)?;
+                if !out.contains(&one) {
+                    out.push(one);
+                }
+            }
+        }
+        (!out.is_empty()).then_some(out)
+    }
+}

@@ -1,0 +1,45 @@
+[package]
+name = "netzy"
+version = "0.0.1"
+edition = "2021"
+rust-version = "1.87"
+description = "A network engine: build a topology, type real device commands, and follow every packet. Library, command line and JSON interface"
+license = "MIT"
+authors = ["Bayram Kotan"]
+repository = "https://github.com/bayramkotan/netzy"
+readme = "README.md"
+keywords = ["network", "simulator", "cisco", "vlan", "routing"]
+categories = ["command-line-utilities", "simulation", "network-programming"]
+include = ["/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE", "/rust/**", "/tests/*.rs"]
+default-run = "netzy"
+
+[lib]
+name = "netzy"
+path = "rust/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "netzy"
+path = "rust/main.rs"
+doc = false
+
+[[bin]]
+name = "nz"
+path = "rust/bin/nz.rs"
+doc = false
+
+[features]
+python = ["dep:pyo3"]
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+pyo3 = { version = "0.30", features = ["abi3-py310", "extension-module"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+crossterm = "0.29"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

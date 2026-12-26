@@ -1,0 +1,112 @@
+{
+ "netzy": 1,
+ "name": "vlans",
+ "devices": [
+  {
+   "name": "PC1",
+   "kind": "host",
+   "id": 1,
+   "x": 0,
+   "y": 0,
+   "config": [
+    "ip 192.168.10.11/24"
+   ]
+  },
+  {
+   "name": "PC2",
+   "kind": "host",
+   "id": 2,
+   "x": 0,
+   "y": 160,
+   "config": [
+    "ip 192.168.20.12/24"
+   ]
+  },
+  {
+   "name": "SW1",
+   "kind": "switch",
+   "id": 3,
+   "x": 200,
+   "y": 80,
+   "config": [
+    "hostname SW1",
+    "vlan 10",
+    " name SALES",
+    "vlan 20",
+    " name IT",
+    "interface GigabitEthernet0/1",
+    " switchport mode access",
+    " switchport access vlan 10",
+    "interface GigabitEthernet0/2",
+    " switchport mode access",
+    " switchport access vlan 20",
+    "interface GigabitEthernet0/24",
+    " switchport mode trunk"
+   ]
+  },
+  {
+   "name": "SW2",
+   "kind": "switch",
+   "id": 4,
+   "x": 420,
+   "y": 80,
+   "config": [
+    "hostname SW2",
+    "vlan 10",
+    " name SALES",
+    "vlan 20",
+    " name IT",
+    "interface GigabitEthernet0/1",
+    " switchport mode access",
+    " switchport access vlan 10",
+    "interface GigabitEthernet0/2",
+    " switchport mode access",
+    " switchport access vlan 20",
+    "interface GigabitEthernet0/24",
+    " switchport mode trunk"
+   ]
+  },
+  {
+   "name": "PC3",
+   "kind": "host",
+   "id": 5,
+   "x": 620,
+   "y": 0,
+   "config": [
+    "ip 192.168.10.13/24"
+   ]
+  },
+  {
+   "name": "PC4",
+   "kind": "host",
+   "id": 6,
+   "x": 620,
+   "y": 160,
+   "config": [
+    "ip 192.168.20.14/24"
+   ]
+  }
+ ],
+ "links": [
+  {
+   "a": "PC1:eth0",
+   "b": "SW1:g0/1"
+  },
+  {
+   "a": "PC2:eth0",
+   "b": "SW1:g0/2"
+  },
+  {
+   "a": "SW1:g0/24",
+   "b": "SW2:g0/24"
+  },
+  {
+   "a": "SW2:g0/1",
+   "b": "PC3:eth0"
+  },
+  {
+   "a": "SW2:g0/2",
+   "b": "PC4:eth0"
+  }
+ ]
+}

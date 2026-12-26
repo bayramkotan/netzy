@@ -1,0 +1,42 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "netzy"
+version = "0.0.1"
+description = "A network engine: build a topology, type real device commands, and follow every packet. Library, command line and JSON interface"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Bayram Kotan" }]
+requires-python = ">=3.10"
+keywords = ["network", "simulator", "cisco", "ios", "vlan", "routing", "ccna", "cli"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Rust",
+  "Topic :: System :: Networking",
+  "Topic :: Education",
+  "Intended Audience :: System Administrators",
+  "Intended Audience :: Education",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.urls]
+Homepage = "https://github.com/bayramkotan/netzy"
+Issues = "https://github.com/bayramkotan/netzy/issues"
+
+[project.scripts]
+netzy = "netzy.__main__:main"
+nz = "netzy.__main__:main"
+
+[tool.maturin]
+bindings = "pyo3"
+features = ["python"]
+module-name = "netzy._engine"
+python-source = "python"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

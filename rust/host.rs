@@ -1,0 +1,164 @@
+//! The command line of a simulated computer.
+use crate::ios::Reply;
+use crate::model::*;
+use crate::net::*;
+use crate::sim::*;
+
+pub static HOST_CMDS: &[(&str, &str)] = &[
+    ("ip ADDRESS/LENGTH [GATEWAY]", "set the address, for example: ip 192.168.1.10/24 192.168.1.1"),
+    ("no ip", "remove the address and the gateway"),
+    ("ipconfig", "show the address, gateway and MAC address"),
+    ("ping ADDRESS [-n COUNT]", "send echo requests"),
+    ("tracert ADDRESS", "show the routers on the way"),
+    ("arp", "neighbours this host knows (arp -d forgets them)"),
+    ("shutdown", "switch the network card off (no shutdown: on)"),
+    ("exit", "leave this computer"),
+];
+
+fn ok(out: impl Into<String>) -> Reply {
+    Reply { out: out.into(), ..Default::default() }
+}
+fn bad(kind: &'static str, out: impl Into<String>) -> Reply {
+    Reply { out: out.into(), error: Some(kind), closed: false }
+}
+
+pub fn host_config(d: &Device) -> Vec<String> {
+    let f = &d.ifaces[0];
+    let mut t = vec![];
+    if let Some(n) = f.ips.first() {
+        t.push(match d.gateway {
+            Some(g) => format!("ip {n} {g}"),
+            None => format!("ip {n}"),
+        });
+    }
+    if f.shutdown {
+        t.push("shutdown".into());
+    }
+    t
+}
+
+impl Lab {
+    pub fn host_exec(&mut self, d: usize, line: &str) -> Reply {
+        let w: Vec<String> = line.split_whitespace().map(str::to_lowercase).collect();
+        let w: Vec<&str> = w.iter().map(String::as_str).collect();
+        match w.as_slice() {
+            [] => ok(""),
+            [x, ..] if x.starts_with(['!', '#']) => ok(""),
+            ["exit" | "logout" | "quit"] => Reply { closed: true, ..Default::default() },
+            ["help" | "?"] => ok(HOST_CMDS.iter().map(|(a, b)| format!("  {a:<30}{b}")).collect::<Vec<_>>().join("\n")),
+            ["ipconfig" | "ifconfig"] | ["ipconfig", "/all"] | ["show", "ip"] | ["ip"] => {
+                let dev = &self.devices[d];
+                let f = &dev.ifaces[0];
+                let n = f.ips.first();
+                let or = |x: Option<String>| x.unwrap_or("not set".into());
+                ok(format!(
+                    "Interface   : {} ({})\nMAC address : {}\nAddress     : {}\nSubnet mask : {}\nGateway     : {}",
+                    f.name,
+                    self.status(d, 0),
+                    f.mac,
+                    or(n.map(|n| n.to_string())),
+                    or(n.map(|n| n.mask().to_string())),
+                    or(dev.gateway.map(|g| g.to_string()))
+                ))
+            }
+            ["no", "ip"] => {
+                let dev = &mut self.devices[d];
+                dev.ifaces[0].ips.clear();
+                dev.gateway = None;
+                dev.arp.clear();
+                ok("")
+            }
+            ["ip", addr, rest @ ..] => {
+                // Also accepted: ip 10.0.0.2 255.255.255.0 10.0.0.1
+                let (net, rest) = match (Net::parse(addr), addr.parse::<Ip>(), rest) {
+                    (Some(n), _, r) => (n, r),
+                    (None, Ok(ip), [m, r @ ..]) => match m.parse::<Ip>().ok().and_then(len_of) {
+                        Some(l) => (Net::new(ip, l), r),
+                        None => return bad("invalid", format!("{m} is not a subnet mask")),
+                    },
+                    _ => return bad("invalid", "usage: ip ADDRESS/LENGTH [GATEWAY], for example: ip 192.168.1.10/24 192.168.1.1"),
+                };
+                if !net.is_host() || net.len == 0 {
+                    return bad("rejected", format!("{net} cannot be the address of a computer"));
+                }
+                let gw = match rest {
+                    [] => None,
+                    [g] | ["gateway" | "gw", g] => match g.parse::<Ip>() {
+                        Ok(g) if net.contains(g) && g != net.ip => Some(g),
+                        Ok(g) => return bad("rejected", format!("the gateway {g} is not another device in {}/{}", net.network(), net.len)),
+                        Err(_) => return bad("invalid", format!("{g} is not an IP address")),
+                    },
+                    _ => return bad("invalid", "usage: ip ADDRESS/LENGTH [GATEWAY]"),
+                };
+                let dev = &mut self.devices[d];
+                dev.ifaces[0].ips = vec![net];
+                dev.gateway = gw;
+                dev.arp.clear();
+                ok("")
+            }
+            ["shutdown"] => {
+                self.devices[d].ifaces[0].shutdown = true;
+                ok("")
+            }
+            ["no", "shutdown"] => {
+                self.devices[d].ifaces[0].shutdown = false;
+                ok("")
+            }
+            ["arp", "-d"] => {
+                self.devices[d].arp.clear();
+                ok("")
+            }
+            ["arp"] | ["arp", "-a"] => {
+                let rows: Vec<String> = self.devices[d].arp.iter().map(|(ip, l)| format!("{:<18}{}", ip.to_string(), l.mac)).collect();
+                ok(if rows.is_empty() { "no entries".into() } else { rows.join("\n") })
+            }
+            ["ping", to, rest @ ..] => {
+                let Ok(dst) = to.parse::<Ip>() else { return bad("invalid", format!("{to} is not an IP address (netzy has no DNS yet)")) };
+                let count = match rest {
+                    [] => 4,
+                    ["-n" | "-c", n] => match n.parse::<u16>() {
+                        Ok(n) if (1..=1000).contains(&n) => n,
+                        _ => return bad("invalid", "the count is between 1 and 1000"),
+                    },
+                    _ => return bad("invalid", "usage: ping ADDRESS [-n COUNT]"),
+                };
+                let probes = self.ping(d, ProbeSpec { size: 84, ..ProbeSpec::to(dst) }, count);
+                let mut t = format!("Pinging {dst}:");
+                for p in &probes {
+                    let from = p.from.map(|f| f.to_string()).unwrap_or_default();
+                    t += &match p.answer {
+                        Answer::Reply => format!("\nReply from {from}: time={} ms ttl={}", ms(p.us), p.ttl),
+                        Answer::Unreachable(_) => format!("\nReply from {from}: destination host unreachable"),
+                        Answer::Exceeded => format!("\nReply from {from}: TTL expired in transit"),
+                        Answer::NoRoute => "\nDestination host unreachable: no address or no gateway for that network".to_string(),
+                        Answer::Timeout => "\nRequest timed out".to_string(),
+                    };
+                }
+                let good = probes.iter().filter(|p| p.answer == Answer::Reply).count();
+                t += &format!("\nSent {count}, received {good}, lost {} ({}%)", count as usize - good, (count as usize - good) * 100 / count as usize);
+                if self.sim.storm {
+                    t += "\nThe switches form a loop and this version has no spanning tree. Shut one port of the loop.";
+                }
+                ok(t)
+            }
+            ["tracert" | "traceroute" | "trace", to] => {
+                let Ok(dst) = to.parse::<Ip>() else { return bad("invalid", format!("{to} is not an IP address")) };
+                let hops = self.traceroute(d, ProbeSpec { size: 84, ..ProbeSpec::to(dst) }, 3, 30);
+                let mut t = format!("Route to {dst}, at most 30 hops:");
+                for (n, h) in hops.iter().enumerate() {
+                    let times: Vec<String> = h.iter().map(|p| p.from.map(|_| format!("{} ms", ms(p.us))).unwrap_or("*".into())).collect();
+                    let who = h.iter().find_map(|p| p.from).map(|f| f.to_string()).unwrap_or("no answer".into());
+                    let why = if h.iter().any(|p| p.answer == Answer::Unreachable(1)) { " reports: unreachable" } else { "" };
+                    t += &format!("\n{:>3}  {:<30}{who}{why}", n + 1, times.join("  "));
+                }
+                ok(t)
+            }
+            _ => bad("invalid", format!("unknown command: {} (help lists the commands)", line.trim())),
+        }
+    }
+}
+
+pub fn ms(us: u64) -> String {
+    let s = format!("{:.2}", us as f64 / 1000.0);
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
