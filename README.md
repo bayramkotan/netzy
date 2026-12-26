@@ -2,11 +2,11 @@
 
 **A network engine.** Build a topology, type the commands you would type on the real devices, and follow every packet through every cable, switch and router. One Rust engine, the same from pip, npm and cargo: a command line, a library, and a JSON interface that gives a user interface everything it has to draw.
 
-[![PyPI](https://img.shields.io/pypi/v/netzy)](https://pypi.org/project/netzy/) [![npm](https://img.shields.io/npm/v/netzy)](https://www.npmjs.com/package/netzy) [![crates.io](https://img.shields.io/crates/v/netzy)](https://crates.io/crates/netzy)
+[![PyPI](https://img.shields.io/pypi/v/netzy)](https://pypi.org/project/netzy/) [![npm](https://img.shields.io/npm/v/netzy-js)](https://www.npmjs.com/package/netzy-js) [![crates.io](https://img.shields.io/crates/v/netzy)](https://crates.io/crates/netzy)
 
 ```
 pip install netzy        # or: pipx install netzy
-npm install -g netzy
+npm install -g netzy-js
 cargo install netzy
 ```
 
@@ -81,8 +81,8 @@ lab.save("lab.netzy.json")
 ## JavaScript
 
 ```js
-import { Lab } from 'netzy';                    // Node
-// import { load } from 'netzy/browser';        // browser: const Lab = await load();
+import { Lab } from 'netzy-js';                  // Node
+// import { load } from 'netzy-js/browser';      // browser: const Lab = await load();
 
 const lab = new Lab({ template: 'vlans' });
 console.log(lab.run('SW1', 'show vlan brief'));

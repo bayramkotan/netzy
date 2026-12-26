@@ -239,8 +239,8 @@ jobs:
         run: |
           V="${VERSION#v}"
           # The first version is published once by hand; the trust is created right after it.
-          if npm view "netzy@$V" version 2>/dev/null | grep -qx "$V"; then
-            echo "netzy $V is already on npm"
+          if npm view "netzy-js@$V" version 2>/dev/null | grep -qx "$V"; then
+            echo "netzy-js $V is already on npm"
           else
             npm install -g npm@latest
             npm publish --access public
