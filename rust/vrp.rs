@@ -1,0 +1,1363 @@
+//! The Huawei VRP dialect: views, commands, messages and configuration text.
+use crate::grammar::*;
+use crate::ios::{filter, split_pipe, starts, At, Reply, Session};
+use crate::model::*;
+use crate::net::*;
+use crate::sim::*;
+
+fn ok(out: impl Into<String>) -> Reply {
+    Reply { out: out.into(), ..Default::default() }
+}
+fn err(kind: &'static str, out: impl Into<String>) -> Reply {
+    Reply { out: out.into(), error: Some(kind), closed: false }
+}
+fn rejected(out: &str) -> Reply {
+    err("rejected", format!("Error: {out}"))
+}
+
+pub const NOT_YET: &str = "Error: netzy does not simulate this command yet.";
+
+// Views: U user, S system, I interface, V vlan, R OSPF, A OSPF area.
+// Devices: r router, s layer 2 switch, l layer 3 switch.
+pub static CMDS: &[Cmd] = crate::commands! {
+    "U" "" "system-view" "system"
+    "USIVRA" "" "quit" "quit"
+    "SIVRA" "" "return" "return"
+    "U" "" "save" "save"
+    "U" "" "reset saved-configuration" "erase"
+    "U" "" "reboot" "reboot"
+    "U" "" "reboot fast" "reboot"
+    "U" "" "reset arp all" "reset-arp"
+    "U" "" "reset arp dynamic" "reset-arp"
+    "U" "" "reset counters interface" "reset-count"
+    "U" "" "terminal monitor" "nothing"
+    "U" "" "undo terminal monitor" "nothing"
+    "U" "" "screen-length <0-512> temporary" "nothing"
+    "USIVRA" "" "ping LINE" "ping"
+    "USIVRA" "" "tracert A.B.C.D" "tracert"
+    "USIVRA" "" "display version" "d-ver"
+    "USIVRA" "" "display clock" "d-clock"
+    "USIVRA" "" "display history-command" "d-hist"
+    "USIVRA" "" "display current-configuration" "d-cur"
+    "USIVRA" "" "display current-configuration interface IFACE" "d-cur-if"
+    "USIVRA" "" "display saved-configuration" "d-saved"
+    "SIVRA" "" "display this" "d-this"
+    "USIVRA" "" "display interface" "d-int"
+    "USIVRA" "" "display interface IFACE" "d-int"
+    "USIVRA" "" "display interface brief" "d-int-brief"
+    "USIVRA" "" "display interface description" "d-int-desc"
+    "USIVRA" "" "display ip interface brief" "d-ip-brief"
+    "USIVRA" "" "display ip routing-table" "d-route"
+    "USIVRA" "" "display ip routing-table A.B.C.D" "d-route-to"
+    "USIVRA" "" "display ip routing-table protocol static" "d-route-s"
+    "USIVRA" "" "display ip routing-table protocol direct" "d-route-d"
+    "USIVRA" "rl" "display ip routing-table protocol ospf" "d-route-o"
+    "USIVRA" "rl" "display ospf peer" "d-ospf-peer"
+    "USIVRA" "rl" "display ospf peer brief" "d-ospf-brief"
+    "USIVRA" "rl" "display ospf interface" "d-ospf-if"
+    "USIVRA" "rl" "display ospf routing" "d-ospf-route"
+    "USIVRA" "sl" "display stp" "d-stp"
+    "USIVRA" "sl" "display stp brief" "d-stp-brief"
+    "USIVRA" "" "display arp" "d-arp"
+    "USIVRA" "" "display arp all" "d-arp"
+    "USIVRA" "sl" "display vlan" "d-vlan"
+    "USIVRA" "sl" "display vlan <1-4094>" "d-vlan"
+    "USIVRA" "sl" "display port vlan" "d-port"
+    "USIVRA" "sl" "display port vlan IFACE" "d-port"
+    "USIVRA" "sl" "display mac-address" "d-mac"
+    "USIVRA" "sl" "display mac-address dynamic" "d-mac"
+    "USIVRA" "sl" "display mac-address vlan <1-4094>" "d-mac-vlan"
+    "USIVRA" "sl" "display mac-address IFACE" "d-mac-if"
+    "U" "sl" "reset mac-address" "reset-mac"
+    "SIVRA" "sl" "undo mac-address dynamic" "reset-mac"
+
+    "S" "" "sysname WORD" "name"
+    "S" "" "undo sysname" "no-name"
+    "S" "" "header shell information LINE" "header"
+    "S" "" "undo header shell" "no-header"
+    "S" "" "info-center enable" "nothing"
+    "S" "" "undo info-center enable" "nothing"
+    "SIVRA" "" "interface IFACE" "int"
+    "S" "" "undo interface IFACE" "no-int"
+    "S" "sl" "port-group group-member LINE" "group"
+    "SV" "sl" "vlan <1-4094>" "vlan"
+    "S" "sl" "undo vlan <1-4094>" "no-vlan"
+    "S" "sl" "vlan batch LINE" "batch"
+    "S" "sl" "undo vlan batch LINE" "no-batch"
+    "S" "" "ip route-static A.B.C.D MASK A.B.C.D" "route-via"
+    "S" "" "ip route-static A.B.C.D MASK A.B.C.D preference <1-255>" "route-via-pref"
+    "S" "" "ip route-static A.B.C.D MASK A.B.C.D description LINE" "route-via-desc"
+    "S" "" "ip route-static A.B.C.D MASK A.B.C.D preference <1-255> description LINE" "route-via-both"
+    "S" "" "ip route-static A.B.C.D MASK IFACE" "route-out"
+    "S" "" "ip route-static A.B.C.D MASK IFACE preference <1-255>" "route-out-pref"
+    "S" "" "ip route-static A.B.C.D MASK IFACE A.B.C.D" "route-full"
+    "S" "" "ip route-static A.B.C.D MASK IFACE A.B.C.D preference <1-255>" "route-full-pref"
+    "S" "" "undo ip route-static A.B.C.D MASK" "no-route"
+    "S" "" "undo ip route-static A.B.C.D MASK A.B.C.D" "no-route-via"
+    "S" "" "undo ip route-static A.B.C.D MASK IFACE" "no-route-out"
+    "S" "" "undo ip route-static A.B.C.D MASK IFACE A.B.C.D" "no-route-out"
+
+    "S" "sl" "stp enable" "p-stp-on"
+    "S" "sl" "undo stp enable" "p-stp-off"
+    "S" "sl" "stp disable" "p-stp-off"
+    "S" "sl" "stp mode stp" "p-stp-mode-stp"
+    "S" "sl" "stp mode rstp" "p-stp-mode-rstp"
+    "S" "sl" "stp mode mstp" "p-stp-mode-mstp"
+    "S" "sl" "undo stp mode" "p-stp-mode-mstp"
+    "S" "sl" "stp priority <0-61440>" "p-stp-prio"
+    "S" "sl" "undo stp priority" "p-stp-no-prio"
+    "S" "sl" "stp root primary" "p-stp-root1"
+    "S" "sl" "stp root secondary" "p-stp-root2"
+    "S" "sl" "undo stp root" "p-stp-no-prio"
+    "S" "sl" "stp instance <0-0> priority <0-61440>" "p-stp-prio"
+    "S" "sl" "undo stp instance <0-0> priority" "p-stp-no-prio"
+    "S" "sl" "stp instance <0-0> root primary" "p-stp-root1"
+    "S" "sl" "stp instance <0-0> root secondary" "p-stp-root2"
+    "S" "sl" "undo stp instance <0-0> root" "p-stp-no-prio"
+    "S" "rl" "ospf" "p-ospf"
+    "S" "rl" "ospf <1-65535>" "p-ospf"
+    "S" "rl" "ospf <1-65535> router-id A.B.C.D" "p-ospf-id"
+    "S" "rl" "undo ospf <1-65535>" "p-no-ospf"
+
+    "R" "rl" "area <0-4294967295>" "p-area"
+    "R" "rl" "area A.B.C.D" "p-area"
+    "R" "rl" "undo area <0-4294967295>" "p-no-area"
+    "R" "rl" "undo area A.B.C.D" "p-no-area"
+    "R" "rl" "silent-interface IFACE" "p-quiet"
+    "R" "rl" "silent-interface all" "p-quiet-all"
+    "R" "rl" "undo silent-interface IFACE" "p-no-quiet"
+    "R" "rl" "undo silent-interface all" "p-no-quiet-all"
+    "R" "rl" "default-route-advertise" "p-default"
+    "R" "rl" "default-route-advertise always" "p-default-always"
+    "R" "rl" "undo default-route-advertise" "p-no-default"
+    "R" "rl" "import-route static" "p-static"
+    "R" "rl" "undo import-route static" "p-no-static"
+    "R" "rl" "import-route direct" "p-connected"
+    "R" "rl" "undo import-route direct" "p-no-connected"
+
+    "A" "rl" "network A.B.C.D A.B.C.D" "p-net"
+    "A" "rl" "undo network A.B.C.D A.B.C.D" "p-no-net"
+
+    "V" "sl" "description LINE" "v-desc"
+    "V" "sl" "undo description" "v-no-desc"
+    "V" "sl" "name WORD" "v-desc"
+    "V" "sl" "undo name" "v-no-desc"
+    "V" "sl" "port LINE" "v-port"
+
+    "I" "" "description LINE" "desc"
+    "I" "" "undo description" "no-desc"
+    "I" "" "shutdown" "shut"
+    "I" "" "undo shutdown" "no-shut"
+    "I" "" "ip address A.B.C.D MASK" "addr"
+    "I" "" "ip address A.B.C.D MASK sub" "addr-sub"
+    "I" "" "undo ip address" "no-addr"
+    "I" "" "undo ip address A.B.C.D MASK" "no-addr-one"
+    "I" "" "undo ip address A.B.C.D MASK sub" "no-addr-sub"
+    "I" "" "negotiation auto" "auto"
+    "I" "" "undo negotiation auto" "nothing"
+    "I" "" "speed <10-1000>" "speed"
+    "I" "" "undo speed" "no-speed"
+    "I" "" "duplex full" "full"
+    "I" "" "duplex half" "half"
+    "I" "" "undo duplex" "no-duplex"
+    "I" "r" "dot1q termination vid <1-4094>" "dot1q"
+    "I" "r" "undo dot1q termination vid <1-4094>" "no-dot1q"
+    "I" "r" "arp broadcast enable" "nothing"
+    "I" "l" "portswitch" "l2"
+    "I" "l" "undo portswitch" "l3"
+    "I" "sl" "port link-type access" "p-access"
+    "I" "sl" "port link-type trunk" "p-trunk"
+    "I" "sl" "port link-type hybrid" "p-hybrid"
+    "I" "sl" "undo port link-type" "p-hybrid"
+    "I" "sl" "port default vlan <1-4094>" "p-vlan"
+    "I" "sl" "undo port default vlan" "no-p-vlan"
+    "I" "sl" "port trunk allow-pass vlan LINE" "t-allow"
+    "I" "sl" "undo port trunk allow-pass vlan LINE" "t-deny"
+    "I" "sl" "port trunk pvid vlan <1-4094>" "t-pvid"
+    "I" "sl" "undo port trunk pvid vlan" "no-t-pvid"
+    "I" "sl" "port hybrid tagged vlan LINE" "h-tag"
+    "I" "sl" "port hybrid untagged vlan LINE" "h-untag"
+    "I" "sl" "undo port hybrid vlan LINE" "h-none"
+    "I" "sl" "port hybrid pvid vlan <1-4094>" "h-pvid"
+    "I" "sl" "undo port hybrid pvid vlan" "no-h-pvid"
+    "I" "sl" "stp cost <1-200000000>" "p-stp-cost"
+    "I" "sl" "undo stp cost" "p-no-stp-cost"
+    "I" "sl" "stp port priority <0-240>" "p-port-prio"
+    "I" "sl" "undo stp port priority" "p-no-port-prio"
+    "I" "sl" "stp edged-port enable" "p-edge"
+    "I" "sl" "stp edged-port disable" "p-no-edge"
+    "I" "sl" "undo stp edged-port" "p-no-edge"
+    "I" "rl" "ospf cost <1-65535>" "p-if-cost"
+    "I" "rl" "undo ospf cost" "p-if-no-cost"
+    "I" "rl" "ospf dr-priority <0-255>" "p-if-prio"
+    "I" "rl" "undo ospf dr-priority" "p-if-no-prio"
+    "I" "rl" "ospf enable area <0-4294967295>" "p-if-area1"
+    "I" "rl" "ospf enable area A.B.C.D" "p-if-area1"
+    "I" "rl" "ospf enable <1-65535> area <0-4294967295>" "p-if-area"
+    "I" "rl" "ospf enable <1-65535> area A.B.C.D" "p-if-area"
+    "I" "rl" "undo ospf enable <1-65535> area <0-4294967295>" "p-if-no-area"
+    "I" "rl" "undo ospf enable <1-65535> area A.B.C.D" "p-if-no-area"
+};
+
+/// Commands of real devices that this version does not simulate, by the view they start in.
+static LATER: &[(&str, &str)] = &[
+    ("U", "debugging undebugging startup copy delete dir ftp telnet stelnet tftp clock schedule license patch compare format mkdir move rename lock language-mode"),
+    ("S", "aaa acl arp bfd bgp bridge clock cluster dhcp dns domain drop-profile error-down firewall ftp gvrp http icmp igmp ip ipsec ipv6 isis lacp \
+           lldp local-user loopback-detect mac-address mpls multicast nat ndp ntdp ntp-service observe-port ospf ospfv3 pki pppoe-server qos radius-server \
+           rip route-policy router rsa smart-link snmp-agent ssh stack stelnet stp super telnet time-range traffic tunnel user-interface vrrp wlan set undo"),
+    ("I", "arp bfd bpdu combo dhcp dialer dns eth-trunk gvrp igmp ip ipsec ipv6 isis jumboframe lldp loopback-detect mac-address mpls mtu nat ospf pim \
+           port port-isolate port-security pppoe-client qos rip single-fiber smart-link statistic storm-control stp traffic-filter traffic-limit \
+           traffic-policy traffic-secure tunnel-protocol vrrp eee trust undo"),
+    ("R", "asbr-summary bandwidth-reference bfd default filter filter-policy frr graceful-restart import-route lsa-arrival-interval maximum \
+           nexthop peer preference retransmission-limit spf-schedule-interval stub-router undo vlink-peer"),
+    ("A", "abr-summary authentication-mode default-cost filter nssa stub vlink-peer undo"),
+    ("V", "igmp-snooping mac-address mux-vlan statistic arp dhcp undo"),
+];
+
+/// Views whose lines belong to them: how they are opened, and what the prompt shows.
+static SECTIONS: &[(&str, &str)] = &[
+    ("aaa", "aaa"),
+    ("acl", "acl"),
+    ("bgp", "bgp"),
+    ("rip", "rip"),
+    ("isis", "isis"),
+    ("ip pool", "ip-pool"),
+    ("user-interface", "ui"),
+    ("firewall zone", "zone"),
+    ("nat address-group", "nat"),
+    ("traffic classifier", "classifier"),
+    ("traffic behavior", "behavior"),
+    ("traffic policy", "trafficpolicy"),
+    ("route-policy", "route-policy"),
+    ("wlan", "wlan"),
+    ("stp region-configuration", "mst-region"),
+];
+
+const DISPLAY_LATER: &str = "aaa acl alarm arp bfd bgp bridge cpu-usage current device dhcp diagnostic-information dns elabel environment esn eth-trunk fan fib \
+    firewall http icmp igmp interface ip ipsec ipv6 isis lacp license lldp local-user logbuffer mac-address memory-usage mpls multicast nat ntp-service \
+    ospf patch pki port power qos rip route-policy router rsa schedule snmp-agent ssh stack startup stp tcp telnet temperature traffic transceiver \
+    trapbuffer udp user-interface users vlan vrrp wlan";
+
+fn letter(at: &At) -> char {
+    match at {
+        At::User | At::Priv => 'U',
+        At::Config | At::Skip(_) => 'S',
+        At::If(_) => 'I',
+        At::Vlan(_) => 'V',
+        At::Router(_) => 'R',
+        At::Area(..) => 'A',
+    }
+}
+
+pub fn available(kind: Kind, view: char) -> Vec<&'static Cmd> {
+    let k = match kind {
+        Kind::Router => 'r',
+        Kind::Switch => 's',
+        _ => 'l',
+    };
+    CMDS.iter().filter(|c| c.modes.contains(view) && (c.only.is_empty() || c.only.contains(k))).collect()
+}
+
+pub fn prompt(d: &Device, s: &Session) -> String {
+    if s.banner.is_some() {
+        return String::new();
+    }
+    let h = &d.hostname;
+    match &s.at {
+        At::User | At::Priv => format!("<{h}>"),
+        At::Config => format!("[{h}]"),
+        At::If(v) if v.len() > 1 => format!("[{h}-port-group]"),
+        At::If(v) => format!("[{h}-{}]", v[0]),
+        At::Vlan(v) => format!("[{h}-vlan{}]", v[0]),
+        At::Router(p) => format!("[{h}-ospf-{p}]"),
+        At::Area(p, a) => format!("[{h}-ospf-{p}-area-{}]", crate::proto::area_text(*a)),
+        At::Skip(p) => format!("[{h}-{p}]"),
+    }
+}
+
+/// `10 20 30 to 40`, as VRP writes lists of VLANs.
+fn vlan_list(s: &str) -> Option<Vlans> {
+    let mut out = Vlans::none();
+    let w: Vec<&str> = s.split_whitespace().collect();
+    let num = |x: &str| x.parse::<u16>().ok().filter(|n| (1..=4094).contains(n));
+    let mut i = 0;
+    while i < w.len() {
+        let a = num(w[i])?;
+        let b = if w.get(i + 1).is_some_and(|x| x.eq_ignore_ascii_case("to")) {
+            i += 2;
+            num(w.get(i)?)?
+        } else {
+            a
+        };
+        (a <= b).then_some(())?;
+        (a..=b).for_each(|v| out.set(v, true));
+        i += 1;
+    }
+    (!w.is_empty()).then_some(out)
+}
+
+pub fn vlan_text(v: &Vlans) -> String {
+    let mut out: Vec<String> = vec![];
+    for part in v.to_string().split(',') {
+        match part.split_once('-') {
+            Some((a, b)) => out.push(format!("{a} to {b}")),
+            None => out.push(part.into()),
+        }
+    }
+    out.join(" ")
+}
+
+/// `GE0/0/1` in tables.
+fn ge(name: &str) -> String {
+    name.replacen("XGigabitEthernet", "XGE", 1).replacen("GigabitEthernet", "GE", 1).replacen("Ethernet", "Eth", 1)
+}
+
+fn vlan_desc(v: u16, name: &str) -> String {
+    if name == vlan_name(v) { format!("VLAN {v:04}") } else { name.into() }
+}
+
+fn ms(us: u64) -> u64 {
+    us.div_ceil(1000)
+}
+
+pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
+    let f = &d.ifaces[i];
+    let mut t = vec![format!("interface {}", f.name)];
+    let mut p = |s: String| t.push(format!(" {s}"));
+    if !f.desc.is_empty() {
+        p(format!("description {}", f.desc));
+    }
+    if f.shutdown {
+        p("shutdown".into());
+    }
+    if f.speed != "auto" || f.duplex != "auto" {
+        p("undo negotiation auto".into());
+    }
+    if f.speed != "auto" {
+        p(format!("speed {}", f.speed));
+    }
+    if f.duplex != "auto" {
+        p(format!("duplex {}", f.duplex));
+    }
+    if let Some((v, _)) = f.tag {
+        p(format!("dot1q termination vid {v}"));
+    }
+    if f.kind == PortKind::Physical && d.kind.switches() {
+        let none = Vlans::none();
+        let mut one = Vlans::none();
+        one.set(1, true);
+        match f.mode {
+            Mode::Routed => p("undo portswitch".into()),
+            Mode::Access => {
+                p("port link-type access".into());
+                if f.access != 1 {
+                    p(format!("port default vlan {}", f.access));
+                }
+            }
+            Mode::Trunk => {
+                p("port link-type trunk".into());
+                if f.native != 1 {
+                    p(format!("port trunk pvid vlan {}", f.native));
+                }
+                if !f.allowed.has(1) {
+                    p("undo port trunk allow-pass vlan 1".into());
+                }
+                let mut rest = f.allowed.clone();
+                rest.set(1, false);
+                if rest != none {
+                    p(format!("port trunk allow-pass vlan {}", vlan_text(&rest)));
+                }
+            }
+            _ => {
+                if f.native != 1 {
+                    p(format!("port hybrid pvid vlan {}", f.native));
+                }
+                if !f.untagged.has(1) {
+                    p("undo port hybrid vlan 1".into());
+                }
+                if f.allowed != none {
+                    p(format!("port hybrid tagged vlan {}", vlan_text(&f.allowed)));
+                }
+                let mut rest = f.untagged.clone();
+                rest.set(1, false);
+                if f.untagged != one && rest != none {
+                    p(format!("port hybrid untagged vlan {}", vlan_text(&rest)));
+                }
+            }
+        }
+    }
+    for (k, n) in f.ips.iter().enumerate() {
+        p(format!("ip address {} {}{}", n.ip, n.mask(), if k > 0 { " sub" } else { "" }));
+    }
+    crate::proto_cli::vrp_iface(d, i).into_iter().for_each(&mut p);
+    if f.tag.is_some() {
+        p("arp broadcast enable".into());
+    }
+    t.push("#".into());
+    t
+}
+
+pub fn config(d: &Device, compact: bool) -> Vec<String> {
+    let mut t = vec!["#".to_string(), format!("sysname {}", d.hostname), "#".into()];
+    let mut all = Vlans::none();
+    d.vlans.keys().filter(|v| **v != 1).for_each(|v| all.set(*v, true));
+    if all != Vlans::none() {
+        // Long lists are split, as on the device: ten entries a line.
+        for part in vlan_text(&all).replace(" to ", "~").split(' ').collect::<Vec<_>>().chunks(10) {
+            t.push(format!("vlan batch {}", part.join(" ").replace('~', " to ")));
+        }
+        t.push("#".into());
+    }
+    t.extend(crate::proto_cli::vrp_stp_config(d));
+    if !d.banner.is_empty() {
+        t.extend(format!("header shell information \"{}\"", d.banner).split('\n').map(String::from));
+        t.push("#".into());
+    }
+    for (v, name) in d.vlans.iter().filter(|(v, n)| **n != vlan_name(**v)) {
+        t.extend([format!("vlan {v}"), format!(" description {name}"), "#".into()]);
+    }
+    for i in d.ordered() {
+        let lines = iface_config(d, i);
+        let plain = matches!(d.ifaces[i].kind, PortKind::Physical | PortKind::Svi(1)) && lines.len() == 2;
+        if !compact || !plain {
+            t.extend(lines);
+        }
+    }
+    if !compact {
+        t.extend(["interface NULL0".into(), "#".into()]);
+    }
+    t.extend(crate::proto_cli::vrp_ospf_config(d));
+    for r in &d.routes {
+        let mut l = format!("ip route-static {} {}", r.net.ip, r.net.mask());
+        if let Some(o) = &r.out {
+            l += &format!(" {o}");
+        }
+        if let Some(v) = r.via {
+            l += &format!(" {v}");
+        }
+        if r.distance != 60 {
+            l += &format!(" preference {}", r.distance);
+        }
+        if !r.name.is_empty() && r.out.is_none() {
+            l += &format!(" description {}", r.name);
+        }
+        t.push(l);
+    }
+    if !d.routes.is_empty() {
+        t.push("#".into());
+    }
+    t.push("return".into());
+    t
+}
+
+impl Lab {
+    pub fn vrp_exec(&mut self, d: usize, s: &mut Session, line: &str) -> Reply {
+        if let Some((end, mut text)) = s.banner.take() {
+            match line.split_once(end) {
+                Some((last, _)) => {
+                    text.push_str(last);
+                    self.devices[d].banner = text;
+                }
+                None => {
+                    text.push_str(line);
+                    text.push('\n');
+                    s.banner = Some((end, text));
+                }
+            }
+            return ok("");
+        }
+        let body = line.trim_end();
+        let bare = body.trim_start();
+        if bare.is_empty() || bare.starts_with('#') {
+            return ok("");
+        }
+        s.history.push(bare.into());
+        if s.history.len() > 200 {
+            s.history.remove(0);
+        }
+        let (cmd, pipe) = if "display".starts_with(&bare.split(' ').next().unwrap_or("").to_lowercase()) { split_pipe_any(body) } else { split_pipe(body) };
+        let mut r = self.vrp_line(d, s, cmd);
+        if let (Some(how), None) = (pipe, r.error) {
+            match filter(&r.out, how) {
+                Ok(t) => r.out = t,
+                Err(()) => return self.vrp_wrong(d, s, body.find('|').unwrap_or(0) + 1, "Unrecognized command"),
+            }
+        }
+        r
+    }
+
+    fn vrp_wrong(&self, d: usize, s: &Session, at: usize, what: &str) -> Reply {
+        let pad = " ".repeat(prompt(&self.devices[d], s).chars().count() + at);
+        let kind = match what {
+            "Incomplete command" => "incomplete",
+            "Ambiguous command" => "ambiguous",
+            _ => "invalid",
+        };
+        err(kind, format!("{pad}^\nError: {what} found at '^' position."))
+    }
+
+    fn vrp_line(&mut self, d: usize, s: &mut Session, line: &str) -> Reply {
+        let dev = self.devices[d].clone();
+        let name = |x: &str| dev.iface_name(x);
+        let table = |view| Table { cmds: available(dev.kind, view), iface: &name, types: dev.iface_types() };
+        let view = letter(&s.at);
+        let mut m = table(view).find(line);
+        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Area(..)) {
+            let up = table('R').find(line);
+            if let (At::Area(p, _), Match::Ok(..)) = (&s.at, &up) {
+                s.at = At::Router(*p);
+                m = up;
+            }
+        }
+        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Area(..)) {
+            let system = table('S').find(line);
+            if matches!(system, Match::Ok(..)) {
+                s.at = At::Config;
+                m = system;
+            }
+        }
+        if let Match::Ok(id, args) = m {
+            if let (At::Skip(_), false) = (&s.at, matches!(id, "quit" | "return" | "ping" | "tracert") || id.starts_with("d-")) {
+                s.at = At::Config;
+            }
+            return self.vrp_run(d, s, id, &args);
+        }
+        let low = line.trim_start().to_lowercase();
+        let known = low.strip_prefix("undo ").unwrap_or(&low).trim_start();
+        let words: Vec<&str> = known.split_whitespace().collect();
+        let undo = low.starts_with("undo ");
+        if view != 'U' && !undo {
+            let opens = |w: &str| {
+                let want: Vec<&str> = w.split(' ').collect();
+                words.len() >= want.len() && want.iter().zip(&words).all(|(w, t)| w == t || (t.len() >= 3 && w.starts_with(t)))
+            };
+            if let Some((_, p)) = SECTIONS.iter().find(|(w, _)| opens(w)) {
+                s.at = At::Skip(p);
+                return err("unsupported", NOT_YET);
+            }
+        }
+        if let At::Skip(_) = s.at {
+            return err("unsupported", NOT_YET);
+        }
+        let end = line.trim_end().len();
+        match m {
+            Match::Incomplete => return self.vrp_wrong(d, s, end + 1, "Incomplete command"),
+            Match::Ambiguous => return self.vrp_wrong(d, s, line.len() - line.trim_start().len(), "Ambiguous command"),
+            _ => {}
+        }
+        let Match::Invalid(at) = m else { return ok("") };
+        let first = words.first().copied().unwrap_or("");
+        let second = words.get(1).copied().unwrap_or("");
+        let place = line[..at].split_whitespace().count() - usize::from(undo && at > 0);
+        let display = first.len() >= 3 && "display".starts_with(first);
+        // Right on a real device up to where our tables end: say "not yet", not "wrong".
+        let later = if display {
+            (1..=2).contains(&place) && starts(DISPLAY_LATER, second) && !(place == 2 && words.len() == 3 && ["routing-table", "interface"].contains(&second))
+        } else {
+            place <= 1 && LATER.iter().any(|(v, w)| (v.contains(view) || view != 'U' && *v == "S") && starts(w, first))
+        };
+        if later {
+            return err("unsupported", NOT_YET);
+        }
+        // A wrong value where a value belongs, a wrong word elsewhere.
+        let next = table(view).next(&line[..at]).or_else(|_| table('S').next(&line[..at])).unwrap_or_default();
+        let value = next.iter().any(|w| w.starts_with('<') && w != "<cr>" || ["A.B.C.D", "MASK", "LINE", "WORD"].contains(&w.as_str()) || dev.iface_types().contains(w));
+        self.vrp_wrong(d, s, at, if value && place > 0 { "Wrong parameter" } else { "Unrecognized command" })
+    }
+
+    pub fn vrp_help(&self, d: usize, s: &Session, line: &str) -> String {
+        let dev = &self.devices[d];
+        let table = Table { cmds: available(dev.kind, letter(&s.at)), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() };
+        match table.next(line) {
+            Ok(w) if w.is_empty() => "Error: Unrecognized command found at '^' position.".into(),
+            Ok(w) => {
+                let wide = w.iter().map(|x| x.len()).max().unwrap_or(0).max(12);
+                w.iter().map(|x| format!("  {x:wide$}  {}", help_text(line, x)).trim_end().to_string()).collect::<Vec<_>>().join("\n")
+            }
+            Err(Match::Ambiguous) => "Error: Ambiguous command found at '^' position.".into(),
+            Err(_) => "Error: Unrecognized command found at '^' position.".into(),
+        }
+    }
+
+    pub fn vrp_complete(&self, d: usize, s: &Session, line: &str) -> Option<String> {
+        let dev = &self.devices[d];
+        let name = |x: &str| dev.iface_name(x);
+        let go = |view| Table { cmds: available(dev.kind, view), iface: &name, types: dev.iface_types() }.complete(line);
+        go(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Area(..)).then(|| go('S')).flatten())
+    }
+
+    fn vrp_run(&mut self, d: usize, s: &mut Session, id: &str, a: &[String]) -> Reply {
+        let num = |i: usize| a[i].parse::<u16>().unwrap_or(0);
+        match id {
+            "system" => {
+                s.at = At::Config;
+                return ok("Enter system view, return user view with Ctrl+Z.");
+            }
+            "quit" => {
+                s.at = match s.at {
+                    At::User | At::Priv => return Reply { closed: true, ..Default::default() },
+                    At::Config => At::User,
+                    At::Area(p, _) => At::Router(p),
+                    _ => At::Config,
+                }
+            }
+            "return" => s.at = At::User,
+            "nothing" => {}
+            "save" => {
+                self.devices[d].startup = Some(config(&self.devices[d], true));
+                return ok("The current configuration will be written to the device.\nInfo: The current configuration was saved to the device successfully.");
+            }
+            "erase" => {
+                self.devices[d].startup = None;
+                return ok("Info: Now clearing the configuration in the device.\nInfo: Succeeded in clearing the configuration in the device.");
+            }
+            "reboot" => {
+                self.reload(d);
+                *s = Session::default();
+                return ok("Info: system is rebooting, please wait...");
+            }
+            "reset-arp" => self.devices[d].arp.clear(),
+            "reset-mac" => self.devices[d].macs.clear(),
+            "reset-count" => self.devices[d].ifaces.iter_mut().for_each(|f| f.count = Counters::default()),
+            "ping" => return self.vrp_ping(d, &a[0]),
+            "tracert" => return self.vrp_tracert(d, &a[0]),
+            "d-hist" => return ok(s.history.iter().rev().take(10).rev().map(|h| format!("  {h}")).collect::<Vec<_>>().join("\n")),
+            "d-this" => {
+                let dev = &self.devices[d];
+                let t: Vec<String> = match &s.at {
+                    At::If(v) => v.iter().filter_map(|n| dev.iface(n)).flat_map(|i| iface_config(dev, i)).collect(),
+                    At::Vlan(v) => {
+                        let n = &dev.vlans[&v[0]];
+                        let mut t = vec![format!("vlan {}", v[0])];
+                        if *n != vlan_name(v[0]) {
+                            t.push(format!(" description {n}"));
+                        }
+                        t.push("#".into());
+                        t
+                    }
+                    At::Router(_) | At::Area(..) => crate::proto_cli::vrp_ospf_config(dev),
+                    _ => vec![format!("sysname {}", dev.hostname), "#".into()],
+                };
+                return ok(format!("#\n{}\nreturn", t.join("\n")));
+            }
+            _ if id.starts_with("p-") && !matches!(id, "p-access" | "p-trunk" | "p-hybrid" | "p-vlan") => return self.proto_run(d, s, id, a),
+            _ if id.starts_with("d-stp") || id.starts_with("d-ospf") => return self.vrp_proto_display(d, id),
+            _ if id.starts_with("d-") => return self.vrp_display(d, id, a),
+
+            // ---- system view ----
+            "name" => {
+                if a[0].len() > 246 {
+                    return rejected("The length of the host name is out of range.");
+                }
+                self.devices[d].hostname = a[0].clone();
+            }
+            "no-name" => self.devices[d].hostname = "Huawei".into(),
+            "header" => {
+                // "text", %text%, or the first character at both ends; it may run over several lines.
+                let mut c = a[0].chars();
+                let end = c.next().unwrap_or('"');
+                match c.as_str().split_once(end) {
+                    Some((t, _)) => self.devices[d].banner = t.into(),
+                    None => s.banner = Some((end, format!("{}\n", c.as_str()))),
+                }
+            }
+            "no-header" => self.devices[d].banner.clear(),
+            "int" => {
+                if a[0] == "NULL0" {
+                    return ok("");
+                }
+                let dev = &mut self.devices[d];
+                if let Some(v) = a[0].strip_prefix("Vlanif") {
+                    if !dev.vlans.contains_key(&v.parse().unwrap_or(0)) {
+                        return rejected("Can not create this interface because the interface number is invalid: create the VLAN first.");
+                    }
+                }
+                dev.ensure_iface(&a[0]);
+                s.at = At::If(vec![a[0].clone()]);
+            }
+            "group" => {
+                let dev = &self.devices[d];
+                // g0/0/1 to g0/0/8 g0/0/12
+                let spaced = a[0].replace(" to ", "~").replace(" TO ", "~");
+                let mut list: Vec<String> = vec![];
+                for part in join_types(&spaced) {
+                    let (x, y) = part.split_once('~').unwrap_or((&part, &part));
+                    let ends = dev.iface_name(x).zip(dev.iface_name(y)).and_then(|(x, y)| dev.iface(&x).zip(dev.iface(&y)));
+                    match ends {
+                        Some((x, y)) if x <= y && y < dev.ports => list.extend((x..=y).map(|i| dev.ifaces[i].name.clone())),
+                        _ => return rejected("Wrong parameter: name ports of this device, for example g0/0/1 to g0/0/4."),
+                    }
+                }
+                if list.len() == 1 {
+                    list.push(list[0].clone());
+                }
+                s.at = At::If(list);
+            }
+            "no-int" => {
+                let dev = &mut self.devices[d];
+                match dev.iface(&a[0]) {
+                    None => return rejected("The interface does not exist."),
+                    Some(i) if dev.ifaces[i].kind == PortKind::Physical => return rejected("The physical interface cannot be deleted."),
+                    Some(i) => dev.drop_iface(i),
+                }
+            }
+            "vlan" => {
+                self.devices[d].vlans.entry(num(0)).or_insert(vlan_name(num(0)));
+                s.at = At::Vlan(vec![num(0)]);
+            }
+            "batch" => {
+                let Some(v) = vlan_list(&a[0]) else { return rejected("Wrong parameter: VLANs are written 10 20 30 to 40.") };
+                for n in v.iter() {
+                    self.devices[d].vlans.entry(n).or_insert(vlan_name(n));
+                }
+                return ok("Info: This operation may take a few seconds. Please wait for a moment...done.");
+            }
+            "no-vlan" | "no-batch" => {
+                let Some(v) = vlan_list(&a[0]) else { return rejected("Wrong parameter: VLANs are written 10 20 30 to 40.") };
+                let dev = &mut self.devices[d];
+                if v.has(1) {
+                    return rejected("The default VLAN cannot be deleted.");
+                }
+                if v.iter().any(|n| dev.svi(n).is_some()) {
+                    return rejected("The VLAN has a L3 interface. Please delete it first.");
+                }
+                for n in v.iter() {
+                    dev.vlans.remove(&n);
+                    dev.macs.retain(|k, _| k.0 != n);
+                }
+            }
+            _ if id.starts_with("route-") => return self.vrp_route(d, id, a),
+            _ if id.starts_with("no-route") => {
+                let net = Net::new(a[0].parse().unwrap_or(Ip::UNSPECIFIED), mask_len(&a[1]));
+                let dev = &mut self.devices[d];
+                let n = dev.routes.len();
+                dev.routes.retain(|r| {
+                    !(r.net == Net::new(net.network(), net.len)
+                        && match id {
+                            "no-route" => true,
+                            "no-route-via" => r.via.map(|v| v.to_string()).as_deref() == Some(&a[2]),
+                            _ => r.out.as_deref() == Some(&a[2]),
+                        })
+                });
+                if n == dev.routes.len() {
+                    return rejected("The specified route does not exist.");
+                }
+            }
+
+            // ---- VLAN view ----
+            "v-desc" | "v-no-desc" => {
+                if let At::Vlan(v) = &s.at {
+                    self.devices[d].vlans.insert(v[0], a.first().cloned().unwrap_or(vlan_name(v[0])));
+                }
+            }
+            "v-port" => {
+                let At::Vlan(v) = s.at.clone() else { return ok("") };
+                let mut inner = Session { at: At::Config, ..Default::default() };
+                let r = self.vrp_run(d, &mut inner, "group", a);
+                let At::If(ports) = inner.at else { return r };
+                for n in ports {
+                    let i = self.devices[d].iface(&n).unwrap_or(0);
+                    let f = &mut self.devices[d].ifaces[i];
+                    if f.mode != Mode::Access {
+                        return rejected("The port is not an access port: port link-type access.");
+                    }
+                    f.access = v[0];
+                }
+            }
+
+            // ---- interface view ----
+            _ => {
+                let At::If(names) = s.at.clone() else { return ok("") };
+                let mut out = Reply::default();
+                for n in names {
+                    if let Some(i) = self.devices[d].iface(&n) {
+                        let r = self.vrp_iface(d, i, id, a);
+                        out.error = out.error.or(r.error);
+                        if !r.out.is_empty() && !out.out.contains(&r.out) {
+                            out.out += &format!("{}{}", if out.out.is_empty() { "" } else { "\n" }, r.out);
+                        }
+                    }
+                }
+                return out;
+            }
+        }
+        ok("")
+    }
+
+    fn vrp_route(&mut self, d: usize, id: &str, a: &[String]) -> Reply {
+        let net = Net::new(a[0].parse().unwrap_or(Ip::UNSPECIFIED), mask_len(&a[1]));
+        // VRP cuts host bits off by itself.
+        let net = Net::new(net.network(), net.len);
+        let dev = &mut self.devices[d];
+        let (out, via, rest) = match id {
+            _ if id.starts_with("route-via") => (None, a[2].parse::<Ip>().ok(), &a[3..]),
+            _ if id.starts_with("route-full") => (Some(a[2].clone()), a[3].parse().ok(), &a[4..]),
+            _ => (Some(a[2].clone()), None, &a[3..]),
+        };
+        if via.is_some_and(|v| !usable(v) || dev.ifaces.iter().any(|f| f.ips.iter().any(|n| n.ip == v))) {
+            return rejected("The next hop address is invalid.");
+        }
+        if let (Some(o), None) = (&out, via) {
+            // On Ethernet VRP wants to know whom to ask.
+            if dev.iface(o).is_some_and(|i| dev.ifaces[i].kind != PortKind::Loopback) {
+                return rejected("The outbound interface is a broadcast interface: a next hop address must be specified.");
+            }
+        }
+        let distance = if id.ends_with("pref") || id.ends_with("both") { rest[0].parse().unwrap_or(60) } else { 60 };
+        let name = if id.ends_with("desc") || id.ends_with("both") { rest.last().cloned().unwrap_or_default() } else { String::new() };
+        dev.routes.retain(|r| !(r.net == net && r.via == via && r.out == out));
+        dev.routes.push(Static { net, via, out, distance, name });
+        ok("")
+    }
+
+    fn vrp_iface(&mut self, d: usize, i: usize, id: &str, a: &[String]) -> Reply {
+        let num = |i: usize| a[i].parse::<u16>().unwrap_or(0);
+        let port = self.devices[d].is_switchport(i);
+        let physical = self.devices[d].ifaces[i].kind == PortKind::Physical;
+        let l2 = id.starts_with("p-") || id.starts_with("no-p-") || id.starts_with("t-") || id.starts_with("no-t-") || id.starts_with("h-") || id.starts_with("no-h-");
+        if l2 && !port {
+            return rejected("The interface is not a layer 2 port.");
+        }
+        let dev = &mut self.devices[d];
+        if id == "addr" || id == "addr-sub" {
+            if port {
+                return rejected("A layer 2 port has no IP address. Give it to an interface Vlanif.");
+            }
+            if matches!(dev.ifaces[i].kind, PortKind::Sub { .. }) && dev.ifaces[i].tag.is_none() {
+                return rejected("Set the VLAN of the subinterface first: dot1q termination vid.");
+            }
+            let n = Net::new(a[0].parse().unwrap_or(Ip::UNSPECIFIED), mask_len(&a[1]));
+            if !n.is_host() || n.len == 0 {
+                return rejected("The specified IP address is invalid.");
+            }
+            for (o, f) in dev.ifaces.iter().enumerate() {
+                for (k, x) in f.ips.iter().enumerate() {
+                    let replaced = o == i && k == 0 && id == "addr";
+                    if !replaced && x.overlaps(n) && !(o == i && x.network() == n.network() && x.len == n.len && x.ip != n.ip) {
+                        return rejected(&format!("The specified address conflicts with another address ({}).", f.name));
+                    }
+                }
+            }
+            let ips = &mut dev.ifaces[i].ips;
+            match (id, ips.is_empty()) {
+                ("addr", false) => ips[0] = n,
+                ("addr", true) => ips.push(n),
+                (_, true) => return rejected("Please configure the primary address first."),
+                _ => ips.push(n),
+            }
+            dev.arp.retain(|_, l| l.iface != i);
+            return ok("");
+        }
+        let list = || vlan_list(&a[0]);
+        let all = || if a[0].eq_ignore_ascii_case("all") { Some(Vlans::all()) } else { vlan_list(&a[0]) };
+        let bad_list = || rejected("Wrong parameter: VLANs are written 10 20 30 to 40.");
+        let wrong_type = || rejected("Please renew the default configurations: the link type of the port does not fit.");
+        let taken = dev.ifaces.iter().enumerate().any(|(o, f)| {
+            let same = matches!((f.kind, dev.ifaces[i].kind), (PortKind::Sub { parent: x }, PortKind::Sub { parent: y }) if x == y);
+            id == "dot1q" && o != i && same && f.tag.is_some_and(|t| t.0 == num(0))
+        });
+        let exists = id != "p-vlan" || dev.vlans.contains_key(&num(0));
+        let f = &mut dev.ifaces[i];
+        match id {
+            "desc" => f.desc = a[0].clone(),
+            "no-desc" => f.desc.clear(),
+            "shut" => f.shutdown = true,
+            "no-shut" => f.shutdown = false,
+            "no-addr" => {
+                f.ips.clear();
+                dev.arp.retain(|_, l| l.iface != i);
+            }
+            "no-addr-one" | "no-addr-sub" => {
+                let at = f.ips.iter().position(|n| n.ip.to_string() == a[0]);
+                match at {
+                    Some(0) if f.ips.len() > 1 => return rejected("Please delete the sub address first."),
+                    Some(k) => {
+                        f.ips.remove(k);
+                    }
+                    None => return rejected("The address does not exist."),
+                }
+                dev.arp.retain(|_, l| l.iface != i);
+            }
+            "auto" => {
+                f.speed = "auto".into();
+                f.duplex = "auto".into();
+            }
+            "speed" if !matches!(num(0), 10 | 100 | 1000) => return rejected("The speed is 10, 100 or 1000."),
+            "speed" => f.speed = a[0].clone(),
+            "no-speed" => f.speed = "auto".into(),
+            "full" | "half" => f.duplex = id.into(),
+            "no-duplex" => f.duplex = "auto".into(),
+            "dot1q" if physical => return rejected("This belongs on a subinterface, for example interface g0/0/0.10."),
+            "dot1q" if taken => return rejected("The VLAN is already used by another subinterface of this port."),
+            "dot1q" => f.tag = Some((num(0), false)),
+            "no-dot1q" => {
+                f.tag = None;
+                f.ips.clear();
+            }
+            "l2" if physical && f.mode == Mode::Routed => {
+                f.ips.clear();
+                hybrid(f);
+            }
+            "l3" if physical => {
+                f.mode = Mode::Routed;
+                dev.macs.retain(|_, m| m.iface != i);
+            }
+            "l2" | "l3" => return rejected("This is not a physical port."),
+            "p-access" => {
+                if f.mode != Mode::Access {
+                    f.mode = Mode::Access;
+                    f.access = 1;
+                }
+            }
+            "p-trunk" => {
+                if f.mode != Mode::Trunk {
+                    f.mode = Mode::Trunk;
+                    f.native = 1;
+                    // Unlike Cisco: only VLAN 1 passes until allow-pass names more.
+                    f.allowed = Vlans::none();
+                    f.allowed.set(1, true);
+                }
+            }
+            "p-hybrid" => {
+                if f.mode != Mode::Hybrid {
+                    hybrid(f);
+                }
+            }
+            "p-vlan" if f.mode != Mode::Access => return wrong_type(),
+            "p-vlan" if !exists => return rejected("The VLAN does not exist."),
+            "p-vlan" => f.access = num(0),
+            "no-p-vlan" => f.access = 1,
+            _ if (id.starts_with("t-") || id.starts_with("no-t-")) && f.mode != Mode::Trunk => return wrong_type(),
+            _ if (id.starts_with("h-") || id.starts_with("no-h-")) && f.mode != Mode::Hybrid => return wrong_type(),
+            "t-allow" | "t-deny" => {
+                let Some(v) = all() else { return bad_list() };
+                v.iter().for_each(|n| f.allowed.set(n, id == "t-allow"));
+            }
+            "t-pvid" | "h-pvid" => f.native = num(0),
+            "no-t-pvid" | "no-h-pvid" => f.native = 1,
+            "h-tag" | "h-untag" | "h-none" => {
+                let Some(v) = list() else { return bad_list() };
+                for n in v.iter() {
+                    f.allowed.set(n, id == "h-tag");
+                    f.untagged.set(n, id == "h-untag");
+                }
+            }
+            _ => return err("unsupported", NOT_YET),
+        }
+        ok("")
+    }
+
+    fn vrp_ping(&mut self, d: usize, line: &str) -> Reply {
+        let mut spec = ProbeSpec { size: 84, ..ProbeSpec::to(Ip::UNSPECIFIED) };
+        let (mut count, mut dst) = (5u16, None);
+        let usage = || rejected("ping takes: [-c 1-1000] [-s 20-1472] [-a source address] [-t timeout in ms] address");
+        let mut w = line.split_whitespace();
+        while let Some(k) = w.next() {
+            if !k.starts_with('-') {
+                match k.parse::<Ip>() {
+                    Ok(ip) if dst.is_none() => dst = Some(ip),
+                    _ => return rejected(&format!("Unknown host {k}. netzy has no DNS yet: use an IP address.")),
+                }
+                continue;
+            }
+            let v = w.next().unwrap_or("");
+            let n = v.parse::<u32>().unwrap_or(0);
+            match k {
+                "-c" if (1..=1000).contains(&n) => count = n as u16,
+                "-s" if (20..=1472).contains(&n) => spec.size = n as u16 + 28,
+                "-t" if n <= 65_535 && n > 0 => spec.timeout = n as u64 * 1000,
+                "-a" => match v.parse::<Ip>().ok().filter(|ip| self.owns(d, *ip).is_some()) {
+                    Some(ip) => spec.src = Some(ip),
+                    None => return rejected("The source address is not a working address of this device."),
+                },
+                _ => return usage(),
+            }
+        }
+        let Some(dst) = dst else { return usage() };
+        spec.dst = dst;
+        let probes = self.ping(d, spec, count);
+        let bytes = spec.size - 28;
+        let mut t = format!("  PING {dst}: {bytes}  data bytes, press CTRL_C to break");
+        for p in &probes {
+            t += &match (p.answer, p.from) {
+                (Answer::Reply, Some(f)) => format!("\n    Reply from {f}: bytes={bytes} Sequence={} ttl={} time={} ms", p.seq, p.ttl, ms(p.us)),
+                (Answer::Unreachable(_), Some(f)) => format!("\n    Destination host unreachable, reported by {f}"),
+                (Answer::Exceeded, Some(f)) => format!("\n    TTL expired in transit, reported by {f}"),
+                _ => "\n    Request time out".into(),
+            };
+        }
+        let good: Vec<u64> = probes.iter().filter(|p| p.answer == Answer::Reply).map(|p| ms(p.us)).collect();
+        t += &format!(
+            "\n\n  --- {dst} ping statistics ---\n    {count} packet(s) transmitted\n    {} packet(s) received\n    {:.2}% packet loss",
+            good.len(),
+            (count as usize - good.len()) as f64 * 100.0 / count as f64
+        );
+        if let (Some(a), Some(b)) = (good.iter().min(), good.iter().max()) {
+            t += &format!("\n    round-trip min/avg/max = {a}/{}/{b} ms", good.iter().sum::<u64>() / good.len() as u64);
+        }
+        if self.sim.storm {
+            t += "\nWarning: netzy: the switches form a loop and spanning tree is off. Switch it on: stp enable.";
+        }
+        ok(t)
+    }
+
+    fn vrp_tracert(&mut self, d: usize, to: &str) -> Reply {
+        let dst: Ip = to.parse().unwrap_or(Ip::UNSPECIFIED);
+        let hops = self.traceroute(d, ProbeSpec { udp: true, timeout: 5_000_000, size: 40, ..ProbeSpec::to(dst) }, 3, 30);
+        let mut t = format!(" traceroute to  {dst}({dst}), max hops: 30 ,packet length: 40,press CTRL_C to break");
+        for (n, hop) in hops.iter().enumerate() {
+            t += &format!("\n {:<2}", n + 1);
+            let mut last = None;
+            for p in hop {
+                match p.from {
+                    None => t += " *",
+                    Some(ip) => {
+                        if last != Some(ip) {
+                            t += &format!(" {ip}");
+                        }
+                        last = Some(ip);
+                        t += &format!(" {} ms{}", ms(p.us), if p.answer == Answer::Unreachable(1) { " !H" } else { "" });
+                    }
+                }
+            }
+        }
+        ok(t)
+    }
+
+    /// Physical state, protocol state.
+    fn vrp_state(&self, d: usize, i: usize) -> (&'static str, &'static str) {
+        let f = &self.devices[d].ifaces[i];
+        let up = self.up(d, i);
+        let phy = if f.shutdown { "*down" } else if up { "up" } else { "down" };
+        let proto = match (up, f.kind) {
+            (true, PortKind::Loopback) => "up(s)",
+            // A routed interface without an address has no IP protocol to be up.
+            (true, _) if f.ips.is_empty() && !self.devices[d].is_switchport(i) => "down",
+            (true, _) => "up",
+            _ => "down",
+        };
+        (phy, proto)
+    }
+
+    fn vrp_display(&self, d: usize, id: &str, a: &[String]) -> Reply {
+        let dev = &self.devices[d];
+        let one = |n: Option<&String>| -> Result<Vec<usize>, Reply> {
+            match n {
+                None => Ok(dev.ordered()),
+                Some(n) => dev.iface(n).map(|i| vec![i]).ok_or_else(|| rejected("The interface does not exist.")),
+            }
+        };
+        let rule = "-".repeat(80);
+        let mut t: Vec<String> = vec![];
+        match id {
+            "d-ver" => {
+                let what = match dev.kind {
+                    Kind::Router => "router",
+                    Kind::Switch => "layer 2 switch",
+                    _ => "layer 3 switch",
+                };
+                t.push(format!("netzy {} simulated {what}, Huawei VRP command dialect", env!("CARGO_PKG_VERSION")));
+                t.push("This is not Huawei software.".into());
+                let s = (self.now - dev.booted) / 1_000_000;
+                t.push(format!("{} uptime is {} day, {} hour, {} minute", dev.hostname, s / 86_400, s / 3600 % 24, s / 60 % 60));
+            }
+            "d-clock" => {
+                let s = self.now / 1_000_000;
+                t.push(format!("{:02}:{:02}:{:02}, simulated time since the lab started", s / 3600, s / 60 % 60, s % 60));
+            }
+            "d-cur" => t = config(dev, false),
+            "d-cur-if" => match one(a.first()) {
+                Ok(v) => {
+                    t.push("#".into());
+                    t.extend(iface_config(dev, v[0]));
+                    t.push("return".into());
+                }
+                Err(r) => return r,
+            },
+            "d-saved" => match &dev.startup {
+                Some(c) => t = c.clone(),
+                None => return rejected("There is no correct configuration file!"),
+            },
+            "d-int" => {
+                let list = match one(a.first()) {
+                    Ok(l) => l,
+                    Err(r) => return r,
+                };
+                for i in list {
+                    let f = &dev.ifaces[i];
+                    let (phy, proto) = self.vrp_state(d, i);
+                    let word = if phy == "*down" { "Administratively DOWN" } else if phy == "up" { "UP" } else { "DOWN" };
+                    t.push(format!("{} current state : {word}", f.name));
+                    t.push(format!("Line protocol current state : {}", if proto == "up(s)" { "UP (spoofing)".into() } else { proto.to_uppercase() }));
+                    t.push(format!("Description:{}", f.desc));
+                    if dev.is_switchport(i) {
+                        t.push(format!("Switch Port, PVID : {:>4}, TPID : 8100(Hex), The Maximum Frame Length is 9216", self.untagged_vlan(d, i)));
+                    } else {
+                        t.push("Route Port,The Maximum Transmit Unit is 1500".into());
+                        t.push(match f.ips.first() {
+                            Some(n) => format!("Internet Address is {n}"),
+                            None => "Internet protocol processing : disabled".into(),
+                        });
+                    }
+                    if f.kind != PortKind::Loopback {
+                        t.push(format!("IP Sending Frames' Format is PKTFMT_ETHNT_2, Hardware address is {}", dashed(f.mac)));
+                    }
+                    if f.kind == PortKind::Physical {
+                        t.push(format!("Speed : {}, Duplex: {}, Negotiation: {}", if f.speed == "auto" { "1000" } else { &f.speed }, if f.duplex == "half" { "HALF" } else { "FULL" }, if f.speed == "auto" && f.duplex == "auto" { "ENABLE" } else { "DISABLE" }));
+                        t.push(format!("Input:  {} packets, {} bytes", f.count.rx, f.count.rx_bytes));
+                        t.push(format!("Output:  {} packets, {} bytes", f.count.tx, f.count.tx_bytes));
+                    }
+                    t.push(String::new());
+                }
+            }
+            "d-int-brief" => {
+                t.push("PHY: Physical\n*down: administratively down\n(l): loopback\n(s): spoofing\nInUti/OutUti: input utility/output utility".into());
+                t.push(format!("{:<28}{:<6}{:<9}{:>5}  {:>6}  {:>8}  {:>9}", "Interface", "PHY", "Protocol", "InUti", "OutUti", "inErrors", "outErrors"));
+                for i in dev.ordered() {
+                    let (p, q) = self.vrp_state(d, i);
+                    t.push(format!("{:<28}{p:<6}{q:<9}{:>5}  {:>6}  {:>8}  {:>9}", dev.ifaces[i].name, "0%", "0%", 0, 0));
+                }
+                t.push(format!("{:<28}{:<6}{:<9}{:>5}  {:>6}  {:>8}  {:>9}", "NULL0", "up", "up(s)", "0%", "0%", 0, 0));
+            }
+            "d-int-desc" => {
+                t.push("PHY: Physical\n*down: administratively down\n(s): spoofing".into());
+                t.push(format!("{:<30}{:<8}{:<9}{}", "Interface", "PHY", "Protocol", "Description"));
+                for i in dev.ordered() {
+                    let (p, q) = self.vrp_state(d, i);
+                    t.push(format!("{:<30}{p:<8}{q:<9}{}", ge(&dev.ifaces[i].name), dev.ifaces[i].desc).trim_end().into());
+                }
+            }
+            "d-ip-brief" => {
+                let list: Vec<usize> = dev.ordered().into_iter().filter(|&i| !dev.is_switchport(i)).collect();
+                let count = |up: bool, proto: bool| {
+                    let n = list.iter().filter(|&&i| (if proto { self.vrp_state(d, i).1 } else { self.vrp_state(d, i).0 }).starts_with("up") == up).count();
+                    n + usize::from(up)
+                };
+                t.push("*down: administratively down\n^down: standby\n(l): loopback\n(s): spoofing".into());
+                for (what, proto) in [("Physical", false), ("Protocol", true)] {
+                    t.push(format!("The number of interface that is UP in {what} is {}", count(true, proto)));
+                    t.push(format!("The number of interface that is DOWN in {what} is {}", count(false, proto)));
+                }
+                t.push(format!("\n{:<34}{:<21}{:<11}{}", "Interface", "IP Address/Mask", "Physical", "Protocol"));
+                for i in list {
+                    let f = &dev.ifaces[i];
+                    let (p, q) = self.vrp_state(d, i);
+                    t.push(format!("{:<34}{:<21}{p:<11}{q}", f.name, f.ips.first().map(|n| n.to_string()).unwrap_or("unassigned".into())));
+                }
+                t.push(format!("{:<34}{:<21}{:<11}{}", "NULL0", "unassigned", "up", "up(s)"));
+            }
+            "d-route" | "d-route-s" | "d-route-d" | "d-route-o" | "d-route-to" => {
+                let to: Option<Ip> = a.first().and_then(|x| x.parse().ok()).filter(|_| id == "d-route-to");
+                // What VRP lists for every address: the network, the address itself, the broadcast.
+                let mut rows: Vec<(Net, &str, u8, &str, Ip, String, u32)> = vec![];
+                let local = Ip::LOCALHOST;
+                for r in self.table(d) {
+                    let hop_iface = r.hop.map(|(i, _)| dev.ifaces[i].name.clone()).unwrap_or("NULL0".into());
+                    match r.code {
+                        'C' => {
+                            let i = r.hop.map(|h| h.0).unwrap_or(0);
+                            let me = dev.ifaces[i].ips.iter().find(|n| r.net.contains(n.ip)).map(|n| n.ip).unwrap_or(local);
+                            rows.push((r.net, "Direct", 0, "D", if r.net.len == 32 { local } else { me }, hop_iface.clone(), 0));
+                            if r.net.len < 31 {
+                                rows.push((Net::new(r.net.broadcast(), 32), "Direct", 0, "D", local, hop_iface, 0));
+                            }
+                        }
+                        'L' => rows.push((r.net, "Direct", 0, "D", local, hop_iface, 0)),
+                        'O' => rows.push((r.net, if r.sub == "E2" { "O_ASE" } else { "OSPF" }, r.distance, "D", r.via.unwrap_or(Ip::UNSPECIFIED), hop_iface, r.metric)),
+                        _ => rows.push((r.net, "Static", r.distance, if r.out.is_none() { "RD" } else { "D" }, r.via.unwrap_or(Ip::UNSPECIFIED), hop_iface, 0)),
+                    }
+                }
+                rows.push((Net::new(Ip::new(127, 0, 0, 0), 8), "Direct", 0, "D", local, "InLoopBack0".into(), 0));
+                rows.push((Net::new(local, 32), "Direct", 0, "D", local, "InLoopBack0".into(), 0));
+                rows.sort_by_key(|r| r.0);
+                rows.dedup_by(|x, y| x.0 == y.0 && x.4 == y.4 && x.5 == y.5);
+                match id {
+                    "d-route-s" => rows.retain(|r| r.1 == "Static"),
+                    "d-route-o" => rows.retain(|r| r.1.starts_with('O')),
+                    "d-route-d" => rows.retain(|r| r.1 == "Direct"),
+                    _ => {}
+                }
+                if let Some(ip) = to {
+                    let best = rows.iter().filter(|r| r.0.contains(ip)).map(|r| r.0.len).max();
+                    rows.retain(|r| r.0.contains(ip) && Some(r.0.len) == best);
+                }
+                let mut nets: Vec<Net> = rows.iter().map(|r| r.0).collect();
+                nets.dedup();
+                t.push(format!("Route Flags: R - relay, D - download to fib\n{}", "-".repeat(78)));
+                t.push(match id {
+                    "d-route-to" => "Routing Table : Public\nSummary Count : ".to_string() + &rows.len().to_string(),
+                    _ => format!("Routing Tables: Public\n         Destinations : {:<9}Routes : {}", nets.len(), rows.len()),
+                });
+                t.push(format!("\n{:<20}{:<8}{:<5}{:<12}{:<4} {:<16}{}\n", "Destination/Mask", "Proto", "Pre", "Cost", "Flags", "NextHop", "Interface"));
+                let mut before = None;
+                for (net, proto, pre, flags, via, i, cost) in rows {
+                    let name = if before == Some(net) { String::new() } else { format!("{:>15}/{:<2}", net.ip.to_string(), net.len) };
+                    t.push(format!("{name:<20}{proto:<8}{pre:<5}{:<12}{flags:>4}  {:<16}{i}", cost, via.to_string()));
+                    before = Some(net);
+                }
+            }
+            "d-arp" => {
+                t.push(format!("{:<16}{:<16}{:<10}{:<12}{:<14}\n{}", "IP ADDRESS", "MAC ADDRESS", "EXPIRE(M)", "TYPE", "INTERFACE", "-".repeat(78)));
+                let mut rows: Vec<(Ip, Mac, String, &str, usize)> = vec![];
+                for (i, f) in dev.ifaces.iter().enumerate().filter(|(i, f)| self.up(d, *i) && f.kind != PortKind::Loopback) {
+                    rows.extend(f.ips.iter().map(|n| (n.ip, f.mac, String::new(), "I -", i)));
+                }
+                rows.extend(dev.arp.iter().map(|(ip, l)| (*ip, l.mac, (20u64.saturating_sub((self.now - l.at) / 60_000_000)).to_string(), "D-0", l.iface)));
+                rows.sort_by_key(|r| r.0);
+                let n = rows.len();
+                for (ip, mac, age, kind, i) in rows {
+                    t.push(format!("{:<16}{:<16}{age:<10}{kind:<12}{}", ip.to_string(), dashed(mac), ge(&dev.ifaces[i].name)));
+                }
+                let own = dev.ifaces.iter().enumerate().filter(|(i, f)| self.up(d, *i) && f.kind != PortKind::Loopback).map(|x| x.1.ips.len()).sum::<usize>();
+                t.push(format!("{}\nTotal:{:<10}Dynamic:{:<8}Static:0     Interface:{own}", "-".repeat(78), n, n - own));
+            }
+            "d-mac" | "d-mac-vlan" | "d-mac-if" => {
+                t.push("MAC address table of slot 0:".into());
+                let head = format!("{:<16}{:<12}{:<8}{:<7}{:<16}{}", "MAC Address", "VLAN/", "PEVLAN", "CEVLAN", "Port", "Type");
+                t.push(format!("{}\n{head}\n{:<16}{}\n{}", "-".repeat(79), "", "VSI/SI", "-".repeat(79)));
+                let mut n = 0;
+                for ((v, mac), l) in &dev.macs {
+                    let skip = id == "d-mac-vlan" && v.to_string() != a[0] || id == "d-mac-if" && dev.ifaces[l.iface].name != a[0];
+                    if !skip && self.now - l.at < MAC_AGE && self.up(d, l.iface) {
+                        t.push(format!("{:<16}{v:<12}{:<8}{:<7}{:<16}dynamic", dashed(*mac), "-", "-", ge(&dev.ifaces[l.iface].name)));
+                        n += 1;
+                    }
+                }
+                t.push(format!("{}\nTotal matching items on slot 0 displayed = {n}", "-".repeat(79)));
+            }
+            "d-vlan" => {
+                let want: Option<u16> = a.first().and_then(|v| v.parse().ok());
+                if want.is_some_and(|v| !dev.vlans.contains_key(&v)) {
+                    return rejected("The VLAN does not exist.");
+                }
+                let list: Vec<(&u16, &String)> = dev.vlans.iter().filter(|x| want.is_none_or(|w| w == *x.0)).collect();
+                if want.is_none() {
+                    t.push(format!("The total number of vlans is : {}", list.len()));
+                }
+                t.push(format!("{rule}\nU: Up;         D: Down;         TG: Tagged;         UT: Untagged;\nMP: Vlan-mapping;               ST: Vlan-stacking;\n#: ProtocolTransparent-vlan;    *: Management-vlan;\n{rule}\n"));
+                t.push(format!("VID  Type    Ports\n{rule}"));
+                for (v, _) in &list {
+                    let mut first = format!("{v:<5}common  ");
+                    for (tag, tagged) in [("UT", false), ("TG", true)] {
+                        let ports: Vec<String> = (0..dev.ports)
+                            .filter(|&i| dev.is_switchport(i) && self.carries(d, i, **v) && self.sends_tagged(d, i, **v) == tagged)
+                            .map(|i| format!("{}({})", ge(&dev.ifaces[i].name), if self.up(d, i) { "U" } else { "D" }))
+                            .collect();
+                        for (k, row) in ports.chunks(4).enumerate() {
+                            let row: String = row.iter().map(|p| format!("{p:<16}")).collect();
+                            t.push(format!("{first}{} {}", if k == 0 { format!("{tag}:") } else { "   ".into() }, row.trim_end()));
+                            first = " ".repeat(13);
+                        }
+                    }
+                    if first.starts_with(|c: char| c.is_ascii_digit()) {
+                        t.push(first.trim_end().into());
+                    }
+                }
+                t.push(format!("\nVID  Status  Property      MAC-LRN Statistics Description\n{rule}"));
+                for (v, n) in list {
+                    t.push(format!("{v:<5}enable  default       enable  disable    {}", vlan_desc(*v, if *v == 1 && n == "default" { "VLAN 0001" } else { n })));
+                }
+            }
+            "d-port" => {
+                let list = match one(a.first()) {
+                    Ok(l) => l,
+                    Err(r) => return r,
+                };
+                t.push(format!("{:<24}{:<13}{:<6}{}\n{}", "Port", "Link Type", "PVID", "Trunk VLAN List", "-".repeat(79)));
+                for i in list.into_iter().filter(|&i| dev.is_switchport(i)) {
+                    let f = &dev.ifaces[i];
+                    let (kind, vlans) = match f.mode {
+                        Mode::Access => ("access", "-".into()),
+                        Mode::Trunk => ("trunk", f.allowed.to_string().replace(',', " ")),
+                        _ => ("hybrid", if f.allowed == Vlans::none() { "-".into() } else { f.allowed.to_string().replace(',', " ") }),
+                    };
+                    t.push(format!("{:<24}{kind:<13}{:<6}{vlans}", f.name, self.untagged_vlan(d, i)));
+                }
+            }
+            _ => return err("unsupported", NOT_YET),
+        }
+        ok(t.join("\n").trim_end().to_string())
+    }
+}
+
+fn split_pipe_any(line: &str) -> (&str, Option<&str>) {
+    match line.find('|') {
+        Some(i) => (line[..i].trim_end(), Some(line[i + 1..].trim())),
+        None => (line, None),
+    }
+}
+
+/// `GigabitEthernet 0/0/1` in two words becomes one.
+fn join_types(s: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for w in s.split_whitespace() {
+        match out.last_mut() {
+            Some(l) if l.ends_with(|c: char| c.is_ascii_alphabetic()) => l.push_str(w),
+            _ => out.push(w.into()),
+        }
+    }
+    out
+}
+
+fn hybrid(f: &mut Iface) {
+    f.mode = Mode::Hybrid;
+    f.native = 1;
+    f.allowed = Vlans::none();
+    f.untagged = Vlans::none();
+    f.untagged.set(1, true);
+}
+
+fn mask_len(s: &str) -> u8 {
+    s.parse::<Ip>().ok().and_then(len_of).or_else(|| s.parse().ok()).unwrap_or(32)
+}
+
+/// `024e-5a00-0101`, the way Huawei writes it.
+fn dashed(m: Mac) -> String {
+    m.dotted().replace('.', "-")
+}
+
+static HELP: &[(&str, &str)] = &[
+    ("stp", "Spanning tree: no loops between switches"), ("disable", "Switch off"), ("mode", "Which spanning tree protocol"), ("mode stp", "The first one, 802.1D"),
+    ("rstp", "The fast one, 802.1w"), ("mstp", "VLANs in groups, 802.1s"), ("priority", "The lowest priority wins"), ("root", "Make this switch the root of the tree"),
+    ("primary", "The root itself"), ("secondary", "The root when the first one fails"), ("instance", "A group of VLANs; netzy has only the group 0"), ("<0-0>", "The group 0"),
+    ("cost", "Cost of the way through this interface"), ("stp port", "Settings of the port"), ("edged-port", "Only a computer is connected here"),
+    ("ospf", "Open Shortest Path First: routers tell each other their networks"), ("router-id", "The name of this router in OSPF, written as an address"),
+    ("area", "The OSPF area, 0 is the backbone"), ("silent-interface", "Announce the network, but look for no neighbours there"), ("silent-interface all", "All interfaces"),
+    ("default-route-advertise", "Announce the default route to the others"), ("always", "Even without having a default route"), ("import-route", "Announce routes of another origin"),
+    ("network", "Networks that take part, with a wildcard mask"), ("dr-priority", "Priority when the designated router is chosen"), ("peer", "The neighbours in OSPF"),
+    ("routing", "Routes learned from OSPF"), ("<1-65535>", "Number"), ("ospf <1-65535>", "Process number, only used inside this device"), ("cost <1-65535>", "Cost"),
+    ("<0-4294967295>", "Area number"), ("<0-61440>", "A multiple of 4096"), ("<0-240>", "A multiple of 16"), ("<0-255>", "Priority, 0 never becomes the designated router"),
+    ("<1-200000000>", "Cost"), ("<cr>", ""), ("system-view", "Enter the system view"), ("quit", "Exit from the current view"), ("return", "Enter the user view"),
+    ("save", "Save the current configuration"), ("reset", "Clear information"), ("saved-configuration", "The configuration for the next start"),
+    ("reboot", "Restart the device"), ("fast", "Restart without saving"), ("arp", "ARP table"), ("reset arp", "Clear ARP entries"), ("all", "All entries"),
+    ("dynamic", "Learned entries"), ("counters", "Clear statistics"), ("terminal", "Terminal functions"), ("monitor", "Show messages on this terminal"),
+    ("screen-length", "Lines on one screen"), ("temporary", "For this session only"), ("undo", "Cancel a setting"), ("ping", "Send echo requests"),
+    ("tracert", "Trace the route to a host"), ("display", "Show information"), ("version", "Software and hardware"), ("clock", "Simulated time"),
+    ("history-command", "Commands of this session"), ("current-configuration", "The configuration in use"), ("this", "The configuration of this view"),
+    ("interface", "Interfaces"), ("brief", "Summary"), ("description", "Descriptions"), ("ip", "IP settings"), ("routing-table", "Routing table"),
+    ("protocol", "Routes of one origin"), ("static", "Static routes"), ("direct", "Connected networks"), ("vlan", "Virtual LANs"), ("port", "Port settings"),
+    ("mac-address", "MAC address table"), ("sysname", "Name of the device"), ("header", "Text shown at login"), ("shell", "After login"),
+    ("information", "The text, between two equal characters"), ("info-center", "Messages of the system"), ("enable", "Switch on"),
+    ("port-group", "Several ports at once"), ("group-member", "The ports, for example g0/0/1 to g0/0/4"), ("batch", "Many VLANs at once, for example 10 20 30 to 40"),
+    ("route-static", "Static routes"), ("preference", "How much the route is trusted, 60 by default"), ("name", "Name of the VLAN"),
+    ("shutdown", "Switch the interface off"), ("address", "IP address"), ("sub", "One more address"), ("negotiation", "Speed and duplex by agreement"),
+    ("auto", "Automatic"), ("speed", "Speed in Mbit/s"), ("duplex", "Duplex mode"), ("full", "Full duplex"), ("half", "Half duplex"),
+    ("dot1q", "802.1Q"), ("termination", "End the VLAN on this subinterface"), ("vid", "VLAN number"), ("broadcast", "ARP broadcasts of a subinterface"),
+    ("portswitch", "Layer 2 port"), ("undo portswitch", "Make this a routed port"), ("link-type", "Kind of port"), ("access", "For one computer, one VLAN"),
+    ("trunk", "Between switches, many VLANs"), ("hybrid", "Tagged and untagged VLANs, freely chosen"), ("default", "VLAN of an access port"),
+    ("allow-pass", "VLANs that may use the trunk"), ("pvid", "VLAN of frames without a tag"), ("tagged", "Sent with a tag"), ("untagged", "Sent without a tag"),
+    ("WORD", "Text without spaces"), ("LINE", "Text to the end of the line"), ("ping LINE", "[-c COUNT] [-s SIZE] [-a SOURCE] ADDRESS"),
+    ("batch LINE", "VLAN numbers, for example 10 20 30 to 40"), ("vlan LINE", "VLAN numbers, for example 10 20 30 to 40, or all"),
+    ("group-member LINE", "Ports, for example g0/0/1 to g0/0/4"), ("A.B.C.D", "IP address"), ("MASK", "Mask or its length, 255.255.255.0 or 24"),
+    ("GigabitEthernet", "Gigabit Ethernet interface"), ("LoopBack", "Loopback interface"), ("NULL", "Discards everything"), ("Vlanif", "Layer 3 interface of a VLAN"),
+    ("<1-4094>", "VLAN number"), ("<1-255>", "Preference"), ("<0-512>", "Lines, 0 for no limit"), ("<10-1000>", "10, 100 or 1000"),
+];
+
+fn help_text(line: &str, word: &str) -> &'static str {
+    let full = format!("{} {word}", line.trim_end()).to_lowercase();
+    HELP.iter()
+        .filter(|(k, _)| *k == word || full.ends_with(&format!(" {}", k.to_lowercase())))
+        .max_by_key(|(k, _)| k.len())
+        .map(|(_, v)| *v)
+        .unwrap_or("")
+}

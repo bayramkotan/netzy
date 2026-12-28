@@ -1,0 +1,85 @@
+{
+ "netzy": 1,
+ "name": "loop",
+ "devices": [
+  {
+   "name": "SW1",
+   "kind": "switch",
+   "id": 1,
+   "x": 320,
+   "y": 0,
+   "config": [
+    "hostname SW1",
+    "spanning-tree vlan 1-4094 priority 24576"
+   ]
+  },
+  {
+   "name": "SW2",
+   "kind": "switch",
+   "id": 2,
+   "x": 120,
+   "y": 220,
+   "config": [
+    "hostname SW2",
+    "interface GigabitEthernet0/1",
+    " switchport mode access",
+    " spanning-tree portfast"
+   ]
+  },
+  {
+   "name": "SW3",
+   "kind": "switch",
+   "id": 3,
+   "x": 520,
+   "y": 220,
+   "config": [
+    "hostname SW3",
+    "interface GigabitEthernet0/1",
+    " switchport mode access",
+    " spanning-tree portfast"
+   ]
+  },
+  {
+   "name": "PC1",
+   "kind": "host",
+   "id": 4,
+   "x": 120,
+   "y": 400,
+   "config": [
+    "ip 192.168.1.11/24"
+   ]
+  },
+  {
+   "name": "PC2",
+   "kind": "host",
+   "id": 5,
+   "x": 520,
+   "y": 400,
+   "config": [
+    "ip 192.168.1.12/24"
+   ]
+  }
+ ],
+ "links": [
+  {
+   "a": "SW1:g0/23",
+   "b": "SW2:g0/24"
+  },
+  {
+   "a": "SW1:g0/24",
+   "b": "SW3:g0/24"
+  },
+  {
+   "a": "SW2:g0/23",
+   "b": "SW3:g0/23"
+  },
+  {
+   "a": "PC1:eth0",
+   "b": "SW2:g0/1"
+  },
+  {
+   "a": "PC2:eth0",
+   "b": "SW3:g0/1"
+  }
+ ]
+}

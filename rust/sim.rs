@@ -16,6 +16,8 @@ pub struct Queue {
     probe: Option<Outstanding>,
     probe_id: u16,
     pub storm: bool,
+    /// The trees of the last run. When they change, switches forget what they learned.
+    trees: Vec<(usize, usize, u16, u8)>,
 }
 
 struct Outstanding {
@@ -82,7 +84,11 @@ impl Lab {
     /// Sends probes one after the other and waits for each answer.
     pub fn ping(&mut self, d: usize, spec: ProbeSpec, count: u16) -> Vec<Probe> {
         self.sim.probe_id = self.sim.probe_id.wrapping_add(1);
-        (1..=count).map(|seq| self.probe(d, spec, seq)).collect()
+        self.hold();
+        self.watch_trees();
+        let r = (1..=count).map(|seq| self.probe(d, spec, seq)).collect();
+        self.release();
+        r
     }
 
     fn probe(&mut self, d: usize, spec: ProbeSpec, seq: u16) -> Probe {
@@ -113,6 +119,7 @@ impl Lab {
     /// One entry per hop, `tries` probes each.
     pub fn traceroute(&mut self, d: usize, mut spec: ProbeSpec, tries: u16, max: u8) -> Vec<Vec<Probe>> {
         let mut hops = vec![];
+        self.hold();
         for ttl in 1..=max {
             spec.ttl = Some(ttl);
             let hop = self.ping(d, spec, tries);
@@ -122,11 +129,30 @@ impl Lab {
                 break;
             }
         }
+        self.release();
         hops
     }
 
     fn first_ttl(&self, d: usize) -> u8 {
         if self.devices[d].kind == Kind::Host { 64 } else { 255 }
+    }
+
+    /// A change of the tree makes every switch forget its table (a topology change).
+    fn watch_trees(&mut self) {
+        let mut now = vec![];
+        for (d, dev) in self.devices.iter().enumerate().filter(|x| x.1.kind.switches() && x.1.on) {
+            for &v in dev.vlans.keys() {
+                let t = self.tree(v);
+                now.extend((0..dev.ports).filter_map(|i| t.role.get(&(d, i)).map(|r| (d, i, v, *r as u8))).filter(|x| dev.ifaces[x.1].peer.is_some()));
+            }
+        }
+        if now != self.sim.trees {
+            let first = self.sim.trees.is_empty();
+            self.sim.trees = now;
+            if !first {
+                self.devices.iter_mut().filter(|d| d.kind.switches()).for_each(|d| d.macs.clear());
+            }
+        }
     }
 
     /// Runs until no frame is under way.
@@ -171,7 +197,7 @@ impl Lab {
         let hop = self.lookup(d, p.src, p.dst);
         match hop {
             Some(Route { hop: Some((i, via)), .. }) => self.send_via(d, i, via.unwrap_or(p.dst), p),
-            Some(_) => self.log(d, None, "drop", format!("{} is routed to Null0", p.dst), None),
+            Some(_) => self.log(d, None, "drop", format!("{} is routed to the null interface", p.dst), None),
             None => self.log(d, None, "drop", format!("no route to {}", p.dst), None),
         }
     }
@@ -239,13 +265,16 @@ impl Lab {
         let dev = &self.devices[d];
         if dev.is_switchport(i) {
             let f = &dev.ifaces[i];
-            let vlan = if self.trunking(d, i) { frame.vlan.unwrap_or(f.native) } else { f.access };
+            let own = self.untagged_vlan(d, i);
+            let vlan = if f.mode == Mode::Hybrid || self.trunking(d, i) { frame.vlan.unwrap_or(own) } else { own };
             let why = if frame.vlan.is_some_and(|v| v != vlan) {
                 format!("tagged for VLAN {}, but this is an access port of VLAN {vlan}", frame.vlan.unwrap_or(0))
             } else if !self.carries(d, i, vlan) {
-                format!("VLAN {vlan} is not allowed on this trunk")
+                format!("VLAN {vlan} is not allowed on this {}", if self.trunking(d, i) { "trunk" } else { "port" })
             } else if !dev.vlans.contains_key(&vlan) {
                 format!("VLAN {vlan} does not exist on this switch")
+            } else if self.blocked(d, i, vlan) {
+                format!("VLAN {vlan}: spanning tree keeps this port closed, or there would be a loop")
             } else {
                 return self.switch(d, Some(i), vlan, frame);
             };
@@ -283,7 +312,7 @@ impl Lab {
             if old.is_none_or(|o| o.iface != i) {
                 self.log(d, Some(i), "learn", format!("{} is in VLAN {vlan} behind this port", frame.src), None);
             }
-            let svi = self.devices[d].iface(&format!("Vlan{vlan}")).filter(|&s| self.up(d, s));
+            let svi = self.devices[d].svi(vlan).filter(|&s| self.up(d, s));
             let mine = frame.dst == self.devices[d].base_mac();
             if let Some(s) = svi.filter(|_| mine || frame.dst.is_group()) {
                 self.l3_in(d, s, frame.clone());
@@ -293,7 +322,7 @@ impl Lab {
             }
         }
         let known = self.devices[d].macs.get(&(vlan, frame.dst)).filter(|m| now - m.at < MAC_AGE).map(|m| m.iface);
-        if let Some(out) = known.filter(|&o| self.up(d, o) && self.carries(d, o, vlan)) {
+        if let Some(out) = known.filter(|&o| self.up(d, o) && self.carries(d, o, vlan) && !self.blocked(d, o, vlan)) {
             if Some(out) == from {
                 return self.log(d, from, "drop", "the destination is behind the port the frame came from".into(), Some(&frame));
             }
@@ -302,7 +331,7 @@ impl Lab {
         }
         let dev = &self.devices[d];
         let ports: Vec<usize> = (0..dev.ports)
-            .filter(|&p| Some(p) != from && dev.is_switchport(p) && self.up(d, p) && self.carries(d, p, vlan))
+            .filter(|&p| Some(p) != from && dev.is_switchport(p) && self.up(d, p) && self.carries(d, p, vlan) && !self.blocked(d, p, vlan))
             .collect();
         let names: Vec<String> = ports.iter().map(|&p| Device::short(&dev.ifaces[p].name)).collect();
         let why = if frame.dst.is_group() { "broadcast" } else { "unknown destination" };
@@ -318,7 +347,7 @@ impl Lab {
     }
 
     fn port_out(&mut self, d: usize, p: usize, vlan: u16, mut frame: Frame) {
-        let tagged = self.trunking(d, p) && self.devices[d].ifaces[p].native != vlan;
+        let tagged = self.sends_tagged(d, p, vlan);
         frame.vlan = tagged.then_some(vlan);
         self.emit(d, p, frame);
     }
@@ -385,13 +414,13 @@ impl Lab {
         }
         p.ttl -= 1;
         match self.lookup(d, p.src, p.dst) {
-            Some(Route { net, code, hop: Some((o, via)), .. }) => {
+            Some(Route { net, code, sub, hop: Some((o, via)), .. }) => {
                 let next = via.map(|v| format!("next hop {v}")).unwrap_or("directly connected".into());
-                self.log(d, Some(o), "route", format!("{} matches {code} {net}, {next}", p.dst), None);
+                self.log(d, Some(o), "route", format!("{} matches {code}{}{sub} {net}, {next}", p.dst, if sub.is_empty() { "" } else { " " }), None);
                 self.send_via(d, o, via.unwrap_or(p.dst), p)
             }
             r => {
-                let why = if r.is_some() { format!("{} is routed to Null0", p.dst) } else { format!("no route to {}", p.dst) };
+                let why = if r.is_some() { format!("{} is routed to the null interface", p.dst) } else { format!("no route to {}", p.dst) };
                 self.log(d, Some(i), "drop", why, None);
                 self.complain(d, me, &p, L4::Unreachable { code: 1, id, seq })
             }

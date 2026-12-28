@@ -20,13 +20,16 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
     if !d.domain_lookup || (d.kind == Kind::L3Switch && d.ip_routing) {
         t.push("!".into());
     }
-    for (v, name) in d.vlans.iter().filter(|v| *v.0 != 1) {
-        t.push(format!("vlan {v}"));
-        if *name != format!("VLAN{v:04}") {
-            t.push(format!(" name {name}"));
-        }
-        t.push("!".into());
+    // VLANs without a name of their own share a line: vlan 20,100-110
+    let mut plain = Vlans::none();
+    d.vlans.iter().filter(|(v, n)| **v != 1 && **n == vlan_name(**v)).for_each(|(v, _)| plain.set(*v, true));
+    if plain != Vlans::none() {
+        t.extend([format!("vlan {plain}"), "!".into()]);
     }
+    for (v, name) in d.vlans.iter().filter(|(v, n)| **v != 1 && **n != vlan_name(**v)) {
+        t.extend([format!("vlan {v}"), format!(" name {name}"), "!".into()]);
+    }
+    t.extend(crate::proto_cli::ios_stp_config(d, compact));
     for i in d.ordered() {
         let lines = iface_config(d, i);
         let f = &d.ifaces[i];
@@ -46,6 +49,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
             }
         }
     }
+    t.extend(crate::proto_cli::ios_ospf_config(d));
     if let Some(g) = d.gateway {
         t.push(format!("ip default-gateway {g}"));
     }
@@ -118,6 +122,7 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
             p(format!("ip address {} {}{}", n.ip, n.mask(), if k > 0 { " secondary" } else { "" }));
         }
     }
+    crate::proto_cli::ios_iface(d, i).into_iter().for_each(&mut p);
     if f.speed != "auto" {
         p(format!("speed {}", f.speed));
     }
@@ -364,7 +369,7 @@ impl Lab {
                     ));
                 }
             }
-            "sh-route" | "sh-route-s" | "sh-route-c" => {
+            "sh-route" | "sh-route-s" | "sh-route-c" | "sh-route-o" => {
                 if !dev.routes_packets() {
                     t.push(match dev.gateway {
                         Some(g) => format!("Default gateway is {g}\n"),
@@ -385,8 +390,15 @@ impl Lab {
                 t.push(format!("Routing entry for {net}"));
                 for (k, r) in table.iter().filter(|r| r.net == net).enumerate() {
                     if k == 0 {
-                        let how = if r.code == 'S' { "static" } else { "connected" };
-                        t.push(format!("  Known via \"{how}\", distance {}, metric 0{}", r.distance, if r.code == 'S' { "" } else { " (connected, via interface)" }));
+                        let (how, more) = match (r.code, r.sub) {
+                            ('S', _) => ("static".to_string(), ""),
+                            ('O', x) => {
+                                let p = dev.ospf.as_ref().map(|o| o.process).unwrap_or(1);
+                                (format!("ospf {p}"), if x == "IA" { ", type inter area" } else if x == "E2" { ", type extern 2" } else { ", type intra area" })
+                            }
+                            _ => ("connected".into(), " (connected, via interface)"),
+                        };
+                        t.push(format!("  Known via \"{how}\", distance {}, metric {}{more}", r.distance, r.metric));
                         t.push("  Routing Descriptor Blocks:".into());
                     }
                     let to = match (r.via, &r.out) {
@@ -395,7 +407,7 @@ impl Lab {
                         (None, o) => format!("directly connected, via {}", o.as_deref().unwrap_or("")),
                     };
                     t.push(format!("  {} {to}", if k == 0 { "*" } else { " " }));
-                    t.push("      Route metric is 0, traffic share count is 1".into());
+                    t.push(format!("      Route metric is {}, traffic share count is 1", r.metric));
                 }
             }
             "sh-mac" | "sh-mac-vlan" | "sh-mac-if" => {
@@ -445,7 +457,7 @@ impl Lab {
     fn route_table(&self, d: usize, id: &str, t: &mut Vec<String>) {
         let all = self.table(d);
         t.push(
-            "Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP\n       D - EIGRP, O - OSPF, IA - OSPF inter area, i - IS-IS\n       * - candidate default, + - replicated route\n"
+            "Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP\n       D - EIGRP, O - OSPF, IA - OSPF inter area, i - IS-IS\n       E2 - OSPF external type 2\n       * - candidate default, + - replicated route\n"
                 .into(),
         );
         let gw = all.iter().find(|r| r.net.len == 0);
@@ -460,7 +472,8 @@ impl Lab {
             .iter()
             .filter(|r| match id {
                 "sh-route-s" => r.code == 'S',
-                "sh-route-c" => r.code != 'S',
+                "sh-route-c" => matches!(r.code, 'C' | 'L'),
+                "sh-route-o" => r.code == 'O',
                 _ => true,
             })
             .collect();
@@ -492,14 +505,14 @@ impl Lab {
                 let tail = match (r.via, &r.out, r.code) {
                     (_, Some(o), 'C' | 'L') => format!("is directly connected, {o}"),
                     (None, Some(o), _) => format!("is directly connected, {o}"),
-                    (Some(v), Some(o), _) => format!("[{}/0] via {v}, {o}", r.distance),
+                    (Some(v), Some(o), _) => format!("[{}/{}] via {v}, {o}", r.distance, r.metric),
                     (Some(v), None, _) => format!("[{}/0] via {v}", r.distance),
                     _ => String::new(),
                 };
                 if before == Some((r.net, r.code)) {
                     t.push(format!("{:9}{:width$} {tail}", "", "", width = name.len()));
                 } else {
-                    t.push(format!("{}{star}      {name} {tail}", r.code));
+                    t.push(format!("{}{star}{:<6}{name} {tail}", r.code, r.sub));
                 }
                 before = Some((r.net, r.code));
             }
@@ -509,6 +522,18 @@ impl Lab {
 
 /// Words explained by `?`. The longest matching end of the command line wins.
 static HELP: &[(&str, &str)] = &[
+    ("spanning-tree", "Spanning tree: no loops between switches"), ("mode pvst", "One tree per VLAN"), ("rapid-pvst", "One tree per VLAN, faster"),
+    ("mst", "Several VLANs share a tree"), ("spanning-tree mode", "Which spanning tree protocol"), ("extend", "The VLAN number is part of the bridge ID"),
+    ("system-id", "The VLAN number is part of the bridge ID"), ("spanning-tree vlan", "The tree of a VLAN"), ("priority", "The lowest priority wins"),
+    ("root", "Make this switch the root of the tree"), ("primary", "The root itself"), ("root secondary", "The root when the first one fails"),
+    ("portfast", "Only a computer is connected here"), ("cost", "Cost of the way through this interface"), ("port-priority", "Which of two equal ports is used"),
+    ("router", "Enable a routing process"), ("ospf", "Open Shortest Path First: routers tell each other their networks"), ("router-id", "The name of this router in OSPF, written as an address"),
+    ("network", "Networks that take part"), ("area", "The OSPF area, 0 is the backbone"), ("passive-interface", "Announce the network, but look for no neighbours there"),
+    ("passive-interface default", "All interfaces"), ("default-information", "The default route"), ("originate", "Announce the default route to the others"),
+    ("always", "Even without having a default route"), ("redistribute", "Announce routes of another origin"), ("subnets", "Also subnets"),
+    ("log-adjacency-changes", "Report changes of neighbours"), ("neighbor", "The neighbours in OSPF"), ("protocols", "Routing protocols of this device"),
+    ("<1-65535>", "Number"), ("ospf <1-65535>", "Process number, only used inside this device"), ("cost <1-65535>", "Cost"), ("<0-4294967295>", "Area number"),
+    ("<0-61440>", "A multiple of 4096"), ("<0-240>", "A multiple of 16"), ("<0-255>", "Priority, 0 never becomes the designated router"), ("<1-200000000>", "Cost"),
     ("<cr>", ""), ("enable", "Turn on privileged commands"), ("disable", "Turn off privileged commands"),
     ("exit", "Exit from the current mode"), ("logout", "Exit from the EXEC"), ("end", "Exit from configure mode"),
     ("configure", "Enter configuration mode"), ("configure terminal", "Configure from the terminal"),

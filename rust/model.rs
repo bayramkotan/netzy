@@ -40,14 +40,63 @@ impl Kind {
             _ => 24,
         }
     }
-    pub fn port_name(self, i: usize) -> String {
+    pub fn port_name(self, vendor: Vendor, i: usize) -> String {
         match self {
+            Kind::Router if vendor == Vendor::Huawei => format!("GigabitEthernet0/0/{i}"),
+            Kind::Switch | Kind::L3Switch if vendor == Vendor::Huawei => format!("GigabitEthernet0/0/{}", i + 1),
             Kind::Router => format!("GigabitEthernet0/{i}"),
             Kind::Switch => format!("GigabitEthernet0/{}", i + 1),
             Kind::L3Switch => format!("GigabitEthernet1/0/{}", i + 1),
             Kind::Host => format!("eth{i}"),
         }
     }
+}
+
+/// Whose command language a device speaks. The simulation itself is the same for all.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Vendor {
+    Cisco,
+    Huawei,
+}
+
+impl Vendor {
+    pub const ALL: [Vendor; 2] = [Vendor::Cisco, Vendor::Huawei];
+    pub fn parse(s: &str) -> Option<Vendor> {
+        Vendor::ALL.into_iter().find(|v| v.name().eq_ignore_ascii_case(s))
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Vendor::Cisco => "cisco",
+            Vendor::Huawei => "huawei",
+        }
+    }
+    pub fn language(self) -> &'static str {
+        match self {
+            Vendor::Cisco => "Cisco IOS",
+            Vendor::Huawei => "Huawei VRP",
+        }
+    }
+    /// How much a static route is trusted when nothing is said about it.
+    pub fn static_distance(self) -> u8 {
+        match self {
+            Vendor::Cisco => 1,
+            Vendor::Huawei => 60,
+        }
+    }
+    pub fn vlan_iface(self, vlan: u16) -> String {
+        format!("{}{vlan}", if self == Vendor::Cisco { "Vlan" } else { "Vlanif" })
+    }
+    pub fn null(self) -> &'static str {
+        if self == Vendor::Cisco { "Null0" } else { "NULL0" }
+    }
+    pub fn loopback(self) -> &'static str {
+        if self == Vendor::Cisco { "Loopback" } else { "LoopBack" }
+    }
+}
+
+/// The name a VLAN has when nobody named it.
+pub fn vlan_name(v: u16) -> String {
+    if v == 1 { "default".into() } else { format!("VLAN{v:04}") }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -66,6 +115,8 @@ pub enum Mode {
     /// Negotiated: a trunk when the other end wants one.
     Auto,
     Desirable,
+    /// Tagged for the VLANs in `allowed`, untagged for those in `untagged`.
+    Hybrid,
 }
 
 #[derive(Clone, Default)]
@@ -90,10 +141,20 @@ pub struct Iface {
     pub access: u16,
     pub native: u16,
     pub allowed: Vlans,
+    pub untagged: Vlans,
     /// 802.1Q number of a subinterface, and whether it takes untagged frames.
     pub tag: Option<(u16, bool)>,
     pub speed: String,
     pub duplex: String,
+    pub stp_cost: Option<u32>,
+    pub stp_prio: Option<u16>,
+    /// Only a computer is expected here (portfast).
+    pub edge: bool,
+    pub ospf_cost: Option<u16>,
+    pub ospf_prio: Option<u8>,
+    /// OSPF switched on for this interface alone.
+    pub ospf_area: Option<u32>,
+    pub ospf_passive: Option<bool>,
     pub count: Counters,
     /// The other end of the cable: device, port, one-way delay in microseconds.
     pub peer: Option<(usize, usize, u64)>,
@@ -104,7 +165,7 @@ pub struct Static {
     /// Always a network address.
     pub net: Net,
     pub via: Option<Ip>,
-    /// Interface name; "Null0" discards.
+    /// Interface name; the null interface discards.
     pub out: Option<String>,
     pub distance: u8,
     pub name: String,
@@ -122,6 +183,9 @@ pub struct Device {
     pub name: String,
     pub id: u16,
     pub kind: Kind,
+    pub vendor: Vendor,
+    /// Port names that differ from the usual ones, for a configuration from a real device.
+    pub names: Vec<String>,
     pub on: bool,
     pub hostname: String,
     pub ports: usize,
@@ -133,6 +197,8 @@ pub struct Device {
     pub ip_routing: bool,
     pub domain_lookup: bool,
     pub banner: String,
+    pub stp: crate::proto::Stp,
+    pub ospf: Option<crate::proto::Ospf>,
     pub startup: Option<Vec<String>>,
     pub booted: u64,
     pub arp: BTreeMap<Ip, Learned>,
@@ -141,8 +207,12 @@ pub struct Device {
     pub waiting: Vec<(usize, Ip, Packet)>,
 }
 
+#[derive(Clone)]
 pub struct Route {
     pub code: char,
+    /// OSPF: IA between areas, E2 from outside.
+    pub sub: &'static str,
+    pub metric: u32,
     pub net: Net,
     pub distance: u8,
     pub via: Option<Ip>,
@@ -152,11 +222,13 @@ pub struct Route {
 }
 
 impl Device {
-    pub fn new(name: &str, id: u16, kind: Kind, ports: usize) -> Device {
+    pub fn new(name: &str, id: u16, kind: Kind, vendor: Vendor, ports: usize) -> Device {
         let mut d = Device {
             name: name.into(),
             id,
             kind,
+            vendor,
+            names: vec![],
             on: true,
             hostname: name.into(),
             ports,
@@ -165,9 +237,11 @@ impl Device {
             vlans: BTreeMap::new(),
             routes: vec![],
             gateway: None,
-            ip_routing: kind == Kind::Router,
+            ip_routing: false,
             domain_lookup: true,
             banner: String::new(),
+            stp: crate::proto::Stp::new(vendor),
+            ospf: None,
             startup: None,
             booted: 0,
             arp: BTreeMap::new(),
@@ -184,26 +258,55 @@ impl Device {
         self.ifaces.clear();
         self.hostname = self.name.clone();
         for i in 0..self.ports {
-            let mut f = self.blank(self.kind.port_name(i), PortKind::Physical);
+            let name = self.names.get(i).cloned().unwrap_or_else(|| self.kind.port_name(self.vendor, i));
+            let mut f = self.blank(name, PortKind::Physical);
             f.mac = Mac(f.mac.0 + 1 + i as u64);
-            f.shutdown = self.kind == Kind::Router;
-            f.mode = if self.kind.switches() { Mode::Auto } else { Mode::Routed };
+            self.port_default(&mut f);
             f.peer = peers.get(i).copied().flatten();
             self.ifaces.push(f);
         }
         self.vlans.clear();
         if self.kind.switches() {
             self.vlans.insert(1, "default".into());
-            let mut v = self.blank("Vlan1".into(), PortKind::Svi(1));
-            v.shutdown = true;
+            let mut v = self.blank(self.vendor.vlan_iface(1), PortKind::Svi(1));
+            v.shutdown = self.vendor == Vendor::Cisco;
             self.ifaces.push(v);
         }
         self.routes.clear();
         self.gateway = None;
-        self.ip_routing = self.kind == Kind::Router;
+        // A Huawei layer 3 switch routes from the start.
+        self.ip_routing = self.kind == Kind::Router || self.kind == Kind::L3Switch && self.vendor == Vendor::Huawei;
         self.domain_lookup = true;
         self.banner.clear();
+        self.stp = crate::proto::Stp::new(self.vendor);
+        self.ospf = None;
         self.forget();
+    }
+
+    /// What an untouched port of this device does.
+    pub fn port_default(&self, f: &mut Iface) {
+        let switch = self.kind.switches();
+        match self.vendor {
+            Vendor::Cisco => {
+                f.shutdown = self.kind == Kind::Router;
+                f.mode = if switch { Mode::Auto } else { Mode::Routed };
+            }
+            Vendor::Huawei => {
+                f.negotiate = false;
+                f.mode = if switch { Mode::Hybrid } else { Mode::Routed };
+                f.allowed = Vlans::none();
+                f.untagged.set(1, true);
+            }
+        }
+    }
+
+    /// Ends OSPF. Costs stay, as on a device.
+    pub fn drop_ospf(&mut self) {
+        self.ospf = None;
+        for f in &mut self.ifaces {
+            f.ospf_area = None;
+            f.ospf_passive = None;
+        }
     }
 
     pub fn forget(&mut self) {
@@ -229,9 +332,17 @@ impl Device {
             access: 1,
             native: 1,
             allowed: Vlans::all(),
+            untagged: Vlans::none(),
             tag: None,
             speed: "auto".into(),
             duplex: "auto".into(),
+            stp_cost: None,
+            stp_prio: None,
+            edge: false,
+            ospf_cost: None,
+            ospf_prio: None,
+            ospf_area: None,
+            ospf_passive: None,
             count: Counters::default(),
             peer: None,
         }
@@ -241,21 +352,40 @@ impl Device {
         self.ifaces.iter().position(|i| i.name.eq_ignore_ascii_case(name))
     }
 
+    /// Interface types this device has: those of its ports, then the virtual ones.
+    pub fn iface_types(&self) -> Vec<String> {
+        let mut t: Vec<String> = vec![];
+        for f in self.ifaces.iter().filter(|f| f.kind == PortKind::Physical) {
+            let w = f.name.trim_end_matches(|c: char| !c.is_ascii_alphabetic());
+            if !t.iter().any(|x| x == w) {
+                t.push(w.into());
+            }
+        }
+        if self.kind.switches() {
+            t.push(self.vendor.vlan_iface(0).trim_end_matches('0').into());
+        }
+        if matches!(self.kind, Kind::Router | Kind::L3Switch) || self.vendor == Vendor::Huawei && self.kind == Kind::Switch {
+            t.push(self.vendor.loopback().into());
+            t.push(self.vendor.null().trim_end_matches('0').into());
+        }
+        t
+    }
+
     /// Full name for what a person typed: `g0/1`, `Gi0/1`, `gigabitethernet 0/1.10`, `vlan10`, `lo0`.
     pub fn iface_name(&self, s: &str) -> Option<String> {
         let s = s.replace(' ', "");
         let cut = s.find(|c: char| c.is_ascii_digit())?;
-        let (word, num) = (s[..cut].to_lowercase(), &s[cut..]);
-        let types: &[&str] = match self.kind {
-            Kind::Host => &["eth"],
-            Kind::Router => &["GigabitEthernet", "Loopback", "Null"],
-            Kind::Switch => &["GigabitEthernet", "Vlan"],
-            Kind::L3Switch => &["GigabitEthernet", "Vlan", "Loopback", "Null"],
-        };
-        let t = types.iter().find(|t| !word.is_empty() && t.to_lowercase().starts_with(&word))?;
+        let (mut word, num) = (s[..cut].to_lowercase(), &s[cut..]);
+        if word == "ge" {
+            word = "gi".into();
+        }
+        let t = self.iface_types().into_iter().find(|t| !word.is_empty() && t.to_lowercase().starts_with(&word))?;
         let number = |s: &str, max: u32| s.parse::<u32>().ok().filter(|n| *n <= max);
-        match *t {
-            "GigabitEthernet" | "eth" => {
+        match t.to_lowercase().as_str() {
+            "vlan" | "vlanif" => number(num, 4094).filter(|n| *n > 0).map(|n| self.vendor.vlan_iface(n as u16)),
+            "loopback" => number(num, if self.vendor == Vendor::Cisco { i32::MAX as u32 } else { 1023 }).map(|n| format!("{t}{n}")),
+            "null" => (num == "0").then(|| self.vendor.null().into()),
+            _ => {
                 let (port, sub) = match num.split_once('.') {
                     Some((p, s)) => (p, Some(s)),
                     None => (num, None),
@@ -264,21 +394,20 @@ impl Device {
                 self.iface(&name)?;
                 match sub {
                     None => Some(name),
-                    Some(s) if self.kind == Kind::Router => {
-                        number(s, u32::MAX - 1).filter(|n| *n > 0).map(|n| format!("{name}.{n}"))
-                    }
+                    Some(s) if self.kind == Kind::Router => number(s, u32::MAX - 1).filter(|n| *n > 0).map(|n| format!("{name}.{n}")),
                     _ => None,
                 }
             }
-            "Vlan" => number(num, 4094).filter(|n| *n > 0).map(|n| format!("Vlan{n}")),
-            "Loopback" => number(num, i32::MAX as u32).map(|n| format!("Loopback{n}")),
-            _ => (num == "0").then(|| "Null0".into()),
         }
+    }
+
+    pub fn svi(&self, vlan: u16) -> Option<usize> {
+        self.ifaces.iter().position(|f| f.kind == PortKind::Svi(vlan))
     }
 
     /// Short name as shown in tables: `Gi0/1`, `Vl10`, `Lo0`.
     pub fn short(name: &str) -> String {
-        for (l, s) in [("GigabitEthernet", "Gi"), ("Vlan", "Vl"), ("Loopback", "Lo")] {
+        for (l, s) in [("GigabitEthernet", "Gi"), ("Vlanif", "Vlanif"), ("Vlan", "Vl"), ("Loopback", "Lo"), ("LoopBack", "Lo")] {
             if let Some(r) = name.strip_prefix(l) {
                 return format!("{s}{r}");
             }
@@ -291,9 +420,9 @@ impl Device {
         if let Some(i) = self.iface(full) {
             return i;
         }
-        let kind = if let Some(v) = full.strip_prefix("Vlan") {
-            PortKind::Svi(v.parse().unwrap_or(1))
-        } else if full.starts_with("Loopback") {
+        let kind = if full.starts_with("Vlan") {
+            PortKind::Svi(full.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(1))
+        } else if full.to_lowercase().starts_with("loopback") {
             PortKind::Loopback
         } else {
             let parent = full.split('.').next().and_then(|p| self.iface(p)).unwrap_or(0);
@@ -371,6 +500,9 @@ pub struct Lab {
     pub next_seq: u64,
     pub next_id: u16,
     pub(crate) sim: crate::sim::Queue,
+    /// Notes and coloured areas of a user interface: kept, not understood.
+    pub drawings: Vec<serde_json::Value>,
+    pub(crate) memo: std::sync::Mutex<crate::proto::Memo>,
 }
 
 pub const KEEP_EVENTS: usize = 20_000;
@@ -386,6 +518,8 @@ impl Lab {
             next_seq: 1,
             next_id: 1,
             sim: Default::default(),
+            drawings: vec![],
+            memo: Default::default(),
         }
     }
 
@@ -426,13 +560,13 @@ impl Lab {
         Ok(())
     }
 
-    pub fn add_device(&mut self, name: &str, kind: Kind, ports: Option<usize>) -> Result<usize, String> {
+    pub fn add_device(&mut self, name: &str, kind: Kind, vendor: Vendor, ports: Option<usize>) -> Result<usize, String> {
         self.check_name(name)?;
         let ports = ports.unwrap_or(kind.default_ports());
         if !(1..=200).contains(&ports) {
             return Err("a device has between 1 and 200 ports".into());
         }
-        let mut d = Device::new(name, self.next_id, kind, ports);
+        let mut d = Device::new(name, self.next_id, kind, vendor, ports);
         d.booted = self.now;
         self.next_id = self.next_id.checked_add(1).ok_or("the lab is full")?;
         self.devices.push(d);
@@ -546,6 +680,7 @@ impl Lab {
         let peer = f.peer.map(|(pd, pi, _)| &self.devices[pd].ifaces[pi]).filter(|p| p.negotiate);
         match f.mode {
             Mode::Trunk => true,
+            Mode::Hybrid => f.allowed != Vlans::none(),
             Mode::Auto => peer.is_some_and(|p| matches!(p.mode, Mode::Trunk | Mode::Desirable)),
             Mode::Desirable => peer.is_some_and(|p| matches!(p.mode, Mode::Trunk | Mode::Desirable | Mode::Auto)),
             _ => false,
@@ -554,7 +689,26 @@ impl Lab {
 
     pub fn carries(&self, d: usize, i: usize, vlan: u16) -> bool {
         let f = &self.devices[d].ifaces[i];
-        if self.trunking(d, i) { f.allowed.has(vlan) } else { f.access == vlan }
+        match f.mode {
+            Mode::Hybrid => f.allowed.has(vlan) || f.untagged.has(vlan),
+            _ if self.trunking(d, i) => f.allowed.has(vlan),
+            _ => f.access == vlan,
+        }
+    }
+
+    /// The VLAN of frames that arrive without a tag.
+    pub fn untagged_vlan(&self, d: usize, i: usize) -> u16 {
+        let f = &self.devices[d].ifaces[i];
+        if f.mode == Mode::Hybrid || self.trunking(d, i) { f.native } else { f.access }
+    }
+
+    /// Does the port send this VLAN with a tag?
+    pub fn sends_tagged(&self, d: usize, i: usize, vlan: u16) -> bool {
+        let f = &self.devices[d].ifaces[i];
+        match f.mode {
+            Mode::Hybrid => !f.untagged.has(vlan),
+            _ => self.trunking(d, i) && f.native != vlan,
+        }
     }
 
     /// The routing table: the best working route for every prefix.
@@ -569,16 +723,20 @@ impl Lab {
                 let hop = Some((i, None));
                 let name = Some(dev.ifaces[i].name.clone());
                 let net = Net::new(n.network(), n.len);
-                out.push(Route { code: 'C', net, distance: 0, via: None, out: name.clone(), hop });
+                out.push(Route { code: 'C', sub: "", metric: 0, net, distance: 0, via: None, out: name.clone(), hop });
                 if n.len < 32 && dev.kind != Kind::Host {
-                    out.push(Route { code: 'L', net: Net::new(n.ip, 32), distance: 0, via: None, out: name, hop });
+                    out.push(Route { code: 'L', sub: "", metric: 0, net: Net::new(n.ip, 32), distance: 0, via: None, out: name, hop });
                 }
             }
         }
-        if dev.routes_packets() {
+        // A Huawei layer 2 switch reaches other networks through static routes, a Cisco one through its default gateway.
+        if dev.routes_packets() || dev.vendor == Vendor::Huawei && dev.kind != Kind::Host {
             // A next hop may itself be reached through a static route, so repeat until nothing is added.
             let mut left: Vec<&Static> = dev.routes.iter().filter(|r| r.distance < 255).collect();
             left.sort_by_key(|r| r.distance);
+            if dev.ospf.is_some() {
+                out.extend(self.ospf().routes.get(&d).into_iter().flatten().cloned());
+            }
             loop {
                 let mut ready = vec![];
                 left.retain(|r| match self.static_hop(d, r, &out) {
@@ -594,6 +752,8 @@ impl Lab {
                 for (r, hop) in ready {
                     out.push(Route {
                         code: 'S',
+                        sub: "",
+                        metric: 0,
                         net: r.net,
                         distance: r.distance,
                         via: r.via,
@@ -605,7 +765,7 @@ impl Lab {
         } else if let Some(g) = dev.gateway {
             let hit = out.iter().find(|r| r.net.contains(g)).and_then(|r| r.hop);
             if let Some((i, _)) = hit {
-                out.push(Route { code: 'S', net: Net::new(Ip::UNSPECIFIED, 0), distance: 1, via: Some(g), out: None, hop: Some((i, Some(g))) });
+                out.push(Route { code: 'S', sub: "", metric: 0, net: Net::new(Ip::UNSPECIFIED, 0), distance: 1, via: Some(g), out: None, hop: Some((i, Some(g))) });
             }
         }
         let best: BTreeMap<Net, u8> = out.iter().fold(BTreeMap::new(), |mut m, r| {
@@ -623,7 +783,7 @@ impl Lab {
     fn static_hop(&self, d: usize, r: &Static, have: &[Route]) -> Option<Option<(usize, Option<Ip>)>> {
         let dev = &self.devices[d];
         if let Some(name) = &r.out {
-            if name == "Null0" {
+            if name.eq_ignore_ascii_case("null0") {
                 return Some(None);
             }
             let i = dev.iface(name)?;

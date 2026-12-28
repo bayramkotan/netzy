@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { start } from './lab.js';
 
@@ -82,6 +84,28 @@ const jobs = {
     fs.mkdirSync(path.dirname(q.path), { recursive: true });
     fs.writeFileSync(q.path, q.text);
   }),
+  info: () => ({
+    os: { win32: 'windows', darwin: 'macos' }[process.platform] ?? process.platform,
+    arch: { x64: 'x86_64', arm64: 'aarch64' }[process.arch] ?? process.arch,
+    home: os.homedir(),
+    data: process.env.LOCALAPPDATA ?? '',
+    path: (process.env.PATH ?? process.env.Path ?? '').split(path.delimiter),
+  }),
+  exec: ({ cmd: [program, ...args], how }) => {
+    const gone = (e) => ({ error: e.code === 'ENOENT' ? `${program} not found` : `${program}: ${e.message}` });
+    if (how === 'detach') {
+      // A missing program would only be reported after this one has ended.
+      if (!fs.existsSync(program)) return { error: `${program} not found` };
+      spawn(program, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      return { code: 0, text: '' };
+    }
+    const r = spawnSync(program, args, { stdio: how === 'show' ? 'inherit' : ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 1 << 26, windowsHide: true });
+    if (r.error) return gone(r.error);
+    return { code: r.status ?? -1, text: how === 'show' ? '' : r.stdout + (r.status ? r.stderr : '') };
+  },
+  real: (q) => { try { return fs.realpathSync(q.path); } catch { return q.path; } },
+  rename: (q) => attempt(() => fs.renameSync(q.from, q.to)),
+  copy: (q) => attempt(() => { fs.copyFileSync(q.from, `${q.to}.new`); fs.renameSync(`${q.to}.new`, q.to); }),
   exists: (q) => fs.existsSync(q.path),
   print: (q) => put(1, q.text),
   error: (q) => put(2, `${q.text}\n`),

@@ -13,6 +13,10 @@ pub enum At {
     /// Interface names; several with `interface range`.
     If(Vec<String>),
     Vlan(Vec<u16>),
+    /// OSPF by its process number.
+    Router(u16),
+    /// An OSPF area, at Huawei.
+    Area(u16, u32),
     /// A section that is not simulated yet: its lines are reported, not applied.
     Skip(&'static str),
 }
@@ -21,7 +25,7 @@ pub enum At {
 pub struct Session {
     pub at: At,
     pub history: Vec<String>,
-    banner: Option<(char, String)>,
+    pub(crate) banner: Option<(char, String)>,
 }
 
 impl Default for Session {
@@ -54,14 +58,16 @@ fn rejected(out: impl Into<String>) -> Reply {
     err("rejected", out)
 }
 
-macro_rules! table {
-    ($($m:literal $o:literal $p:literal $i:literal)*) => { &[$(Cmd { modes: $m, only: $o, pat: $p, id: $i }),*] };
+#[macro_export]
+#[doc(hidden)]
+macro_rules! commands {
+    ($($m:literal $o:literal $p:literal $i:literal)*) => { &[$($crate::grammar::Cmd { modes: $m, only: $o, pat: $p, id: $i }),*] };
 }
 
-// Modes: U user, P privileged, C global, I interface, V vlan.
+// Modes: U user, P privileged, C global, I interface, V vlan, R router.
 // Devices: r router, s switch, l layer 3 switch.
-pub static CMDS: &[Cmd] = table! {
-    "U" "" "enable" "enable"
+pub static CMDS: &[Cmd] = crate::commands! {
+    "UP" "" "enable" "enable"
     "P" "" "disable" "disable"
     "UP" "" "exit" "leave"
     "UP" "" "logout" "leave"
@@ -116,9 +122,19 @@ pub static CMDS: &[Cmd] = table! {
     "UP" "sl" "show vlan brief" "sh-vlan"
     "UP" "sl" "show vlan id <1-4094>" "sh-vlan-id"
 
-    "CIV" "" "end" "end"
-    "CIV" "" "exit" "up"
-    "CIV" "" "do LINE" "do"
+    "UP" "rl" "show ip route ospf" "sh-route-o"
+    "UP" "rl" "show ip protocols" "sh-protocols"
+    "UP" "rl" "show ip ospf" "sh-ospf"
+    "UP" "rl" "show ip ospf neighbor" "sh-ospf-nei"
+    "UP" "rl" "show ip ospf interface" "sh-ospf-if"
+    "UP" "rl" "show ip ospf interface IFACE" "sh-ospf-if"
+    "UP" "rl" "show ip ospf interface brief" "sh-ospf-brief"
+    "UP" "sl" "show spanning-tree" "sh-stp"
+    "UP" "sl" "show spanning-tree vlan <1-4094>" "sh-stp"
+
+    "CIVR" "" "end" "end"
+    "CIVR" "" "exit" "up"
+    "CIVR" "" "do LINE" "do"
     "C" "" "hostname WORD" "host"
     "C" "" "no hostname" "no-host"
     "C" "" "interface IFACE" "int"
@@ -141,6 +157,7 @@ pub static CMDS: &[Cmd] = table! {
     "C" "rl" "ip route A.B.C.D A.B.C.D A.B.C.D" "route-via"
     "C" "rl" "ip route A.B.C.D A.B.C.D A.B.C.D <1-255>" "route-via"
     "C" "rl" "ip route A.B.C.D A.B.C.D A.B.C.D name WORD" "route-via-name"
+    "C" "rl" "ip route A.B.C.D A.B.C.D A.B.C.D <1-255> name WORD" "route-via-name"
     "C" "rl" "ip route A.B.C.D A.B.C.D IFACE" "route-out"
     "C" "rl" "ip route A.B.C.D A.B.C.D IFACE <1-255>" "route-out"
     "C" "rl" "ip route A.B.C.D A.B.C.D IFACE A.B.C.D" "route-both"
@@ -151,6 +168,40 @@ pub static CMDS: &[Cmd] = table! {
     "C" "rl" "no ip route A.B.C.D A.B.C.D IFACE" "no-route-out"
     "C" "rl" "no ip route A.B.C.D A.B.C.D IFACE <1-255>" "no-route-out"
     "C" "rl" "no ip route A.B.C.D A.B.C.D IFACE A.B.C.D" "no-route-out"
+
+    "C" "sl" "spanning-tree mode pvst" "p-stp-mode-pvst"
+    "C" "sl" "spanning-tree mode rapid-pvst" "p-stp-mode-rapid-pvst"
+    "C" "sl" "spanning-tree mode mst" "later"
+    "C" "sl" "spanning-tree extend system-id" "nothing"
+    "C" "sl" "spanning-tree vlan VLANS" "p-stp-on"
+    "C" "sl" "no spanning-tree vlan VLANS" "p-stp-off"
+    "C" "sl" "spanning-tree vlan VLANS priority <0-61440>" "p-stp-prio"
+    "C" "sl" "no spanning-tree vlan VLANS priority" "p-stp-no-prio"
+    "C" "sl" "spanning-tree vlan VLANS root primary" "p-stp-root1"
+    "C" "sl" "spanning-tree vlan VLANS root secondary" "p-stp-root2"
+    "C" "rl" "router ospf <1-65535>" "p-ospf"
+    "C" "rl" "no router ospf <1-65535>" "p-no-ospf"
+
+    "R" "rl" "router-id A.B.C.D" "p-rid"
+    "R" "rl" "no router-id" "p-no-rid"
+    "R" "rl" "network A.B.C.D A.B.C.D area <0-4294967295>" "p-net"
+    "R" "rl" "network A.B.C.D A.B.C.D area A.B.C.D" "p-net"
+    "R" "rl" "no network A.B.C.D A.B.C.D area <0-4294967295>" "p-no-net"
+    "R" "rl" "no network A.B.C.D A.B.C.D area A.B.C.D" "p-no-net"
+    "R" "rl" "passive-interface IFACE" "p-quiet"
+    "R" "rl" "passive-interface default" "p-quiet-all"
+    "R" "rl" "no passive-interface IFACE" "p-no-quiet"
+    "R" "rl" "no passive-interface default" "p-no-quiet-all"
+    "R" "rl" "default-information originate" "p-default"
+    "R" "rl" "default-information originate always" "p-default-always"
+    "R" "rl" "no default-information originate" "p-no-default"
+    "R" "rl" "redistribute static" "p-static"
+    "R" "rl" "redistribute static subnets" "p-static"
+    "R" "rl" "no redistribute static" "p-no-static"
+    "R" "rl" "redistribute connected" "p-connected"
+    "R" "rl" "redistribute connected subnets" "p-connected"
+    "R" "rl" "no redistribute connected" "p-no-connected"
+    "R" "rl" "log-adjacency-changes" "nothing"
 
     "V" "sl" "name WORD" "vname"
     "V" "sl" "no name" "no-vname"
@@ -195,6 +246,20 @@ pub static CMDS: &[Cmd] = table! {
     "I" "sl" "switchport trunk allowed vlan all" "allow-all"
     "I" "sl" "switchport trunk allowed vlan none" "allow-none"
     "I" "sl" "no switchport trunk allowed vlan" "allow-all"
+    "I" "sl" "spanning-tree portfast" "p-edge"
+    "I" "sl" "no spanning-tree portfast" "p-no-edge"
+    "I" "sl" "spanning-tree cost <1-200000000>" "p-stp-cost"
+    "I" "sl" "no spanning-tree cost" "p-no-stp-cost"
+    "I" "sl" "spanning-tree port-priority <0-240>" "p-port-prio"
+    "I" "sl" "no spanning-tree port-priority" "p-no-port-prio"
+    "I" "rl" "ip ospf <1-65535> area <0-4294967295>" "p-if-area"
+    "I" "rl" "ip ospf <1-65535> area A.B.C.D" "p-if-area"
+    "I" "rl" "no ip ospf <1-65535> area <0-4294967295>" "p-if-no-area"
+    "I" "rl" "no ip ospf <1-65535> area A.B.C.D" "p-if-no-area"
+    "I" "rl" "ip ospf cost <1-65535>" "p-if-cost"
+    "I" "rl" "no ip ospf cost" "p-if-no-cost"
+    "I" "rl" "ip ospf priority <0-255>" "p-if-prio"
+    "I" "rl" "no ip ospf priority" "p-if-no-prio"
 };
 
 /// Commands of real devices that this version does not simulate, by the mode they start in.
@@ -208,12 +273,17 @@ static LATER: &[(&str, &str)] = &[
     ("I", "arp bandwidth carrier-delay cdp channel-group channel-protocol clock crypto delay encapsulation glbp ip ipv6 \
            keepalive lldp load-interval mdix media-type mls mtu negotiation ntp power service-policy snmp spanning-tree \
            standby storm-control switchport tunnel vrf vrrp"),
+    ("R", "address-family area auto-cost bfd capability compatible default-metric discard-route distance distribute-list ignore interface-id \
+           ispf limit max-lsa max-metric maximum-paths neighbor nsf queue-depth redistribute shutdown summary-address timers traffic-share"),
 ];
 
 /// Sections whose lines belong to them.
 static SECTIONS: &[(&str, &str)] = &[
     ("line", "config-line"),
-    ("router", "config-router"),
+    ("router bgp", "config-router"),
+    ("router eigrp", "config-router"),
+    ("router isis", "config-router"),
+    ("router rip", "config-router"),
     ("ip dhcp pool", "dhcp-config"),
     ("ip access-list", "config-ext-nacl"),
     ("ipv6 router", "config-rtr"),
@@ -230,7 +300,7 @@ const SHOW_LATER: &str = "access-lists adjacency authentication boot cdp control
 
 pub const NOT_YET: &str = "% netzy does not simulate this command yet.";
 
-fn starts(words: &str, typed: &str) -> bool {
+pub(crate) fn starts(words: &str, typed: &str) -> bool {
     let t = typed.to_lowercase();
     words.split_whitespace().any(|w| w == t || (t.len() >= 3 && w.starts_with(&t)))
 }
@@ -248,6 +318,7 @@ pub fn prompt(d: &Device, s: &Session) -> String {
         At::If(v) if v.iter().any(|n| n.contains('.')) => format!("{h}(config-subif)#"),
         At::If(_) => format!("{h}(config-if)#"),
         At::Vlan(_) => format!("{h}(config-vlan)#"),
+        At::Router(_) | At::Area(..) => format!("{h}(config-router)#"),
         At::Skip(p) => format!("{h}({p})#"),
     }
 }
@@ -259,6 +330,7 @@ fn letter(at: &At) -> char {
         At::Config | At::Skip(_) => 'C',
         At::If(_) => 'I',
         At::Vlan(_) => 'V',
+        At::Router(_) | At::Area(..) => 'R',
     }
 }
 
@@ -272,7 +344,7 @@ pub fn available(kind: Kind, mode: char) -> Vec<&'static Cmd> {
 }
 
 /// `show ... | include text`
-fn split_pipe(line: &str) -> (&str, Option<&str>) {
+pub(crate) fn split_pipe(line: &str) -> (&str, Option<&str>) {
     let first = line.split_whitespace().next().unwrap_or("").to_lowercase();
     let show = first.len() >= 2 && ("show".starts_with(&first) || "do".starts_with(&first));
     match line.find('|') {
@@ -281,7 +353,7 @@ fn split_pipe(line: &str) -> (&str, Option<&str>) {
     }
 }
 
-fn filter(text: &str, how: &str) -> Result<String, ()> {
+pub(crate) fn filter(text: &str, how: &str) -> Result<String, ()> {
     let (word, pat) = how.split_once(' ').ok_or(())?;
     let (word, pat) = (word.to_lowercase(), pat.trim());
     if pat.is_empty() || word.is_empty() {
@@ -359,11 +431,11 @@ impl Lab {
     fn run_line(&mut self, d: usize, s: &mut Session, line: &str) -> Reply {
         let dev = self.devices[d].clone();
         let find = |mode: char| {
-            Table { cmds: available(dev.kind, mode), iface: &|x: &str| dev.iface_name(x) }.find(line)
+            Table { cmds: available(dev.kind, mode), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() }.find(line)
         };
         let mode = letter(&s.at);
         let mut m = find(mode);
-        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_)) {
+        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_)) {
             // Global commands work inside a section and leave it.
             let global = find('C');
             if matches!(global, Match::Ok(..)) {
@@ -402,10 +474,10 @@ impl Lab {
             _ => {}
         }
         let later = LATER.iter().any(|(ms, w)| ms.contains(mode) && starts(w, first))
-            || matches!(s.at, At::If(_) | At::Vlan(_)) && LATER.iter().any(|(ms, w)| *ms == "C" && starts(w, first));
+            || matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_)) && LATER.iter().any(|(ms, w)| *ms == "C" && starts(w, first));
         let show = first.len() >= 2 && "show".starts_with(first);
         // Only when the words are right for a real device but unknown here.
-        let ours = Table { cmds: available(dev.kind, mode), iface: &|x: &str| dev.iface_name(x) };
+        let ours = Table { cmds: available(dev.kind, mode), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() };
         let depth_ok = |words: usize| {
             let head: Vec<&str> = known.split_whitespace().take(words).collect();
             !matches!(ours.find(&head.join(" ")), Match::Invalid(_))
@@ -431,8 +503,8 @@ impl Lab {
     /// `?`: one line per possibility, or the matching words when the last word is unfinished.
     pub fn ios_help(&self, d: usize, s: &Session, line: &str) -> String {
         let dev = &self.devices[d];
-        let table = Table { cmds: available(dev.kind, letter(&s.at)), iface: &|x: &str| dev.iface_name(x) };
-        let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_)).then(|| line.trim_start().strip_prefix("do ")).flatten();
+        let table = Table { cmds: available(dev.kind, letter(&s.at)), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() };
+        let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_) | At::Router(_)).then(|| line.trim_start().strip_prefix("do ")).flatten();
         if let Some(rest) = doing {
             return self.ios_help(d, &Session { at: At::Priv, ..Default::default() }, rest);
         }
@@ -450,11 +522,11 @@ impl Lab {
 
     pub fn ios_complete(&self, d: usize, s: &Session, line: &str) -> Option<String> {
         let dev = &self.devices[d];
-        let try_mode = |m| Table { cmds: available(dev.kind, m), iface: &|x: &str| dev.iface_name(x) }.complete(line);
+        let try_mode = |m| Table { cmds: available(dev.kind, m), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() }.complete(line);
         if let (Some(rest), false) = (line.strip_prefix("do "), matches!(s.at, At::User | At::Priv)) {
             return self.ios_complete(d, &Session { at: At::Priv, ..Default::default() }, rest).map(|x| format!("do {x}"));
         }
-        try_mode(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_)).then(|| try_mode('C')).flatten())
+        try_mode(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_)).then(|| try_mode('C')).flatten())
     }
 
     fn ios_run(&mut self, d: usize, s: &mut Session, id: &str, a: &[String]) -> Reply {
@@ -517,6 +589,8 @@ impl Lab {
                     None => rejected("startup-config is not present"),
                 }
             }
+            _ if id.starts_with("p-") => return self.proto_run(d, s, id, a),
+            _ if id.starts_with("sh-stp") || id.starts_with("sh-ospf") || id == "sh-protocols" => return self.ios_proto_show(d, id, a),
             _ if id.starts_with("sh-") => return self.ios_show(d, id, a),
 
             // ---- global configuration ----
@@ -544,7 +618,7 @@ impl Lab {
                 let dev = &mut self.devices[d];
                 match dev.iface(&a[0]) {
                     None => return rejected("% Interface does not exist"),
-                    Some(i) if dev.ifaces[i].kind == PortKind::Physical || a[0] == "Vlan1" => {
+                    Some(i) if dev.ifaces[i].kind == PortKind::Physical || dev.ifaces[i].kind == PortKind::Svi(1) => {
                         return rejected("% Removal of physical interfaces is not permitted")
                     }
                     Some(i) => dev.drop_iface(i),
@@ -556,8 +630,9 @@ impl Lab {
                 let mut f = dev.blank(a[0].clone(), dev.ifaces[i].kind);
                 f.mac = dev.ifaces[i].mac;
                 f.peer = dev.ifaces[i].peer;
-                f.shutdown = dev.kind == Kind::Router && f.kind == PortKind::Physical;
-                f.mode = if dev.kind.switches() && f.kind == PortKind::Physical { Mode::Auto } else { Mode::Routed };
+                if f.kind == PortKind::Physical {
+                    dev.port_default(&mut f);
+                }
                 dev.ifaces[i] = f;
                 return ok(format!("Interface {} set to default configuration", a[0]));
             }
@@ -601,7 +676,10 @@ impl Lab {
                 }
             }
             "routing" => self.devices[d].ip_routing = true,
-            "no-routing" => self.devices[d].ip_routing = false,
+            "no-routing" => {
+                self.devices[d].ip_routing = false;
+                self.devices[d].drop_ospf();
+            }
             "gw" => self.devices[d].gateway = Some(ip(0)),
             "no-gw" => self.devices[d].gateway = None,
             _ if id.starts_with("route-") => return self.add_route(d, id, a),
@@ -671,8 +749,8 @@ impl Lab {
             }
         }
         let named = id == "route-via-name";
-        let distance = if named { 1 } else { more.and_then(|m| m.parse().ok()).unwrap_or(1) };
-        let name = if named { more.cloned().unwrap_or_default() } else { String::new() };
+        let distance = if named && a.len() < 5 { 1 } else { more.and_then(|m| m.parse().ok()).unwrap_or(1) };
+        let name = if named { a.last().cloned().unwrap_or_default() } else { String::new() };
         let r = Static { net, via, out, distance, name };
         let dev = &mut self.devices[d];
         dev.routes.retain(|o| !(o.net == r.net && o.via == r.via && o.out == r.out));
@@ -883,7 +961,7 @@ impl Lab {
             t += &format!(", round-trip min/avg/max = {a}/{}/{b} ms", good.iter().sum::<u64>() / good.len() as u64);
         }
         if self.sim.storm {
-            t += "\n% netzy: the switches form a loop and this version has no spanning tree. Shut one port of the loop.";
+            t += "\n% netzy: the switches form a loop and spanning tree is off. Switch it on: spanning-tree vlan 1-4094";
         }
         ok(t)
     }
@@ -913,64 +991,6 @@ impl Lab {
             }
         }
         ok(t)
-    }
-
-    /// Restart from the startup configuration.
-    pub fn reload(&mut self, d: usize) {
-        let start = self.devices[d].startup.clone();
-        self.devices[d].factory();
-        self.devices[d].booted = self.now;
-        if let Some(lines) = start {
-            self.load_config(d, &lines.join("\n"), true);
-        }
-    }
-
-    /// Applies configuration text. `boot`: start empty, and an interface that is mentioned
-    /// without `shutdown` comes up, as when a device starts. Returns the lines that did not work.
-    pub fn load_config(&mut self, d: usize, text: &str, boot: bool) -> Vec<(usize, String, &'static str, String)> {
-        let host = self.devices[d].kind == Kind::Host;
-        if boot {
-            self.devices[d].factory();
-            if !host {
-                // `hostname` is always in a saved configuration; an SVI is up unless it says shutdown.
-                for l in text.lines() {
-                    let name = l.strip_prefix("interface ").and_then(|n| self.devices[d].iface_name(n.trim()));
-                    if let Some(i) = name.and_then(|n| self.devices[d].iface(&n)) {
-                        self.devices[d].ifaces[i].shutdown = false;
-                    }
-                }
-            }
-        }
-        let mut s = Session::config();
-        let mut bad = vec![];
-        for (n, l) in text.lines().enumerate() {
-            let t = l.trim();
-            // The frame around a pasted `show running-config`.
-            if s.banner.is_none()
-                && (t.is_empty()
-                    || t.starts_with("Building configuration")
-                    || t.starts_with("Current configuration")
-                    || t.starts_with("version ")
-                    || matches!(t, "end" | "configure terminal" | "conf t" | "enable" | "en"))
-            {
-                continue;
-            }
-            // Indentation is what ends a section in a saved configuration.
-            if s.banner.is_none() && !l.starts_with(' ') && matches!(s.at, At::Skip(_)) {
-                s.at = At::Config;
-            }
-            let before = s.at.clone();
-            let r = if host { self.host_exec(d, l) } else { self.ios_exec(d, &mut s, l) };
-            // The lines under an interface this device lacks must not land in the one before it.
-            if r.error.is_some() && !l.starts_with(' ') && s.at == before && t.to_lowercase().starts_with("int") {
-                s.at = At::Skip("config");
-            }
-            if let Some(e) = r.error {
-                let msg = r.out.lines().map(str::trim).find(|x| !x.is_empty() && *x != "^").unwrap_or("").to_string();
-                bad.push((n + 1, t.to_string(), e, msg));
-            }
-        }
-        bad
     }
 }
 

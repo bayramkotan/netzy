@@ -3,6 +3,7 @@ use crate::api::{commands, Engine, TEMPLATES};
 use crate::edit::{self, Assist, Key, Line};
 use crate::host::ms;
 use crate::model::*;
+use crate::update::{self, How};
 use serde_json::{json, Value};
 
 /// What the command line needs from the computer it runs on.
@@ -18,6 +19,24 @@ pub trait Host {
     fn columns(&mut self) -> usize;
     fn raw(&mut self, on: bool);
     fn key(&mut self) -> Option<Key>;
+    /// `os`, `arch`, `home`, `data` (Windows: LOCALAPPDATA) and the folders of the `path`.
+    fn info(&mut self) -> Value {
+        Value::Null
+    }
+    /// Runs a program: its exit code and what it wrote.
+    fn exec(&mut self, _cmd: &[&str], _how: How) -> Result<(i32, String), String> {
+        Err("this program cannot start others".into())
+    }
+    /// The full path with all links followed.
+    fn real(&mut self, path: &str) -> String {
+        path.into()
+    }
+    fn rename(&mut self, _from: &str, _to: &str) -> Result<(), String> {
+        Err("not possible here".into())
+    }
+    fn copy(&mut self, _from: &str, _to: &str) -> Result<(), String> {
+        Err("not possible here".into())
+    }
 }
 
 pub use crate::edit::Key as TerminalKey;
@@ -29,7 +48,9 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("new", "[TEMPLATE]", "start a lab in this folder, empty or from a template"),
     ("templates", "", "ready-made labs"),
     ("show", "[DEVICE]", "devices, addresses and cables; or everything about one device"),
-    ("add", "KIND NAME... [--ports N]", "add devices: router, switch, l3switch or host"),
+    ("add", "KIND NAME... [--vendor V]", "add devices: router, switch, l3switch or host; cisco or huawei"),
+    ("vendor", "DEVICE cisco|huawei", "exchange a device for one of another vendor, with its configuration"),
+    ("convert", "FILE [--to V]", "translate a configuration between Cisco and Huawei (- reads standard input)"),
     ("remove", "NAME...", "remove devices"),
     ("rename", "OLD NEW", "rename a device"),
     ("link", "A[:PORT] B[:PORT] [--latency MS]", "connect a cable; without a port, the first free one"),
@@ -43,7 +64,9 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("config", "DEVICE", "print the configuration"),
     ("load", "DEVICE FILE [--replace]", "type a configuration file into a device (- reads standard input)"),
     ("export", "[FOLDER]", "write the configuration of every device to a file"),
-    ("commands", "KIND", "device commands this version knows"),
+    ("commands", "KIND [--vendor V]", "device commands this version knows"),
+    ("gui", "[FILE]", "open this lab in Netzy Lab, the graphical program; installs or updates it first when needed"),
+    ("update", "[--check] [--json]", "bring every netzy on this computer and Netzy Lab to the newest version; --check only looks"),
     ("shell", "", "stay in the lab and leave out the nz"),
     ("rpc", "", "one JSON request per line in, one answer per line out, for programs"),
     ("version", "", "print the version"),
@@ -57,16 +80,20 @@ struct Args {
     all: bool,
     cold: bool,
     force: bool,
+    check: bool,
     help: bool,
     file: Option<String>,
     ports: Option<u64>,
+    vendor: Option<String>,
+    to: Option<String>,
+    kind: Option<String>,
     count: Option<u64>,
     size: Option<u64>,
     latency: Option<f64>,
 }
 
 fn parse(list: &[String]) -> Result<Args, String> {
-    let mut a = Args { words: vec![], json: false, replace: false, all: false, cold: false, force: false, help: false, file: None, ports: None, count: None, size: None, latency: None };
+    let mut a = Args { words: vec![], json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None };
     let mut i = 0;
     let mut plain = false;
     while i < list.len() {
@@ -97,9 +124,14 @@ fn parse(list: &[String]) -> Result<Args, String> {
             "--all" => a.all = true,
             "--cold" => a.cold = true,
             "--force" => a.force = true,
+            "--check" => a.check = true,
+            "-y" | "--yes" => {} // update never asks
             "-h" | "--help" => a.help = true,
             "-V" | "--version" => a.words.insert(0, "version".into()),
             "-f" | "--file" => a.file = Some(value()?),
+            "--vendor" => a.vendor = Some(value()?),
+            "--to" => a.to = Some(value()?),
+            "--kind" => a.kind = Some(value()?),
             "--ports" => a.ports = Some(num(k, value()?)?),
             "-n" | "--count" => a.count = Some(num(k, value()?)?),
             "--size" => a.size = Some(num(k, value()?)?),
@@ -251,8 +283,40 @@ impl App<'_> {
             }
             ("add", [kind, names @ ..]) if !names.is_empty() => {
                 for n in names {
-                    self.call(json!({"op": "add", "kind": kind, "name": n, "ports": a.ports}))?;
+                    self.call(json!({"op": "add", "kind": kind, "name": n, "ports": a.ports, "vendor": a.vendor}))?;
                 }
+            }
+            ("vendor", [d, to]) => {
+                result = self.call(json!({"op": "vendor", "device": d, "to": to}))?;
+                if !a.json {
+                    for n in result["notes"].as_array().cloned().unwrap_or_default() {
+                        let t = self.paint("33", &format!("note: {}", n.as_str().unwrap_or("")));
+                        self.say(&t);
+                    }
+                }
+            }
+            ("convert", [path]) => {
+                let source = self.h.read(path)?;
+                let r = Engine::default().call(&json!({"op": "convert", "text": source, "to": a.to, "from": a.vendor, "kind": a.kind}));
+                if r["ok"] != true {
+                    return Err(r["error"].as_str().unwrap_or("").into());
+                }
+                result = r["result"].clone();
+                let bad = result["problems"].as_array().cloned().unwrap_or_default();
+                if a.json {
+                    self.json(&result);
+                } else {
+                    // The configuration alone goes to standard output, so it can go straight into a file.
+                    self.say(result["config"].as_str().unwrap_or(""));
+                    self.h.error(&format!("{} to {}, {}", result["from"].as_str().unwrap_or(""), result["to"].as_str().unwrap_or(""), result["kind"].as_str().unwrap_or("")));
+                    for n in result["notes"].as_array().cloned().unwrap_or_default() {
+                        self.h.error(&format!("note: {}", n.as_str().unwrap_or("")));
+                    }
+                    for p in &bad {
+                        self.h.error(&format!("not translated, line {}: {}", p["line"], p["text"].as_str().unwrap_or("")));
+                    }
+                }
+                return Ok(!bad.is_empty() as i32);
             }
             ("remove", names) if !names.is_empty() => {
                 for n in names {
@@ -372,7 +436,8 @@ impl App<'_> {
             }
             ("commands", [k]) => {
                 let kind = Kind::parse(k).ok_or("the kind is router, switch, l3switch or host")?;
-                let list = commands(kind);
+                let vendor = Vendor::parse(a.vendor.as_deref().unwrap_or("cisco")).ok_or("the vendor is cisco or huawei")?;
+                let list = commands(kind, vendor);
                 if !a.json {
                     let mut mode = String::new();
                     for c in &list {
@@ -382,10 +447,20 @@ impl App<'_> {
                             self.say(&t);
                             mode = m.into();
                         }
-                        self.say(&format!("  {:<56}{}", c["command"].as_str().unwrap_or(""), c["about"].as_str().unwrap_or("")).trim_end());
+                        self.say(format!("  {:<56}{}", c["command"].as_str().unwrap_or(""), c["about"].as_str().unwrap_or("")).trim_end());
                     }
                 }
                 result = json!(list);
+            }
+            ("update", []) => return update::update(self.h, a.check, a.json),
+            ("gui", w) if w.len() < 2 => {
+                self.save()?;
+                let file = match w.first() {
+                    Some(f) if self.h.exists(f) => Some(f.to_string()),
+                    Some(f) => return Err(format!("there is no {f}")),
+                    None => Some(self.file.clone()).filter(|f| self.h.exists(f)),
+                };
+                return update::gui(self.h, file.as_deref());
             }
             ("shell", []) if !shell => return self.shell(),
             ("rpc", []) if !shell => return self.rpc(),
@@ -452,8 +527,8 @@ impl App<'_> {
                     .flatten()
                     .flat_map(|i| i["addresses"].as_array().cloned().unwrap_or_default().into_iter().map(move |a| format!("{} {}{}", i["short"].as_str().unwrap_or(""), a.as_str().unwrap_or(""), if i["up"] == true { "" } else { " (down)" })))
                     .collect();
-                let kind = d["kind"].as_str().unwrap_or("");
-                vec![d["name"].as_str().unwrap_or("").into(), if d["power"] == true { kind.into() } else { format!("{kind}, off") }, addr.join(", ")]
+                let kind = [d["kind"].as_str().unwrap_or(""), d["vendor"].as_str().unwrap_or("")].join(" ").trim().to_string();
+                vec![d["name"].as_str().unwrap_or("").into(), if d["power"] == true { kind } else { format!("{kind}, off") }, addr.join(", ")]
             })
             .collect();
         self.table(&["DEVICE", "KIND", "ADDRESSES"], &rows);
@@ -501,7 +576,7 @@ impl App<'_> {
 
     fn storm(&mut self, r: &Value) {
         if r["storm"] == true {
-            let t = self.paint("31", "broadcast storm: the switches form a loop, and this version has no spanning tree. Pull one cable of the loop.");
+            let t = self.paint("31", "broadcast storm: the switches form a loop, and spanning tree is off. Switch it on in the switches or pull one cable of the loop.");
             self.say(&t);
         }
     }
@@ -589,7 +664,7 @@ impl App<'_> {
 
     fn run(&mut self, d: usize, lines: &[&str], as_json: bool) -> Out {
         let e = self.lab()?;
-        if e.lab.devices[d].kind != Kind::Host {
+        if e.lab.devices[d].kind != Kind::Host && e.lab.devices[d].vendor == Vendor::Cisco {
             e.exec(d, "run", "enable");
         }
         let mut all = vec![];
@@ -628,7 +703,7 @@ impl App<'_> {
         }
         let (host, banner) = (dev.kind == Kind::Host, dev.banner.clone());
         if self.h.tty() {
-            self.say(&self.paint("2", if host { "help lists the commands, exit leaves" } else { "Tab completes, ? helps, exit from the first prompt leaves" }));
+            self.say(&self.paint("2", if host { "help lists the commands, exit leaves" } else { "Tab completes, ? helps, exit or quit from the first prompt leaves" }));
         }
         if !banner.is_empty() {
             self.say(&format!("\n{banner}\n"));
@@ -654,9 +729,9 @@ impl App<'_> {
                 past.push(line.clone());
             }
             let mut r = self.lab()?.exec(d, "console", &line);
-            if finish && p.contains("(config") {
+            if let Some(cmd) = self.lab()?.leave(d, "console").filter(|_| finish) {
                 self.print_reply(&r);
-                r = self.lab()?.exec(d, "console", "end");
+                r = self.lab()?.exec(d, "console", cmd);
             }
             self.print_reply(&r);
             self.save()?;

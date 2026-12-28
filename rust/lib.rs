@@ -11,9 +11,11 @@
 //! ```
 //!
 //! [`Engine::call`] takes every operation as JSON, the same in Rust, Python and JavaScript.
-//! The state is in [`Lab`], without anything vendor specific; the module `ios` is the Cisco dialect on top of it.
+//! The state is in [`Lab`], without anything vendor specific; the modules `ios` and `vrp` are the Cisco and Huawei dialects on top of it.
 
 mod api;
+mod convert;
+mod dialect;
 pub mod cli;
 mod edit;
 mod grammar;
@@ -22,7 +24,11 @@ pub mod ios;
 pub mod model;
 pub mod net;
 mod show;
+pub mod proto;
+mod proto_cli;
 pub mod sim;
+pub mod update;
+pub mod vrp;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native;
@@ -32,4 +38,5 @@ mod python;
 mod wasm;
 
 pub use api::{Engine, OPS, TEMPLATES};
-pub use model::Lab;
+pub use convert::{convert_text, Converted};
+pub use model::{Kind, Lab, Vendor};

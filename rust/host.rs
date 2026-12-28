@@ -22,6 +22,10 @@ fn bad(kind: &'static str, out: impl Into<String>) -> Reply {
     Reply { out: out.into(), error: Some(kind), closed: false }
 }
 
+pub fn help() -> String {
+    HOST_CMDS.iter().map(|(a, b)| format!("  {a:<30}{b}")).collect::<Vec<_>>().join("\n")
+}
+
 pub fn host_config(d: &Device) -> Vec<String> {
     let f = &d.ifaces[0];
     let mut t = vec![];
@@ -45,7 +49,7 @@ impl Lab {
             [] => ok(""),
             [x, ..] if x.starts_with(['!', '#']) => ok(""),
             ["exit" | "logout" | "quit"] => Reply { closed: true, ..Default::default() },
-            ["help" | "?"] => ok(HOST_CMDS.iter().map(|(a, b)| format!("  {a:<30}{b}")).collect::<Vec<_>>().join("\n")),
+            ["help" | "?"] => ok(help()),
             ["ipconfig" | "ifconfig"] | ["ipconfig", "/all"] | ["show", "ip"] | ["ip"] => {
                 let dev = &self.devices[d];
                 let f = &dev.ifaces[0];
@@ -137,7 +141,7 @@ impl Lab {
                 let good = probes.iter().filter(|p| p.answer == Answer::Reply).count();
                 t += &format!("\nSent {count}, received {good}, lost {} ({}%)", count as usize - good, (count as usize - good) * 100 / count as usize);
                 if self.sim.storm {
-                    t += "\nThe switches form a loop and this version has no spanning tree. Shut one port of the loop.";
+                    t += "\nThe switches form a loop and spanning tree is off. Switch it on in the switches.";
                 }
                 ok(t)
             }

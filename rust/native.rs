@@ -1,6 +1,8 @@
 //! Files, terminal and keyboard of a real computer.
 use crate::cli::Host;
 use crate::edit::Key;
+use crate::update::How;
+use serde_json::{json, Value};
 use crossterm::event::{read, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::terminal;
 use std::io::{self, BufRead, IsTerminal, Write};
@@ -49,6 +51,51 @@ impl Host for Native {
     }
     fn raw(&mut self, on: bool) {
         let _ = if on { terminal::enable_raw_mode() } else { terminal::disable_raw_mode() };
+    }
+    fn info(&mut self) -> Value {
+        let home = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default();
+        let path: Vec<String> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).map(|d| d.to_string_lossy().into_owned()).collect()).unwrap_or_default();
+        json!({"os": std::env::consts::OS, "arch": std::env::consts::ARCH, "home": home, "data": std::env::var("LOCALAPPDATA").unwrap_or_default(), "path": path})
+    }
+    fn exec(&mut self, cmd: &[&str], how: How) -> Result<(i32, String), String> {
+        let mut c = std::process::Command::new(cmd[0]);
+        c.args(&cmd[1..]);
+        let say = |e: io::Error| if e.kind() == io::ErrorKind::NotFound { format!("{} not found", cmd[0]) } else { format!("{}: {e}", cmd[0]) };
+        use std::process::Stdio;
+        match how {
+            How::Show => c.status().map(|s| (s.code().unwrap_or(-1), String::new())).map_err(say),
+            How::Catch => {
+                #[cfg(windows)]
+                std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // no window flashes up
+                let o = c.stdin(Stdio::null()).output().map_err(say)?;
+                let good = o.status.success();
+                let mut t = String::from_utf8_lossy(&o.stdout).into_owned();
+                if !good {
+                    t += &String::from_utf8_lossy(&o.stderr);
+                }
+                Ok((o.status.code().unwrap_or(-1), t))
+            }
+            How::Detach => {
+                #[cfg(unix)]
+                std::os::unix::process::CommandExt::process_group(&mut c, 0);
+                #[cfg(windows)]
+                std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0200); // no window, a group of its own
+                c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| (0, String::new())).map_err(say)
+            }
+        }
+    }
+    fn real(&mut self, path: &str) -> String {
+        let p = std::fs::canonicalize(path).map(|p| p.to_string_lossy().into_owned()).unwrap_or(path.into());
+        // Windows writes \\?\C:\... , which other programs do not like.
+        p.strip_prefix("\\\\?\\").map(String::from).unwrap_or(p)
+    }
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), String> {
+        std::fs::rename(from, to).map_err(|e| format!("{from}: {e}"))
+    }
+    fn copy(&mut self, from: &str, to: &str) -> Result<(), String> {
+        // Beside it first, then in one step: a running program keeps its old file.
+        let new = format!("{to}.new");
+        std::fs::copy(from, &new).and_then(|_| std::fs::rename(&new, to)).map_err(|e| format!("{to}: {e}"))
     }
     fn key(&mut self) -> Option<Key> {
         loop {

@@ -2,7 +2,7 @@
 use crate::net::{Ip, Vlans};
 
 /// `modes`: letters of the modes a command belongs to. `only`: letters of the device kinds, empty for all.
-/// In a pattern, capitals and `<1-9>` are parameters: A.B.C.D WORD LINE IFACE VLANS H.H.H.
+/// In a pattern, capitals and `<1-9>` are parameters: A.B.C.D MASK WORD LINE IFACE VLANS.
 pub struct Cmd {
     pub modes: &'static str,
     pub only: &'static str,
@@ -23,6 +23,8 @@ pub struct Table<'a> {
     pub cmds: Vec<&'a Cmd>,
     /// Turns what was typed into a full interface name.
     pub iface: &'a dyn Fn(&str) -> Option<String>,
+    /// Interface types to offer.
+    pub types: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -48,7 +50,7 @@ fn tokens(line: &str) -> Vec<Tok> {
 }
 
 fn is_param(spec: &str) -> bool {
-    spec.starts_with('<') || matches!(spec, "A.B.C.D" | "WORD" | "LINE" | "IFACE" | "VLANS")
+    spec.starts_with('<') || matches!(spec, "A.B.C.D" | "WORD" | "LINE" | "IFACE" | "VLANS" | "MASK")
 }
 
 type Alive<'a> = Vec<(&'a Cmd, Vec<&'static str>, Vec<String>)>;
@@ -85,11 +87,16 @@ impl<'a> Table<'a> {
             }
             // Parameters, the most specific first.
             let mut taken = None;
-            for spec in ["A.B.C.D", "<", "IFACE", "VLANS", "WORD", "LINE"] {
+            for spec in ["A.B.C.D", "MASK", "<", "IFACE", "VLANS", "WORD", "LINE"] {
                 let Some(full) = here.iter().find(|h| if spec == "<" { h.starts_with('<') } else { **h == spec }) else { continue };
                 let one = Some((t.text.clone(), 1));
                 let got = match spec {
                     "A.B.C.D" => t.text.parse::<Ip>().ok().and(one),
+                    // 255.255.255.0 or 24
+                    "MASK" => match t.text.parse::<Ip>() {
+                        Ok(m) => crate::net::len_of(m).and(one),
+                        Err(_) => t.text.parse::<u8>().ok().filter(|n| *n <= 32).and(one),
+                    },
                     "<" => {
                         let (a, b) = full[1..full.len() - 1].split_once('-').unwrap();
                         let (a, b): (u64, u64) = (a.parse().unwrap(), b.parse().unwrap());
@@ -124,13 +131,9 @@ impl<'a> Table<'a> {
         Ok((alive, depth))
     }
 
-    fn types(&self, low: &str) -> impl Iterator<Item = &'static str> {
-        let known: Vec<&'static str> = ["GigabitEthernet", "Loopback", "Null", "Vlan"]
-            .into_iter()
-            .filter(|t| t.to_lowercase().starts_with(low))
-            .filter(|t| ["0", "10", "0/0", "0/1", "1/0/1"].iter().any(|n| (self.iface)(&format!("{t}{n}")).is_some()))
-            .collect();
-        known.into_iter()
+    fn types(&self, low: &str) -> impl Iterator<Item = String> + '_ {
+        let low = low.to_string();
+        self.types.iter().filter(move |t| t.to_lowercase().starts_with(&low)).cloned()
     }
 
     pub fn find(&self, line: &str) -> Match {
@@ -153,7 +156,7 @@ impl<'a> Table<'a> {
         let mut out: Vec<String> = vec![];
         for a in &alive {
             match a.1.get(depth) {
-                Some(&"IFACE") => out.extend(self.types(&last).map(String::from)),
+                Some(&"IFACE") => out.extend(self.types(&last)),
                 Some(s) if is_param(s) => {
                     if !open {
                         out.push(s.to_string())
@@ -177,7 +180,7 @@ impl<'a> Table<'a> {
         let words = self.next(line).ok()?;
         let last = line.rsplit(char::is_whitespace).next()?;
         let [one] = words.as_slice() else { return None };
-        let typ = ["GigabitEthernet", "Loopback", "Null", "Vlan"].contains(&one.as_str());
+        let typ = self.types.contains(one);
         Some(format!("{}{one}{}", &line[..line.len() - last.len()], if typ { "" } else { " " }))
     }
 }

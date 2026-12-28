@@ -1,0 +1,160 @@
+{
+ "netzy": 2,
+ "name": "ospf",
+ "devices": [
+  {
+   "name": "PC1",
+   "kind": "host",
+   "id": 1,
+   "x": 0,
+   "y": 180,
+   "config": [
+    "ip 192.168.1.10/24 192.168.1.1"
+   ]
+  },
+  {
+   "name": "R1",
+   "kind": "router",
+   "id": 2,
+   "x": 130,
+   "y": 180,
+   "config": [
+    "hostname R1",
+    "interface GigabitEthernet0/0",
+    " description LAN",
+    " ip address 192.168.1.1 255.255.255.0",
+    " no shutdown",
+    "interface GigabitEthernet0/1",
+    " description to R2",
+    " ip address 10.0.12.1 255.255.255.252",
+    " no shutdown",
+    "interface GigabitEthernet0/2",
+    " description to R3",
+    " ip address 10.0.13.1 255.255.255.252",
+    " no shutdown",
+    "router ospf 1",
+    " router-id 1.1.1.1",
+    " passive-interface GigabitEthernet0/0",
+    " network 192.168.1.0 0.0.0.255 area 0",
+    " network 10.0.0.0 0.0.255.255 area 0"
+   ]
+  },
+  {
+   "name": "R2",
+   "kind": "router",
+   "vendor": "huawei",
+   "id": 3,
+   "x": 280,
+   "y": 40,
+   "config": [
+    "sysname R2",
+    "#",
+    "interface GigabitEthernet0/0/0",
+    " description to R1",
+    " ip address 10.0.12.2 255.255.255.252",
+    "#",
+    "interface GigabitEthernet0/0/1",
+    " description to R4",
+    " ip address 10.0.24.1 255.255.255.252",
+    "#",
+    "ospf 1 router-id 2.2.2.2",
+    " area 0",
+    " network 10.0.0.0 0.0.255.255",
+    "#"
+   ]
+  },
+  {
+   "name": "R3",
+   "kind": "router",
+   "id": 4,
+   "x": 280,
+   "y": 320,
+   "config": [
+    "hostname R3",
+    "interface GigabitEthernet0/0",
+    " description to R1",
+    " ip address 10.0.13.2 255.255.255.252",
+    " no shutdown",
+    "interface GigabitEthernet0/1",
+    " description to R4",
+    " ip address 10.0.34.1 255.255.255.252",
+    " no shutdown",
+    "interface GigabitEthernet0/1",
+    " ip ospf cost 10",
+    "router ospf 1",
+    " router-id 3.3.3.3",
+    " network 10.0.0.0 0.0.255.255 area 0"
+   ]
+  },
+  {
+   "name": "R4",
+   "kind": "router",
+   "vendor": "huawei",
+   "id": 5,
+   "x": 430,
+   "y": 180,
+   "config": [
+    "sysname R4",
+    "#",
+    "interface GigabitEthernet0/0/0",
+    " description LAN",
+    " ip address 192.168.4.1 255.255.255.0",
+    "#",
+    "interface GigabitEthernet0/0/1",
+    " description to R2",
+    " ip address 10.0.24.2 255.255.255.252",
+    "#",
+    "interface GigabitEthernet0/0/2",
+    " description to R3",
+    " ip address 10.0.34.2 255.255.255.252",
+    "#",
+    "interface GigabitEthernet0/0/2",
+    " ospf cost 10",
+    "#",
+    "ospf 1 router-id 4.4.4.4",
+    " silent-interface GigabitEthernet0/0/0",
+    " area 0",
+    "  network 10.0.0.0 0.0.255.255",
+    " area 1",
+    "  network 192.168.4.0 0.0.0.255",
+    "#"
+   ]
+  },
+  {
+   "name": "PC2",
+   "kind": "host",
+   "id": 6,
+   "x": 560,
+   "y": 180,
+   "config": [
+    "ip 192.168.4.10/24 192.168.4.1"
+   ]
+  }
+ ],
+ "links": [
+  {
+   "a": "PC1:eth0",
+   "b": "R1:g0/0"
+  },
+  {
+   "a": "R1:g0/1",
+   "b": "R2:g0/0/0"
+  },
+  {
+   "a": "R1:g0/2",
+   "b": "R3:g0/0"
+  },
+  {
+   "a": "R2:g0/0/1",
+   "b": "R4:g0/0/1"
+  },
+  {
+   "a": "R3:g0/1",
+   "b": "R4:g0/0/2"
+  },
+  {
+   "a": "PC2:eth0",
+   "b": "R4:g0/0/0"
+  }
+ ]
+}

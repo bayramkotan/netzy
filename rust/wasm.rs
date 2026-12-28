@@ -1,6 +1,7 @@
 //! The engine for JavaScript, without a binding generator: text goes in and out through shared memory.
 use crate::cli::Host;
 use crate::edit::Key;
+use crate::update::How;
 use crate::Engine;
 use serde_json::{json, Value};
 
@@ -110,6 +111,30 @@ impl Host for Js {
     }
     fn raw(&mut self, on: bool) {
         ask(json!({"do": "raw", "on": on}));
+    }
+    fn info(&mut self) -> Value {
+        ask(json!({"do": "info"}))
+    }
+    fn exec(&mut self, cmd: &[&str], how: How) -> Result<(i32, String), String> {
+        let how = match how {
+            How::Show => "show",
+            How::Catch => "catch",
+            How::Detach => "detach",
+        };
+        let r = ask(json!({"do": "exec", "cmd": cmd, "how": how}));
+        match r["error"].as_str() {
+            Some(e) => Err(e.into()),
+            None => Ok((r["code"].as_i64().unwrap_or(-1) as i32, r["text"].as_str().unwrap_or("").into())),
+        }
+    }
+    fn real(&mut self, path: &str) -> String {
+        ask(json!({"do": "real", "path": path})).as_str().unwrap_or(path).into()
+    }
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), String> {
+        result(ask(json!({"do": "rename", "from": from, "to": to}))).map(|_| ())
+    }
+    fn copy(&mut self, from: &str, to: &str) -> Result<(), String> {
+        result(ask(json!({"do": "copy", "from": from, "to": to}))).map(|_| ())
     }
     fn key(&mut self) -> Option<Key> {
         let k = ask(json!({"do": "key"}));

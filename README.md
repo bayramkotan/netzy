@@ -10,6 +10,8 @@ npm install -g netzy-js
 cargo install netzy
 ```
 
+Later, `netzy update` brings every copy on the computer to the newest version, whichever way it was installed: pip, pipx, uv, npm, cargo or a release file. `netzy update --check` only looks.
+
 Two commands are installed, `netzy` and the short `nz`. They are the same. No device images, no virtual machines and no administrator rights are needed.
 
 ## Start
@@ -20,6 +22,7 @@ nz show                     devices, addresses, cables
 nz trace PC1 PC2            one packet, step by step
 nz R1 "show ip route"       a command on a device
 nz console R1               sit down at the device: Tab, ? and history work
+nz gui                      the same lab in Netzy Lab, the graphical program (not public yet)
 ```
 
 ```
@@ -59,11 +62,14 @@ The lab is one readable file, `lab.netzy.json`, that fits in Git. `nz load R1 ro
 |---|---|
 | Devices | router, layer 2 switch, layer 3 switch, computer |
 | Ethernet | MAC learning and ageing, flooding, VLANs, access and trunk ports, native and allowed VLANs, trunk negotiation |
+| Spanning tree | on from the start; a tree per VLAN on Cisco (PVST+, Rapid PVST+), one for all on Huawei (MSTP, RSTP, STP), and both in one network. Priorities, `root primary`, costs, port priorities, edge ports |
+| OSPF | areas and border routers, router IDs, costs, passive interfaces, designated routers, default route, redistribution; Cisco and Huawei as neighbours. A missing neighbour is explained: `no neighbour R2: area 0 here, area 1 there` |
 | IPv4 | ARP and proxy ARP, longest match, static, default and floating static routes, subinterfaces (802.1Q), VLAN interfaces, loopbacks, secondary addresses, TTL |
 | ICMP | ping, traceroute, unreachable, time exceeded |
-| Command language | Cisco IOS: about 130 commands with abbreviations, `?`, Tab, `do`, `no`, `interface range`, output filters (`\| include`) and the messages of the device. `nz commands router` lists them |
+| Command language | Cisco IOS: about 185 commands with abbreviations, `?`, Tab, `do`, `no`, `interface range`, output filters (`\| include`) and the messages of the device. `nz commands router` lists them. Huawei VRP: about 170 commands with views, `display`, `undo`, `display this` and hybrid ports; `nz add router R1 --vendor huawei`, `nz commands router --vendor huawei` |
+| Between vendors | `nz convert FILE` translates a configuration between Cisco and Huawei and lists every line it could not carry over. `nz vendor R1 huawei` exchanges a device in the lab; cables and configuration stay |
 
-A command that exists on real devices but not here says so (`% netzy does not simulate this command yet.`) instead of pretending. There is no spanning tree yet: a loop of switches ends as a reported broadcast storm. Huawei, HP/Aruba and Nokia command languages, OSPF, BGP, templates and real devices over SSH are planned on the same engine.
+A command that exists on real devices but not here says so (`% netzy does not simulate this command yet.`) instead of pretending. Spanning tree and OSPF are always in the state they settle in: their own messages are not sent as packets, and convergence takes no time. A loop of switches without spanning tree ends as a reported broadcast storm. HP/Aruba and Nokia command languages, BGP, templates and real devices over SSH are planned on the same engine.
 
 ## Python
 
@@ -106,7 +112,8 @@ Every operation is a JSON request, `{"op": "ping", "from": "PC1", "to": "PC2"}`,
 | Operations | |
 |---|---|
 | `new` `load` `dump` `templates` | start, open and save a lab |
-| `state` | devices with positions, interfaces, addresses, VLANs, routes, ARP and MAC tables; cables with their state |
+| `state` | devices with positions, interfaces, addresses, VLANs, routes, ARP and MAC tables; cables with their state; spanning tree roles, OSPF neighbours and problems |
+| `draw` | notes and coloured areas of a user interface, kept in the lab file |
 | `add` `remove` `rename` `move` `power` `link` `unlink` | change the topology |
 | `exec` `prompt` `help` `complete` `commands` | a device terminal: output, prompt, kind of error, log messages; several sessions per device |
 | `config` `configure` | read and write configurations |
@@ -116,4 +123,4 @@ The state of a lab contains nothing vendor specific. Command languages sit on to
 
 ## License
 
-MIT. netzy is an independent project. It contains no vendor software; Cisco and IOS are trademarks of Cisco Systems.
+MIT. netzy is an independent project. It contains no vendor software; Cisco and IOS are trademarks of Cisco Systems, Huawei and VRP of Huawei Technologies.
