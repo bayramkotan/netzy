@@ -17,7 +17,9 @@ mod api;
 mod convert;
 mod dialect;
 pub mod cli;
+pub mod console;
 mod edit;
+pub mod export;
 mod grammar;
 mod host;
 pub mod ios;
@@ -25,13 +27,18 @@ pub mod model;
 pub mod net;
 mod show;
 pub mod proto;
+pub mod recipe;
 mod proto_cli;
 pub mod sim;
 pub mod update;
 pub mod vrp;
 
 #[cfg(not(target_arch = "wasm32"))]
+pub mod desk;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod native;
+#[cfg(unix)]
+mod tty;
 #[cfg(feature = "python")]
 mod python;
 #[cfg(target_arch = "wasm32")]

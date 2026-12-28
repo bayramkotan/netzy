@@ -140,7 +140,7 @@ pub static CMDS: &[Cmd] = crate::commands! {
 
     "V" "sl" "description LINE" "v-desc"
     "V" "sl" "undo description" "v-no-desc"
-    "V" "sl" "name WORD" "v-desc"
+    "V" "sl" "name LINE" "v-desc"
     "V" "sl" "undo name" "v-no-desc"
     "V" "sl" "port LINE" "v-port"
 
@@ -249,7 +249,49 @@ fn letter(at: &At) -> char {
     }
 }
 
-pub fn available(kind: Kind, view: char) -> Vec<&'static Cmd> {
+/// What HPE Comware says differently, and what it does not have.
+static COMWARE: &[Cmd] = crate::commands! {
+    "U" "" "save force" "save"
+    "USIVRA" "" "display ip routing-table statistics" "later"
+    "USIVRA" "sl" "display vlan brief" "d-vlan-brief"
+    "USIVRA" "sl" "display vlan all" "d-vlan"
+    "USIVRA" "sl" "display port trunk" "d-port"
+    "SV" "sl" "vlan <1-4094> to <1-4094>" "vlan-to"
+    "S" "sl" "undo vlan <1-4094> to <1-4094>" "no-vlan-to"
+    "S" "sl" "stp global enable" "p-stp-on"
+    "S" "sl" "undo stp global enable" "p-stp-off"
+    "I" "" "speed auto" "no-speed"
+    "I" "" "duplex auto" "no-duplex"
+    "I" "r" "vlan-type dot1q vid <1-4094>" "dot1q"
+    "I" "r" "undo vlan-type dot1q vid" "no-dot1q-all"
+    "I" "l" "port link-mode bridge" "l2"
+    "I" "l" "port link-mode route" "l3"
+    "I" "sl" "undo port link-type" "p-access"
+    "I" "sl" "port access vlan <1-4094>" "p-vlan"
+    "I" "sl" "undo port access vlan" "no-p-vlan"
+    "I" "sl" "port trunk permit vlan LINE" "t-allow"
+    "I" "sl" "undo port trunk permit vlan LINE" "t-deny"
+    "I" "sl" "port hybrid vlan LINE" "h-vlan"
+    "I" "sl" "stp edged-port" "p-edge"
+    "I" "rl" "ospf <1-65535> area <0-4294967295>" "p-if-area"
+    "I" "rl" "ospf <1-65535> area A.B.C.D" "p-if-area"
+    "I" "rl" "undo ospf <1-65535> area <0-4294967295>" "p-if-no-area"
+    "I" "rl" "undo ospf <1-65535> area A.B.C.D" "p-if-no-area"
+};
+static NOT_COMWARE: &[&str] = &[
+    "vlan batch", "stp enable", "stp disable", "negotiation", "dot1q termination", "arp broadcast", "portswitch", "port link-type access ", "port default", "port trunk allow-pass",
+    "port hybrid tagged", "port hybrid untagged", "stp edged-port enable", "stp edged-port disable", "ospf enable", "port-group", "display port vlan",
+];
+
+pub fn available(kind: Kind, view: char, vendor: Vendor) -> Vec<&'static Cmd> {
+    if vendor == Vendor::Comware {
+        let mut t = crate::ios::table_of(CMDS, COMWARE, NOT_COMWARE, "undo ", kind, view);
+        // The first of the two is the one of Huawei.
+        if let Some(k) = t.iter().position(|c| c.pat == "undo port link-type" && c.id == "p-hybrid") {
+            t.remove(k);
+        }
+        return t;
+    }
     let k = match kind {
         Kind::Router => 'r',
         Kind::Switch => 's',
@@ -309,7 +351,7 @@ pub fn vlan_text(v: &Vlans) -> String {
 
 /// `GE0/0/1` in tables.
 fn ge(name: &str) -> String {
-    name.replacen("XGigabitEthernet", "XGE", 1).replacen("GigabitEthernet", "GE", 1).replacen("Ethernet", "Eth", 1)
+    name.replacen("Vlan-interface", "Vlan", 1).replacen("Ten-GigabitEthernet", "XGE", 1).replacen("XGigabitEthernet", "XGE", 1).replacen("GigabitEthernet", "GE", 1).replacen("Ethernet", "Eth", 1)
 }
 
 fn vlan_desc(v: u16, name: &str) -> String {
@@ -321,6 +363,7 @@ fn ms(us: u64) -> u64 {
 }
 
 pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
+    let hp = d.vendor == Vendor::Comware;
     let f = &d.ifaces[i];
     let mut t = vec![format!("interface {}", f.name)];
     let mut p = |s: String| t.push(format!(" {s}"));
@@ -330,7 +373,7 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
     if f.shutdown {
         p("shutdown".into());
     }
-    if f.speed != "auto" || f.duplex != "auto" {
+    if (f.speed != "auto" || f.duplex != "auto") && !hp {
         p("undo negotiation auto".into());
     }
     if f.speed != "auto" {
@@ -340,18 +383,20 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
         p(format!("duplex {}", f.duplex));
     }
     if let Some((v, _)) = f.tag {
-        p(format!("dot1q termination vid {v}"));
+        p(if hp { format!("vlan-type dot1q vid {v}") } else { format!("dot1q termination vid {v}") });
     }
     if f.kind == PortKind::Physical && d.kind.switches() {
         let none = Vlans::none();
         let mut one = Vlans::none();
         one.set(1, true);
         match f.mode {
-            Mode::Routed => p("undo portswitch".into()),
+            Mode::Routed => p(if hp { "port link-mode route" } else { "undo portswitch" }.into()),
             Mode::Access => {
-                p("port link-type access".into());
+                if !hp {
+                    p("port link-type access".into());
+                }
                 if f.access != 1 {
-                    p(format!("port default vlan {}", f.access));
+                    p(format!("port {} vlan {}", if hp { "access" } else { "default" }, f.access));
                 }
             }
             Mode::Trunk => {
@@ -360,15 +405,18 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
                     p(format!("port trunk pvid vlan {}", f.native));
                 }
                 if !f.allowed.has(1) {
-                    p("undo port trunk allow-pass vlan 1".into());
+                    p(format!("undo port trunk {} vlan 1", if hp { "permit" } else { "allow-pass" }));
                 }
                 let mut rest = f.allowed.clone();
                 rest.set(1, false);
                 if rest != none {
-                    p(format!("port trunk allow-pass vlan {}", vlan_text(&rest)));
+                    p(format!("port trunk {} vlan {}", if hp { "permit" } else { "allow-pass" }, vlan_text(&rest)));
                 }
             }
             _ => {
+                if hp {
+                    p("port link-type hybrid".into());
+                }
                 if f.native != 1 {
                     p(format!("port hybrid pvid vlan {}", f.native));
                 }
@@ -376,12 +424,14 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
                     p("undo port hybrid vlan 1".into());
                 }
                 if f.allowed != none {
-                    p(format!("port hybrid tagged vlan {}", vlan_text(&f.allowed)));
+                    let v = vlan_text(&f.allowed);
+                    p(if hp { format!("port hybrid vlan {v} tagged") } else { format!("port hybrid tagged vlan {v}") });
                 }
                 let mut rest = f.untagged.clone();
                 rest.set(1, false);
                 if f.untagged != one && rest != none {
-                    p(format!("port hybrid untagged vlan {}", vlan_text(&rest)));
+                    let v = vlan_text(&rest);
+                    p(if hp { format!("port hybrid vlan {v} untagged") } else { format!("port hybrid untagged vlan {v}") });
                 }
             }
         }
@@ -390,7 +440,7 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
         p(format!("ip address {} {}{}", n.ip, n.mask(), if k > 0 { " sub" } else { "" }));
     }
     crate::proto_cli::vrp_iface(d, i).into_iter().for_each(&mut p);
-    if f.tag.is_some() {
+    if f.tag.is_some() && !hp {
         p("arp broadcast enable".into());
     }
     t.push("#".into());
@@ -401,7 +451,16 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
     let mut t = vec!["#".to_string(), format!("sysname {}", d.hostname), "#".into()];
     let mut all = Vlans::none();
     d.vlans.keys().filter(|v| **v != 1).for_each(|v| all.set(*v, true));
-    if all != Vlans::none() {
+    let hp = d.vendor == Vendor::Comware;
+    if hp {
+        for (v, name) in d.vlans.iter().filter(|(v, _)| **v != 1) {
+            t.push(format!("vlan {v}"));
+            if *name != vlan_name(*v) {
+                t.push(format!(" name {name}"));
+            }
+            t.push("#".into());
+        }
+    } else if all != Vlans::none() {
         // Long lists are split, as on the device: ten entries a line.
         for part in vlan_text(&all).replace(" to ", "~").split(' ').collect::<Vec<_>>().chunks(10) {
             t.push(format!("vlan batch {}", part.join(" ").replace('~', " to ")));
@@ -413,7 +472,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
         t.extend(format!("header shell information \"{}\"", d.banner).split('\n').map(String::from));
         t.push("#".into());
     }
-    for (v, name) in d.vlans.iter().filter(|(v, n)| **n != vlan_name(**v)) {
+    for (v, name) in d.vlans.iter().filter(|(v, n)| **n != vlan_name(**v) && (!hp || **v == 1)) {
         t.extend([format!("vlan {v}"), format!(" description {name}"), "#".into()]);
     }
     for i in d.ordered() {
@@ -499,7 +558,7 @@ impl Lab {
     fn vrp_line(&mut self, d: usize, s: &mut Session, line: &str) -> Reply {
         let dev = self.devices[d].clone();
         let name = |x: &str| dev.iface_name(x);
-        let table = |view| Table { cmds: available(dev.kind, view), iface: &name, types: dev.iface_types() };
+        let table = |view| Table { cmds: available(dev.kind, view, dev.vendor), iface: &name, types: dev.iface_types() };
         let view = letter(&s.at);
         let mut m = table(view).find(line);
         if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Area(..)) {
@@ -567,7 +626,7 @@ impl Lab {
 
     pub fn vrp_help(&self, d: usize, s: &Session, line: &str) -> String {
         let dev = &self.devices[d];
-        let table = Table { cmds: available(dev.kind, letter(&s.at)), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() };
+        let table = Table { cmds: available(dev.kind, letter(&s.at), dev.vendor), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() };
         match table.next(line) {
             Ok(w) if w.is_empty() => "Error: Unrecognized command found at '^' position.".into(),
             Ok(w) => {
@@ -582,13 +641,24 @@ impl Lab {
     pub fn vrp_complete(&self, d: usize, s: &Session, line: &str) -> Option<String> {
         let dev = &self.devices[d];
         let name = |x: &str| dev.iface_name(x);
-        let go = |view| Table { cmds: available(dev.kind, view), iface: &name, types: dev.iface_types() }.complete(line);
+        let go = |view| Table { cmds: available(dev.kind, view, dev.vendor), iface: &name, types: dev.iface_types() }.complete(line);
         go(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Area(..)).then(|| go('S')).flatten())
     }
 
     fn vrp_run(&mut self, d: usize, s: &mut Session, id: &str, a: &[String]) -> Reply {
         let num = |i: usize| a[i].parse::<u16>().unwrap_or(0);
         match id {
+            // Comware: vlan 10 to 20, and the kind of tag behind the list.
+            "vlan-to" | "no-vlan-to" => return self.vrp_run(d, s, if id == "vlan-to" { "batch" } else { "no-batch" }, &[format!("{} to {}", a[0], a[1])]),
+            "h-vlan" => {
+                let (list, how) = a[0].trim().rsplit_once(' ').unwrap_or((&a[0], ""));
+                let id = match how {
+                    "tagged" => "h-tag",
+                    "untagged" => "h-untag",
+                    _ => return rejected("Wrong parameter: the list ends with tagged or untagged."),
+                };
+                return self.vrp_run(d, s, id, &[list.to_string()]);
+            }
             "system" => {
                 s.at = At::Config;
                 return ok("Enter system view, return user view with Ctrl+Z.");
@@ -667,7 +737,7 @@ impl Lab {
                     return ok("");
                 }
                 let dev = &mut self.devices[d];
-                if let Some(v) = a[0].strip_prefix("Vlanif") {
+                if let Some(v) = a[0].starts_with("Vlan").then(|| a[0].trim_start_matches(|c: char| !c.is_ascii_digit())) {
                     if !dev.vlans.contains_key(&v.parse().unwrap_or(0)) {
                         return rejected("Can not create this interface because the interface number is invalid: create the VLAN first.");
                     }
@@ -890,7 +960,7 @@ impl Lab {
             "dot1q" if physical => return rejected("This belongs on a subinterface, for example interface g0/0/0.10."),
             "dot1q" if taken => return rejected("The VLAN is already used by another subinterface of this port."),
             "dot1q" => f.tag = Some((num(0), false)),
-            "no-dot1q" => {
+            "no-dot1q" | "no-dot1q-all" => {
                 f.tag = None;
                 f.ips.clear();
             }
@@ -1056,8 +1126,8 @@ impl Lab {
                     Kind::Switch => "layer 2 switch",
                     _ => "layer 3 switch",
                 };
-                t.push(format!("netzy {} simulated {what}, Huawei VRP command dialect", env!("CARGO_PKG_VERSION")));
-                t.push("This is not Huawei software.".into());
+                t.push(format!("netzy {} simulated {what}, {} command dialect", env!("CARGO_PKG_VERSION"), dev.vendor.language()));
+                t.push(format!("This is not {} software.", if dev.vendor == Vendor::Comware { "HPE" } else { "Huawei" }));
                 let s = (self.now - dev.booted) / 1_000_000;
                 t.push(format!("{} uptime is {} day, {} hour, {} minute", dev.hostname, s / 86_400, s / 3600 % 24, s / 60 % 60));
             }
@@ -1108,6 +1178,51 @@ impl Lab {
                         t.push(format!("Output:  {} packets, {} bytes", f.count.tx, f.count.tx_bytes));
                     }
                     t.push(String::new());
+                }
+            }
+            "d-int-brief" if dev.vendor == Vendor::Comware => {
+                let state = |i: usize| match self.vrp_state(d, i).0 {
+                    "*down" => "ADM",
+                    "up" => "UP",
+                    _ => "DOWN",
+                };
+                t.push("Brief information on interfaces in route mode:\nLink: ADM - administratively down; Stby - standby\nProtocol: (s) - spoofing".into());
+                t.push(format!("{:<21}{:<5}{:<9}{:<16}{}", "Interface", "Link", "Protocol", "Primary IP", "Description"));
+                for i in dev.ordered().into_iter().filter(|&i| !dev.is_switchport(i)) {
+                    let f = &dev.ifaces[i];
+                    t.push(format!("{:<21}{:<5}{:<9}{:<16}{}", ge(&f.name), state(i), self.vrp_state(d, i).1.to_uppercase().replace("(S)", "(s)"), f.ips.first().map(|n| n.ip.to_string()).unwrap_or("--".into()), f.desc).trim_end().into());
+                }
+                if dev.kind.switches() {
+                    t.push("\nBrief information on interfaces in bridge mode:\nLink: ADM - administratively down; Stby - standby\nSpeed: (a) - auto\nDuplex: (a)/A - auto; H - half; F - full\nType: A - access; T - trunk; H - hybrid".into());
+                    t.push(format!("{:<21}{:<5}{:<8}{:<7}{:<5}{:<5}{}", "Interface", "Link", "Speed", "Duplex", "Type", "PVID", "Description"));
+                    for i in (0..dev.ports).filter(|&i| dev.is_switchport(i)) {
+                        let f = &dev.ifaces[i];
+                        let up = self.up(d, i);
+                        let speed = if f.speed != "auto" { format!("{}M", f.speed) } else if up { "1G(a)".into() } else { "auto".into() };
+                        let duplex = match f.duplex.as_str() {
+                            "full" => "F",
+                            "half" => "H",
+                            _ if up => "F(a)",
+                            _ => "A",
+                        };
+                        let kind = match f.mode {
+                            Mode::Trunk => "T",
+                            Mode::Hybrid => "H",
+                            _ => "A",
+                        };
+                        t.push(format!("{:<21}{:<5}{speed:<8}{duplex:<7}{kind:<5}{:<5}{}", ge(&f.name), state(i), self.untagged_vlan(d, i), f.desc).trim_end().into());
+                    }
+                }
+            }
+            "d-vlan-brief" => {
+                t.push("Brief information about all VLANs:\nSupported Minimum VLAN ID: 1\nSupported Maximum VLAN ID: 4094\nDefault VLAN ID: 1".into());
+                t.push(format!("{:<10}{:<33}{}", "VLAN ID", "Name", "Port"));
+                for (v, name) in &dev.vlans {
+                    let ports: Vec<String> = (0..dev.ports).filter(|&i| dev.is_switchport(i) && self.carries(d, i, *v)).map(|i| ge(&dev.ifaces[i].name)).collect();
+                    let name = if *name == vlan_name(*v) { format!("VLAN {v:04}") } else { name.clone() };
+                    let rows: Vec<String> = if ports.is_empty() { vec!["--".into()] } else { ports.chunks(3).map(|c| c.join("  ")).collect() };
+                    t.push(format!("{v:<10}{name:<33}{}", rows[0]));
+                    t.extend(rows[1..].iter().map(|r| format!("{:43}{r}", "")));
                 }
             }
             "d-int-brief" => {
@@ -1317,7 +1432,9 @@ fn dashed(m: Mac) -> String {
 }
 
 static HELP: &[(&str, &str)] = &[
-    ("stp", "Spanning tree: no loops between switches"), ("disable", "Switch off"), ("mode", "Which spanning tree protocol"), ("mode stp", "The first one, 802.1D"),
+    ("to", "Up to this one"), ("force", "Without asking"), ("global", "On the whole switch"), ("statistics", "Numbers"), ("vlan-type", "VLAN of a subinterface"), ("link-mode", "Layer 2 or layer 3"),
+    ("bridge", "Layer 2: a switch port"), ("route", "Layer 3: a routed port"), ("permit", "VLANs that may use the trunk"), ("port access", "VLAN of an access port"), ("hybrid vlan LINE", "VLAN numbers, then tagged or untagged"),
+    ("Vlan-interface", "Layer 3 interface of a VLAN"), ("stp", "Spanning tree: no loops between switches"), ("disable", "Switch off"), ("mode", "Which spanning tree protocol"), ("mode stp", "The first one, 802.1D"),
     ("rstp", "The fast one, 802.1w"), ("mstp", "VLANs in groups, 802.1s"), ("priority", "The lowest priority wins"), ("root", "Make this switch the root of the tree"),
     ("primary", "The root itself"), ("secondary", "The root when the first one fails"), ("instance", "A group of VLANs; netzy has only the group 0"), ("<0-0>", "The group 0"),
     ("cost", "Cost of the way through this interface"), ("stp port", "Settings of the port"), ("edged-port", "Only a computer is connected here"),

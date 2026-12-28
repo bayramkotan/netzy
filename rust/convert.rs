@@ -1,5 +1,6 @@
 //! From one vendor's configuration to another's: read into the neutral model, written out in the other language.
 use crate::dialect;
+use crate::export::Target;
 use crate::model::*;
 use crate::net::*;
 
@@ -10,9 +11,10 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
         return (d.clone(), notes);
     }
     let from = d.vendor;
+    let (cisco, huawei) = (to.family() == Vendor::Cisco, to.family() == Vendor::Huawei);
     let mut n = d.clone();
     n.vendor = to;
-    n.names = if d.names.is_empty() { vec![] } else { d.ifaces[..d.ports].iter().map(|f| port_name(&f.name, d.kind, to)).collect() };
+    n.names = if d.names.is_empty() { vec![] } else { port_names(d, to) };
     let blank = {
         let mut x = n.clone();
         x.factory();
@@ -27,17 +29,17 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
             PortKind::Svi(v) => to.vlan_iface(v),
             PortKind::Loopback => {
                 let k: u32 = f.name.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(0);
-                if to == Vendor::Huawei && k > 1023 {
-                    notes.push(format!("{}: Huawei loopbacks end at 1023, this one became LoopBack{}", f.name, k % 1024));
+                if huawei && k > 1023 {
+                    notes.push(format!("{}: {} loopbacks end at 1023, this one became LoopBack{}", f.name, to.language(), k % 1024));
                 }
-                format!("{}{}", to.loopback(), if to == Vendor::Huawei { k % 1024 } else { k })
+                format!("{}{}", to.loopback(), if huawei { k % 1024 } else { k })
             }
         };
         names.push((f.name.clone(), new.clone()));
         n.ifaces[i].name = new;
     }
     names.push((from.null().into(), to.null().into()));
-    // VLAN 1 has an interface from the start on both, off at Cisco and on at Huawei. Without an address it says nothing.
+    // VLAN 1 has an interface from the start everywhere, off at Cisco and on elsewhere. Without an address it says nothing.
     if let Some(i) = n.svi(1).filter(|&i| n.ifaces[i].ips.is_empty()) {
         n.ifaces[i].shutdown = to == Vendor::Cisco;
     }
@@ -55,18 +57,18 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
         } else {
             notes.push(format!("route to {}: distance {} was kept; {} trusts a plain static route with {}", r.net, r.distance, to.language(), to.static_distance()));
         }
-        if to == Vendor::Huawei && r.via.is_none() && r.out.as_deref() != Some(to.null()) {
-            notes.push(format!("route to {} names only an interface; Huawei also needs the next hop address on Ethernet", r.net));
+        if huawei && r.via.is_none() && r.out.as_deref() != Some(to.null()) {
+            notes.push(format!("route to {} names only an interface; {} also needs the next hop address on Ethernet", r.net, to.language()));
         }
-        if to == Vendor::Cisco && !r.name.is_empty() {
+        if cisco && !r.name.is_empty() {
             r.name = r.name.replace(' ', "-");
         }
     }
     let any = Net::new(Ip::UNSPECIFIED, 0);
     match (to, d.kind) {
-        (Vendor::Huawei, Kind::Switch) => {
+        (_, Kind::Switch) if to != Vendor::Cisco => {
             if let Some(g) = n.gateway.take() {
-                n.routes.push(Static { net: any, via: Some(g), out: None, distance: 60, name: String::new() });
+                n.routes.push(Static { net: any, via: Some(g), out: None, distance: to.static_distance(), name: String::new() });
             }
         }
         (Vendor::Cisco, Kind::Switch) => {
@@ -79,12 +81,12 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
         _ => {}
     }
     if d.kind == Kind::L3Switch {
-        if to == Vendor::Huawei && !d.ip_routing {
-            notes.push("ip routing was off; a Huawei layer 3 switch always routes".into());
+        if huawei && !d.ip_routing {
+            notes.push(format!("ip routing was off; a layer 3 switch of {} always routes", to.language()));
         }
-        n.ip_routing = true;
+        n.ip_routing = d.ip_routing || huawei;
     }
-    if to == Vendor::Cisco {
+    if cisco {
         // Cisco names have no spaces and are used once.
         let mut used: Vec<String> = vec![];
         for (v, name) in n.vlans.iter_mut() {
@@ -99,7 +101,7 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
             *name = x;
         }
     }
-    crate::proto_cli::convert(&mut n, &mut notes);
+    crate::proto_cli::convert(&mut n, from, &mut notes);
     n.forget();
     (n, notes)
 }
@@ -107,26 +109,42 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
 fn port(n: &mut Device, i: usize, from: Vendor, notes: &mut Vec<String>) {
     let switch = n.kind.switches();
     let f = &mut n.ifaces[i];
-    if let (Some((v, true)), Vendor::Huawei) = (f.tag, n.vendor) {
-        notes.push(format!("{}: native VLAN {v} on a subinterface has no Huawei counterpart, the frames are tagged now", f.name));
+    let to = n.vendor;
+    if let (Some((v, true)), true) = (f.tag, to != Vendor::Cisco) {
+        notes.push(format!("{}: native VLAN {v} on a subinterface has no counterpart in {}, the frames are tagged now", f.name, to.language()));
         f.tag = Some((v, false));
     }
     if f.kind != PortKind::Physical || !switch || f.mode == Mode::Routed {
         return;
     }
-    if from == Vendor::Cisco {
-        match f.mode {
-            Mode::Auto if f.access == 1 => {
-                f.mode = Mode::Hybrid;
-                f.native = 1;
-                f.allowed = Vlans::none();
-                f.untagged = Vlans::none();
-                f.untagged.set(1, true);
+    let untouched = f.mode == Mode::Access && f.access == 1 && f.desc.is_empty() && !f.edge && f.stp_cost.is_none() && f.stp_prio.is_none();
+    if from.family() == to.family() {
+        // Close relatives: only what a port does when nobody has said anything is different.
+        match to {
+            Vendor::Cisco if untouched => f.mode = Mode::Auto,
+            Vendor::Arista => {
+                if f.mode == Mode::Desirable {
+                    notes.push(format!("{}: {} does not negotiate trunks (DTP), the port is a fixed trunk now", f.name, to.language()));
+                }
+                f.mode = if matches!(f.mode, Mode::Trunk | Mode::Desirable) { Mode::Trunk } else { Mode::Access };
+                f.negotiate = true;
             }
+            Vendor::Huawei if untouched => hybrid(f),
+            Vendor::Comware if f.mode == Mode::Hybrid && f.native == 1 && f.allowed == Vlans::none() && f.untagged.iter().eq([1]) => f.mode = Mode::Access,
+            _ => {}
+        }
+        return;
+    }
+    if from.family() == Vendor::Cisco {
+        if untouched && from == Vendor::Arista && to == Vendor::Huawei {
+            return hybrid(f);
+        }
+        match f.mode {
+            Mode::Auto if f.access == 1 && to == Vendor::Huawei => hybrid(f),
             Mode::Auto => f.mode = Mode::Access,
             Mode::Desirable => {
                 f.mode = Mode::Trunk;
-                notes.push(format!("{}: Huawei does not negotiate trunks (DTP), the port is a fixed trunk now", f.name));
+                notes.push(format!("{}: {} does not negotiate trunks (DTP), the port is a fixed trunk now", f.name, to.language()));
             }
             _ => {}
         }
@@ -139,46 +157,83 @@ fn port(n: &mut Device, i: usize, from: Vendor, notes: &mut Vec<String>) {
         if f.allowed == Vlans::none() && plain.len() <= 1 {
             // One untagged VLAN: an access port. In VLAN 1 that is simply an untouched port.
             f.access = f.native;
-            f.mode = if f.native == 1 { Mode::Auto } else { Mode::Access };
+            f.mode = if f.native == 1 && to == Vendor::Cisco { Mode::Auto } else { Mode::Access };
         } else {
             f.mode = Mode::Trunk;
             if plain.iter().any(|v| *v != f.native) {
-                notes.push(format!("{}: Cisco sends only the native VLAN {} without a tag, a hybrid port could send {}", f.name, f.native, f.untagged));
+                notes.push(format!("{}: {} sends only the native VLAN {} without a tag, a hybrid port could send {}", f.name, to.language(), f.native, f.untagged));
             }
             let extra = f.untagged.clone();
             extra.iter().for_each(|v| f.allowed.set(v, true));
         }
         f.native = if f.mode == Mode::Trunk { f.native } else { 1 };
+    } else if untouched && to == Vendor::Cisco {
+        f.mode = Mode::Auto;
     }
     if f.mode != Mode::Trunk {
         f.allowed = Vlans::all();
     }
 }
 
-/// The usual name of a port at the other vendor: `Gi1/0/24` and `GE0/0/24`, `Fa0/1` and `Eth0/0/1`.
-fn port_name(name: &str, kind: Kind, to: Vendor) -> String {
+fn hybrid(f: &mut Iface) {
+    f.mode = Mode::Hybrid;
+    f.native = 1;
+    f.allowed = Vlans::none();
+    f.untagged = Vlans::none();
+    f.untagged.set(1, true);
+}
+
+/// The usual names of the ports at the other vendor, each one once.
+fn port_names(d: &Device, to: Vendor) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for (i, f) in d.ifaces[..d.ports].iter().enumerate() {
+        // Arista simply counts: Ethernet1, Ethernet2, ...
+        let mut name = if to == Vendor::Arista || d.vendor == Vendor::Arista { d.kind.port_name(to, i) } else { port_name(&f.name, d.kind, d.vendor, to) };
+        let mut k = i;
+        while out.contains(&name) {
+            name = d.kind.port_name(to, k);
+            k += 1;
+        }
+        out.push(name);
+    }
+    out
+}
+
+/// `Gi1/0/24` and `GE0/0/24`, `Fa0/1` and `Eth0/0/1`.
+fn port_name(name: &str, kind: Kind, from: Vendor, to: Vendor) -> String {
     let cut = name.find(|c: char| c.is_ascii_digit()).unwrap_or(name.len());
     let (word, num) = name.split_at(cut);
-    let types = [("FastEthernet", "Ethernet"), ("TenGigabitEthernet", "XGigabitEthernet"), ("FortyGigabitEthernet", "40GE"), ("HundredGigE", "100GE")];
+    let types = [
+        ["FastEthernet", "Ethernet", "Ethernet"],
+        ["TenGigabitEthernet", "XGigabitEthernet", "Ten-GigabitEthernet"],
+        ["FortyGigabitEthernet", "40GE", "FortyGigE"],
+        ["HundredGigE", "100GE", "HundredGigE"],
+    ];
+    let column = |v: Vendor| match v {
+        Vendor::Huawei => 1,
+        Vendor::Comware => 2,
+        _ => 0,
+    };
     let mut n: Vec<u32> = num.split('/').filter_map(|x| x.parse().ok()).collect();
-    let word = match to {
-        Vendor::Huawei => {
-            if n.len() == 2 {
-                n.insert(0, 0);
-            } else if n.len() == 3 && kind.switches() && n[0] > 0 {
-                n[0] -= 1; // stack members are counted from 1 there and from 0 here
-            }
-            types.iter().find(|t| t.0 == word).map(|t| t.1).unwrap_or(word)
-        }
-        Vendor::Cisco => {
-            if n.len() == 3 && kind == Kind::L3Switch {
-                n[0] += 1;
-            } else if n.len() == 3 && n[0] == 0 {
+    // First to slot/subslot/port with stack members counted from 1, then to the habit of the other side.
+    if n.len() == 2 {
+        n.insert(0, if kind.switches() { 1 } else { 0 });
+    } else if n.len() == 3 && kind.switches() && from == Vendor::Huawei {
+        n[0] += 1;
+    }
+    if n.len() == 3 {
+        match to {
+            Vendor::Huawei if kind.switches() => n[0] = n[0].saturating_sub(1),
+            Vendor::Cisco if kind != Kind::L3Switch && n[0] <= 1 => {
                 n.remove(0);
             }
-            types.iter().find(|t| t.1 == word).map(|t| t.0).unwrap_or(word)
+            Vendor::Comware if !kind.switches() && n[0] == 0 => {
+                n.remove(0);
+            }
+            _ => {}
         }
-    };
+    }
+    let word = types.iter().find(|t| t[column(from)] == word).map(|t| t[column(to)]).unwrap_or(word);
     format!("{word}{}", n.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("/"))
 }
 
@@ -196,12 +251,24 @@ pub fn detect(text: &str) -> Vendor {
     let has = |w: &[&str]| text.lines().filter(|l| w.iter().any(|w| l.trim_start().starts_with(w))).count();
     let huawei = has(&["sysname ", "#", "undo ", "stp ", "ospf ", "port link-type", "ip route-static", "vlan batch", "interface Vlanif", "display "]);
     let cisco = has(&["hostname ", "!", "no ", "switchport", "spanning-tree ", "router ", "ip route ", "interface Vlan", "service ", "show "]) - has(&["interface Vlanif"]);
-    if huawei > cisco { Vendor::Huawei } else { Vendor::Cisco }
+    if huawei > cisco {
+        let hp = has(&["port access vlan", "port trunk permit", "port link-mode", "interface Vlan-interface", "vlan-type dot1q", "stp global", "undo stp global"]) + has(&["interface GigabitEthernet1/0/"]).min(1)
+            // Huawei counts slot, card and port; an HPE router leaves the slot out.
+            + text.lines().any(|l| l.trim_end().strip_prefix("interface GigabitEthernet").is_some_and(|n| n.matches('/').count() == 1)) as usize;
+        let own = has(&["vlan batch", "port default vlan", "port trunk allow-pass", "interface Vlanif", "undo portswitch", "dot1q termination", "stp enable"]);
+        return if hp > own { Vendor::Comware } else { Vendor::Huawei };
+    }
+    let arista = text.lines().any(|l| {
+        let l = l.trim();
+        let slash = |p: &str| l.strip_prefix(p).and_then(|r| r.split(' ').next()).is_some_and(|w| w.contains('/') && w.starts_with(|c: char| c.is_ascii_digit()));
+        l.contains("EOS") || slash("ip address ") || slash("ip route ") || l.strip_prefix("interface Ethernet").is_some_and(|r| r.chars().all(|c| c.is_ascii_digit()))
+    });
+    if arista { Vendor::Arista } else { Vendor::Cisco }
 }
 
 fn detect_kind(text: &str) -> Kind {
     let has = |w: &[&str]| text.lines().any(|l| w.iter().any(|w| l.trim_start().starts_with(w)));
-    if !has(&["switchport", "port link-type", "port hybrid", "port default", "port trunk", "vlan ", "undo portswitch", "no switchport"]) {
+    if !has(&["switchport", "port link-type", "port hybrid", "port default", "port trunk", "port access", "port link-mode", "vlan ", "undo portswitch", "no switchport"]) {
         Kind::Router
     } else if has(&["ip default-gateway"]) && !has(&["ip routing"]) {
         Kind::Switch
@@ -211,9 +278,9 @@ fn detect_kind(text: &str) -> Kind {
 }
 
 /// Converts configuration text, also from a device whose ports netzy has never seen.
-pub fn convert_text(text: &str, from: Option<Vendor>, to: Vendor, kind: Option<Kind>) -> Result<Converted, String> {
+pub fn convert_text(text: &str, from: Option<Vendor>, to: Target, kind: Option<Kind>, real: &[String]) -> Result<Converted, String> {
     let from = from.unwrap_or_else(|| detect(text));
-    if from == to {
+    if to == Target::Live(from) {
         return Err(format!("the text is already in the language of {}", to.language()));
     }
     let kind = kind.unwrap_or_else(|| detect_kind(text));
@@ -240,6 +307,15 @@ pub fn convert_text(text: &str, from: Option<Vendor>, to: Vendor, kind: Option<K
     lab.devices[d].names = names;
     lab.devices[d].factory();
     let problems = lab.load_config(d, text, true);
+    let to = match to {
+        Target::Live(v) if real.is_empty() => v,
+        _ => {
+            let dev = &lab.devices[d];
+            let (config, notes) = crate::export::export(dev, to, real);
+            let ports = dev.ifaces[..dev.ports].iter().enumerate().map(|(i, f)| (f.name.clone(), real.get(i).cloned().unwrap_or(to.port(kind, i)))).collect();
+            return Ok(Converted { kind, config, problems, notes, ports });
+        }
+    };
     let (new, notes) = convert(&lab.devices[d], to);
     let ports = lab.devices[d].ifaces.iter().zip(&new.ifaces).map(|(a, b)| (a.name.clone(), b.name.clone())).filter(|(a, b)| a != b).collect();
     // Every port of the text appears, also an empty one that has to be switched on.

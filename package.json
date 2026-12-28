@@ -1,6 +1,6 @@
 {
   "name": "netzy-js",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "description": "A network engine: build a topology, type real device commands, and follow every packet. Library, command line and JSON interface. Node and browser.",
   "type": "module",
   "main": "js/index.js",
@@ -14,7 +14,7 @@
   "files": ["js/index.js", "js/index.d.ts", "js/browser.js", "js/lab.js", "js/cli.js", "js/netzy.wasm", "README.md", "LICENSE"],
   "scripts": { "build": "node js/build.js", "test": "node --test js/test.js" },
   "engines": { "node": ">=18" },
-  "keywords": ["network", "simulator", "cisco", "ios", "vlan", "routing", "ccna", "cli", "wasm"],
+  "keywords": ["network", "simulator", "cisco", "huawei", "juniper", "mikrotik", "vlan", "routing", "ccna", "cli", "wasm"],
   "author": "Bayram Kotan",
   "license": "MIT",
   "homepage": "https://github.com/bayramkotan/netzy",

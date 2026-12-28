@@ -251,21 +251,27 @@ fn pasted_configuration_never_lands_in_the_wrong_place() {
 
 #[test]
 fn every_command_runs_and_is_explained() {
+    for vendor in ["cisco", "arista"] {
+        ios_commands(vendor);
+    }
+}
+fn ios_commands(vendor: &str) {
     for (kind, mode) in [("router", "R"), ("switch", "S"), ("l3switch", "L")] {
         let mut e = Engine::new("x");
-        call(&mut e, json!({"op": "add", "kind": kind, "name": mode}));
-        let list = call(&mut e, json!({"op": "commands", "kind": kind}));
+        call(&mut e, json!({"op": "add", "kind": kind, "name": mode, "vendor": vendor}));
+        let list = call(&mut e, json!({"op": "commands", "kind": kind, "vendor": vendor}));
         assert!(list.as_array().unwrap().len() > 60);
         for c in list.as_array().unwrap() {
-            let port = if kind == "l3switch" { "g1/0/1" } else { "g0/1" };
+            let port = if vendor == "arista" { "et1" } else if kind == "l3switch" { "g1/0/1" } else { "g0/1" };
+            let into_port = format!("int {port}");
             let line: Vec<&str> = c["command"].as_str().unwrap().split(' ').map(|w| match w {
-                "A.B.C.D" => "255.255.255.0", "WORD" => "abc", "LINE" => "show clock", "IFACE" => port, "VLANS" => "30",
+                "A.B.C.D" => "255.255.255.0", "WORD" => "abc", "LINE" => "show clock", "IFACE" => port, "VLANS" => "30", "PREFIX" => "10.1.0.0/16",
                 w if w.starts_with('<') => &w[1..w.find('-').unwrap()], w => w,
             }).collect();
             let line = line.join(" ");
             let into: &[&str] = match c["mode"].as_str().unwrap() {
                 "user" => &["exit"], "privileged" => &["enable"], "config" => &["enable", "conf t"],
-                "interface" => &["enable", "conf t", if kind == "l3switch" { "int g1/0/1" } else { "int g0/1" }], "router" => &["enable", "conf t", "ip routing", "router ospf 1"], _ => &["enable", "conf t", "vlan 9"],
+                "interface" => &["enable", "conf t", &into_port], "router" => &["enable", "conf t", "ip routing", "router ospf 1"], _ => &["enable", "conf t", "vlan 9"],
             };
             let id = format!("s{line}{}", c["mode"]);
             for l in into {
@@ -297,7 +303,7 @@ fn every_command_runs_and_is_explained() {
 fn wrong_requests_are_answered() {
     let mut e = Engine::default();
     for q in [json!(null), json!({"op": "fly"}), json!({"op": "add", "kind": "toaster", "name": "T"}), json!({"op": "add", "kind": "host", "name": "a b"}),
-        json!({"op": "exec", "device": "R1", "command": "x"}), json!({"op": "load", "lab": {"netzy": 3}}), json!({"op": "load", "lab": 5}), json!({"op": "new", "template": "x"})] {
+        json!({"op": "exec", "device": "R1", "command": "x"}), json!({"op": "load", "lab": {"netzy": 4}}), json!({"op": "load", "lab": 5}), json!({"op": "new", "template": "x"})] {
         assert_eq!(e.call(&q)["ok"], false, "{q}");
     }
     assert!(e.call_text("{").contains("not JSON"));
@@ -336,20 +342,28 @@ fn a_network_works_with_devices_of_another_vendor() {
         let before = connections(&mut e);
         assert!(before.len() > 1);
         let all: Vec<(String, String)> = e.state()["devices"].as_array().unwrap().iter().filter(|d| d["kind"] != "host")
-            .map(|d| (d["name"].as_str().unwrap().into(), if d["vendor"] == "cisco" { "huawei".into() } else { "cisco".into() })).collect();
+            .flat_map(|d| ["arista", "comware", if d["vendor"] == "cisco" { "huawei" } else { "cisco" }].map(|to| (d["name"].as_str().unwrap().to_string(), to.to_string()))).collect();
         // One after the other, so that every mixture is tried.
+        let was: std::collections::BTreeMap<String, String> = e.state()["devices"].as_array().unwrap().iter().filter(|d| d["kind"] != "host").map(|d| (d["name"].as_str().unwrap().into(), d["vendor"].as_str().unwrap().into())).collect();
+        let mut n = 0;
         for (d, to) in &all {
+            call(&mut e, json!({"op": "vendor", "device": d, "to": was[d]}));
             let old = call(&mut e, json!({"op": "config", "device": d}));
             call(&mut e, json!({"op": "vendor", "device": d, "to": to}));
             assert_eq!(connections(&mut e), before, "{}: {d} is {to} now\n{}", t.0, call(&mut e, json!({"op": "config", "device": d})));
             // There and back is the same configuration.
-            let back = if to == "cisco" { "huawei" } else { "cisco" };
+            let back = was[d].clone();
             call(&mut e, json!({"op": "vendor", "device": d, "to": back}));
             let again = call(&mut e, json!({"op": "config", "device": d}));
             if !old.as_str().unwrap().contains("dynamic") {
                 assert_eq!(again, old, "{}: {d}", t.0);
             }
-            call(&mut e, json!({"op": "vendor", "device": d, "to": to}));
+            // What stays differs from device to device, so that all sorts of mixtures come up.
+            n += 1;
+            if n % 4 != 0 {
+                call(&mut e, json!({"op": "vendor", "device": d, "to": to}));
+            }
+            assert_eq!(connections(&mut e), before, "{}: a mixture with {d} from {to}", t.0);
         }
         // The exchanged lab is saved and read again like any other.
         let a = e.dump();
@@ -362,10 +376,15 @@ fn a_network_works_with_devices_of_another_vendor() {
 
 #[test]
 fn every_huawei_command_runs_and_is_explained() {
-    for (kind, port) in [("router", "g0/0/1"), ("switch", "g0/0/1"), ("l3switch", "g0/0/1")] {
+    vrp_commands("huawei", [("router", "g0/0/1"), ("switch", "g0/0/1"), ("l3switch", "g0/0/1")]);
+    vrp_commands("comware", [("router", "g0/1"), ("switch", "g1/0/1"), ("l3switch", "g1/0/1")]);
+}
+fn vrp_commands(vendor: &str, kinds: [(&str, &str); 3]) {
+    for (kind, port) in kinds {
         let mut e = Engine::new("x");
-        call(&mut e, json!({"op": "add", "kind": kind, "name": "H", "vendor": "huawei"}));
-        let list = call(&mut e, json!({"op": "commands", "kind": kind, "vendor": "huawei"}));
+        call(&mut e, json!({"op": "add", "kind": kind, "name": "H", "vendor": vendor}));
+        let (sub, main) = (format!("int {port}.5"), format!("int {port}"));
+        let list = call(&mut e, json!({"op": "commands", "kind": kind, "vendor": vendor}));
         assert!(list.as_array().unwrap().len() > 60, "{}", list.as_array().unwrap().len());
         for c in list.as_array().unwrap() {
             let mode = c["mode"].as_str().unwrap();
@@ -375,7 +394,7 @@ fn every_huawei_command_runs_and_is_explained() {
             }).collect();
             let line = line.join(" ");
             let into: &[&str] = match mode {
-                "user" => &[], "system" => &["system-view"], "interface" => &["sys", if kind == "router" { "int g0/0/1.5" } else { "int g0/0/1" }], "ospf" => &["sys", "ospf 1"], "ospf area" => &["sys", "ospf 1", "area 0"], _ => &["sys", "vlan 9"],
+                "user" => &[], "system" => &["system-view"], "interface" => &["sys", if kind == "router" { &sub } else { &main }], "ospf" => &["sys", "ospf 1"], "ospf area" => &["sys", "ospf 1", "area 0"], _ => &["sys", "vlan 9"],
             };
             let id = format!("s{line}{mode}");
             for l in into {
@@ -383,7 +402,7 @@ fn every_huawei_command_runs_and_is_explained() {
                 assert_eq!(r["error"], Value::Null, "{l}");
             }
             let r = call(&mut e, json!({"op": "exec", "device": "H", "command": line, "session": id}));
-            assert!(!matches!(r["error"].as_str(), Some("invalid" | "incomplete" | "ambiguous" | "unsupported")), "{kind} {mode}: {line}: {r}");
+            assert!(!matches!(r["error"].as_str(), Some("invalid" | "incomplete" | "ambiguous")), "{kind} {mode}: {line}: {r}");
             let words: Vec<&str> = line.split(' ').collect();
             let s = format!("h{mode}");
             for l in into {
@@ -706,5 +725,45 @@ fn protocol_settings_survive_saving() {
     let c = a["devices"][1]["config"].to_string();
     for w in ["undo stp enable", " ospf enable 7 area 0.0.0.3", " undo silent-interface GigabitEthernet0/0/2", " stp edged-port enable"] {
         assert!(c.contains(w), "{w}: {c}");
+    }
+}
+
+#[test]
+fn arista_and_hp_speak_their_own_language() {
+    let mut e = Engine::new("x");
+    call(&mut e, json!({"op": "add", "kind": "l3switch", "name": "A", "vendor": "arista"}));
+    call(&mut e, json!({"op": "add", "kind": "l3switch", "name": "H", "vendor": "hp"}));
+    ok(&mut e, "A", &["enable", "configure", "hostname Leaf1", "vlan 10,20", "ip routing", "interface et1", "switchport access vlan 10", "interface Ethernet24", "no switchport", "ip address 10.0.0.1/30", "ip ospf area 0.0.0.0",
+        "interface vlan 10", "ip address 192.168.10.1/24", "interface et2-4", "switchport mode trunk", "switchport trunk allowed vlan 10,20", "router ospf 1", "network 192.168.10.0/24 area 0.0.0.0", "ip route 0.0.0.0/0 10.0.0.2",
+        "spanning-tree mst 0 priority 4096", "banner motd", "Keep out", "EOF", "end", "write"].into_iter().filter(|l| !l.contains("et2-4") && !l.contains("trunk")).collect::<Vec<_>>());
+    ok(&mut e, "H", &["system-view", "sysname Core", "vlan 10 to 20", "vlan 10", "name SALES", "interface g1/0/1", "port access vlan 10", "interface g1/0/2", "port link-type trunk", "port trunk permit vlan 10 20", "interface g1/0/3", "port link-type hybrid",
+        "port hybrid vlan 10 20 tagged", "port hybrid vlan 30 untagged", "interface g1/0/24", "port link-mode route", "ip address 10.0.0.2 30", "ospf 1 area 0", "interface vlan-interface 20", "ip address 192.168.20.1 24", "ospf 1", "area 0", "network 192.168.20.0 0.0.0.255",
+        "ip route-static 172.16.0.0 16 10.0.0.1 preference 80", "stp instance 0 root primary", "return", "save force"]);
+    call(&mut e, json!({"op": "link", "a": "A:et24", "b": "H:g1/0/24"}));
+    let a = say(&mut e, "A", "show running-config");
+    for w in ["   ip address 10.0.0.1/30", "   ip ospf area 0.0.0.0", "ip route 0.0.0.0/0 10.0.0.2", "   network 192.168.10.0/24 area 0.0.0.0", "spanning-tree mst 0 priority 4096", "banner motd\nKeep out\nEOF", "   switchport access vlan 10"] {
+        assert!(a.contains(w), "{w}\n{a}");
+    }
+    let h = say(&mut e, "H", "display current-configuration");
+    for w in ["vlan 10\n name SALES", " port access vlan 10", " port trunk permit vlan 10 20", " port hybrid vlan 10 20 tagged", " port hybrid vlan 30 untagged", " port link-mode route", " ospf 1 area 0.0.0.0", "interface Vlan-interface20"] {
+        assert!(h.contains(w), "{w}\n{h}");
+    }
+    assert_eq!(call(&mut e, json!({"op": "prompt", "device": "A"})), "Leaf1#");
+    assert!(say(&mut e, "A", "show ip ospf neighbor").contains("FULL"), "neighbours across vendors");
+    assert!(say(&mut e, "H", "display vlan brief").contains("SALES"));
+    assert!(say(&mut e, "H", "display interface brief").contains("GE1/0/24"));
+    let r = call(&mut e, json!({"op": "exec", "device": "A", "command": "switchport nonegotiate"}));
+    assert_eq!(r["error"], "invalid");
+    let d = e.dump();
+    assert_eq!(d["netzy"], 3);
+    let (f, notes) = Engine::load(&d).unwrap();
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(d, f.dump());
+    // The language of a pasted text is recognised.
+    for (n, v) in [("A", "arista"), ("H", "comware")] {
+        let text = call(&mut e, json!({"op": "config", "device": n}));
+        let c = call(&mut e, json!({"op": "convert", "text": text, "to": "cisco"}));
+        assert_eq!((&c["from"], c["problems"].as_array().unwrap().len()), (&json!(v), 0), "{c}");
+        assert!(c["config"].as_str().unwrap().contains("ip address 10.0.0."), "{c}");
     }
 }

@@ -3,7 +3,8 @@ use crate::cli::Host;
 use crate::edit::Key;
 use crate::update::How;
 use serde_json::{json, Value};
-use crossterm::event::{read, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crate::console::Wire;
+use crossterm::event::{poll, read, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::terminal;
 use std::io::{self, BufRead, IsTerminal, Write};
 
@@ -84,6 +85,37 @@ impl Host for Native {
             }
         }
     }
+    fn serial(&mut self) -> Result<Vec<Value>, String> {
+        crate::desk::list()
+    }
+    fn wire(&mut self, port: &str, baud: u32) -> Result<Box<dyn Wire>, String> {
+        Ok(Box::new(crate::desk::Serial::open(port, baud)?))
+    }
+    fn terminal(&mut self, port: &str, baud: u32) -> Result<(), String> {
+        let mut w = self.wire(port, baud)?;
+        terminal::enable_raw_mode().map_err(|e| e.to_string())?;
+        let r = typing(&mut *w);
+        let _ = terminal::disable_raw_mode();
+        r
+    }
+    fn secret(&mut self) -> Option<String> {
+        if !self.tty() {
+            return self.line();
+        }
+        terminal::enable_raw_mode().ok()?;
+        let mut s = String::new();
+        let r = loop {
+            match self.key() {
+                Some(Key::Enter) => break Some(s),
+                Some(Key::Char(c)) => s.push(c),
+                Some(Key::Backspace) => drop(s.pop()),
+                Some(Key::Ctrl('c')) | None => break None,
+                _ => {}
+            }
+        };
+        let _ = terminal::disable_raw_mode();
+        r
+    }
     fn real(&mut self, path: &str) -> String {
         let p = std::fs::canonicalize(path).map(|p| p.to_string_lossy().into_owned()).unwrap_or(path.into());
         // Windows writes \\?\C:\... , which other programs do not like.
@@ -122,6 +154,42 @@ impl Host for Native {
                 KeyCode::End => Key::End,
                 _ => Key::Other,
             });
+        }
+    }
+}
+
+/// Keys to the device, characters to the screen, until Ctrl+].
+fn typing(w: &mut dyn Wire) -> Result<(), String> {
+    let mut o = io::stdout();
+    loop {
+        let b = w.take()?;
+        if !b.is_empty() {
+            let _ = o.write_all(&b).and_then(|_| o.flush());
+        }
+        while poll(std::time::Duration::ZERO).unwrap_or(false) {
+            let Ok(Event::Key(k)) = read() else { continue };
+            if k.kind == KeyEventKind::Release {
+                continue;
+            }
+            let ctrl = k.modifiers.contains(KeyModifiers::CONTROL) && !k.modifiers.contains(KeyModifiers::ALT);
+            let bytes: Vec<u8> = match k.code {
+                KeyCode::Char(']' | '5') if ctrl => return Ok(()),
+                KeyCode::Char(c) if ctrl => vec![c.to_ascii_uppercase() as u8 & 0x1f],
+                KeyCode::Char(c) => c.to_string().into_bytes(),
+                KeyCode::Enter => b"\r".to_vec(),
+                KeyCode::Tab => b"\t".to_vec(),
+                KeyCode::Backspace => vec![8],
+                KeyCode::Delete => vec![127],
+                KeyCode::Esc => vec![27],
+                KeyCode::Up => b"\x1b[A".to_vec(),
+                KeyCode::Down => b"\x1b[B".to_vec(),
+                KeyCode::Right => b"\x1b[C".to_vec(),
+                KeyCode::Left => b"\x1b[D".to_vec(),
+                KeyCode::Home => vec![1],
+                KeyCode::End => vec![5],
+                _ => continue,
+            };
+            w.send(&bytes)?;
         }
     }
 }

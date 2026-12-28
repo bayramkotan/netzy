@@ -23,6 +23,8 @@ nz trace PC1 PC2            one packet, step by step
 nz R1 "show ip route"       a command on a device
 nz console R1               sit down at the device: Tab, ? and history work
 nz gui                      the same lab in Netzy Lab, the graphical program (not public yet)
+nz recipes                  templates with values to fill in, for eight vendors
+nz push COM3 access-switch --vendor cisco    load one into a real switch over its console cable
 ```
 
 ```
@@ -56,20 +58,56 @@ nz ping PC1 R1
 
 The lab is one readable file, `lab.netzy.json`, that fits in Git. `nz load R1 router.cfg` types an existing configuration into a device and lists every line it could not use; `nz export` writes all configurations as files. `nz shell` keeps the lab open, `nz help` shows the rest.
 
+## Templates for any vendor
+
+A template describes a device; you fill in the values, and the configuration is written in the language of the vendor.
+
+```
+$ nz recipe branch-router --set hostname=OFFICE7 --set "lan=1 10.7.0.1/24" --to juniper
+set system host-name OFFICE7
+set interfaces ge-0/0/0 description "LAN"
+set interfaces ge-0/0/0 unit 0 family inet address 10.7.0.1/24
+...
+```
+
+`nz recipes` lists them: floor switch, core switch, office router, two internet lines, router on a stick, OSPF router, OSPF with internet, OSPF switch. Your own file works too, with `{{name}}` or `{{name=example}}` where a value belongs.
+
+| | devices are simulated | configurations are written |
+|---|---|---|
+| Cisco IOS, Huawei VRP, Arista EOS, HPE Comware (H3C) | yes | yes |
+| Aruba AOS-CX, Juniper Junos, MikroTik RouterOS 7, Nokia SR Linux | no | yes |
+
+`nz convert FILE --to V` and `nz config DEVICE --to V` write all eight as well. What does not carry over is said in a note.
+
+## A real device
+
+Over the console cable: USB-C, USB or RS-232. With the netzy of pip and cargo; the one of npm cannot open ports.
+
+```
+nz ports                                     the cables on this computer
+nz terminal /dev/ttyUSB0                     sit down at the device; Ctrl+] leaves
+nz backup COM3 --vendor huawei               its configuration, into a file
+nz push COM3 access-switch --vendor cisco --set hostname=SW7
+```
+
+`push` keeps a backup first, takes the names of the ports from the device itself, shows the lines that are not on it yet, and asks. Then it types them, reads the device again and shows what came and what went, with every command the device refused. Nothing survives a restart until you say so; Junos and SR Linux take all or nothing and go back by themselves after ten minutes unless you keep it. MikroTik keeps every change at once.
+
+This part was tested against the simulated devices on a serial line, not yet against hardware of every vendor. Read what it is about to type.
+
 ## What is simulated
 
 | | |
 |---|---|
 | Devices | router, layer 2 switch, layer 3 switch, computer |
 | Ethernet | MAC learning and ageing, flooding, VLANs, access and trunk ports, native and allowed VLANs, trunk negotiation |
-| Spanning tree | on from the start; a tree per VLAN on Cisco (PVST+, Rapid PVST+), one for all on Huawei (MSTP, RSTP, STP), and both in one network. Priorities, `root primary`, costs, port priorities, edge ports |
-| OSPF | areas and border routers, router IDs, costs, passive interfaces, designated routers, default route, redistribution; Cisco and Huawei as neighbours. A missing neighbour is explained: `no neighbour R2: area 0 here, area 1 there` |
+| Spanning tree | on from the start; a tree per VLAN on Cisco (PVST+, Rapid PVST+), one for all on Huawei, Arista and HPE (MSTP, RSTP), and all of them in one network. Priorities, `root primary`, costs, port priorities, edge ports |
+| OSPF | areas and border routers, router IDs, costs, passive interfaces, designated routers, default route, redistribution; all vendors as neighbours. A missing neighbour is explained: `no neighbour R2: area 0 here, area 1 there` |
 | IPv4 | ARP and proxy ARP, longest match, static, default and floating static routes, subinterfaces (802.1Q), VLAN interfaces, loopbacks, secondary addresses, TTL |
 | ICMP | ping, traceroute, unreachable, time exceeded |
-| Command language | Cisco IOS: about 185 commands with abbreviations, `?`, Tab, `do`, `no`, `interface range`, output filters (`\| include`) and the messages of the device. `nz commands router` lists them. Huawei VRP: about 170 commands with views, `display`, `undo`, `display this` and hybrid ports; `nz add router R1 --vendor huawei`, `nz commands router --vendor huawei` |
-| Between vendors | `nz convert FILE` translates a configuration between Cisco and Huawei and lists every line it could not carry over. `nz vendor R1 huawei` exchanges a device in the lab; cables and configuration stay |
+| Command language | Cisco IOS: about 185 commands with abbreviations, `?`, Tab, `do`, `no`, `interface range`, output filters (`\| include`) and the messages of the device. `nz commands router` lists them. Huawei VRP: about 170 commands with views, `display`, `undo`, `display this` and hybrid ports; `nz add router R1 --vendor huawei`, `nz commands router --vendor huawei`. Arista EOS (about 185) and HPE Comware (about 170) have their own forms: `ip address 10.0.0.1/24`, `port access vlan 10`; their tables look like those of Cisco and Huawei |
+| Between vendors | `nz convert FILE` translates a configuration and lists every line it could not carry over. `nz vendor R1 huawei` exchanges a device in the lab; cables and configuration stay |
 
-A command that exists on real devices but not here says so (`% netzy does not simulate this command yet.`) instead of pretending. Spanning tree and OSPF are always in the state they settle in: their own messages are not sent as packets, and convergence takes no time. A loop of switches without spanning tree ends as a reported broadcast storm. HP/Aruba and Nokia command languages, BGP, templates and real devices over SSH are planned on the same engine.
+A command that exists on real devices but not here says so (`% netzy does not simulate this command yet.`) instead of pretending. Spanning tree and OSPF are always in the state they settle in: their own messages are not sent as packets, and convergence takes no time. A loop of switches without spanning tree ends as a reported broadcast storm. BGP, IS-IS, IPv6 and real devices over SSH are planned on the same engine.
 
 ## Python
 
@@ -116,11 +154,12 @@ Every operation is a JSON request, `{"op": "ping", "from": "PC1", "to": "PC2"}`,
 | `draw` | notes and coloured areas of a user interface, kept in the lab file |
 | `add` `remove` `rename` `move` `power` `link` `unlink` | change the topology |
 | `exec` `prompt` `help` `complete` `commands` | a device terminal: output, prompt, kind of error, log messages; several sessions per device |
-| `config` `configure` | read and write configurations |
+| `config` `configure` `convert` `compare` | read, write, translate and compare configurations |
+| `vendors` `recipes` `recipe` `fill` | templates with values |
 | `ping` `traceroute` `events` `advance` | send packets and receive every step with time, device, port and frame, ready to animate |
 
 The state of a lab contains nothing vendor specific. Command languages sit on top of it.
 
 ## License
 
-MIT. netzy is an independent project. It contains no vendor software; Cisco and IOS are trademarks of Cisco Systems, Huawei and VRP of Huawei Technologies.
+MIT. netzy is an independent project. It contains no vendor software; the names of vendors and their systems are trademarks of their owners.

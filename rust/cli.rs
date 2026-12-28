@@ -1,7 +1,10 @@
 //! The command line `netzy` / `nz`.
 use crate::api::{commands, Engine, TEMPLATES};
+use crate::console::{self, name_of, Ask, Talk, Wire};
+use crate::export::Target;
 use crate::edit::{self, Assist, Key, Line};
 use crate::host::ms;
+use crate::{convert, recipe};
 use crate::model::*;
 use crate::update::{self, How};
 use serde_json::{json, Value};
@@ -27,6 +30,21 @@ pub trait Host {
     fn exec(&mut self, _cmd: &[&str], _how: How) -> Result<(i32, String), String> {
         Err("this program cannot start others".into())
     }
+    /// The serial ports of this computer.
+    fn serial(&mut self) -> Result<Vec<Value>, String> {
+        Err(NO_PORT.into())
+    }
+    fn wire(&mut self, _port: &str, _baud: u32) -> Result<Box<dyn Wire>, String> {
+        Err(NO_PORT.into())
+    }
+    /// Keyboard and screen go to the device until Ctrl+].
+    fn terminal(&mut self, _port: &str, _baud: u32) -> Result<(), String> {
+        Err(NO_PORT.into())
+    }
+    /// A line that is not shown while it is typed.
+    fn secret(&mut self) -> Option<String> {
+        self.line()
+    }
     /// The full path with all links followed.
     fn real(&mut self, path: &str) -> String {
         path.into()
@@ -41,6 +59,7 @@ pub trait Host {
 
 pub use crate::edit::Key as TerminalKey;
 
+const NO_PORT: &str = "this netzy cannot open serial ports; the one from pip or cargo can";
 const FILE: &str = "lab.netzy.json";
 
 /// name, arguments, explanation
@@ -48,9 +67,9 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("new", "[TEMPLATE]", "start a lab in this folder, empty or from a template"),
     ("templates", "", "ready-made labs"),
     ("show", "[DEVICE]", "devices, addresses and cables; or everything about one device"),
-    ("add", "KIND NAME... [--vendor V]", "add devices: router, switch, l3switch or host; cisco or huawei"),
-    ("vendor", "DEVICE cisco|huawei", "exchange a device for one of another vendor, with its configuration"),
-    ("convert", "FILE [--to V]", "translate a configuration between Cisco and Huawei (- reads standard input)"),
+    ("add", "KIND NAME... [--vendor V]", "add devices: router, switch, l3switch or host; cisco, huawei, arista or hp"),
+    ("vendor", "DEVICE VENDOR", "exchange a device for one of another vendor, with its configuration"),
+    ("convert", "FILE [--to V]", "translate a configuration to another vendor (- reads standard input)"),
     ("remove", "NAME...", "remove devices"),
     ("rename", "OLD NEW", "rename a device"),
     ("link", "A[:PORT] B[:PORT] [--latency MS]", "connect a cable; without a port, the first free one"),
@@ -61,10 +80,17 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("ping", "FROM TO [--count N] [--size N]", "TO is an address or a device"),
     ("traceroute", "FROM TO", "the routers on the way"),
     ("trace", "FROM TO [--cold] [--all]", "follow one packet through every device; --cold: before anybody has learned an address"),
-    ("config", "DEVICE", "print the configuration"),
+    ("config", "DEVICE [--to V]", "print the configuration, also in the language of another vendor"),
+    ("vendors", "", "whose devices can be simulated, and whose configurations can be written"),
     ("load", "DEVICE FILE [--replace]", "type a configuration file into a device (- reads standard input)"),
     ("export", "[FOLDER]", "write the configuration of every device to a file"),
     ("commands", "KIND [--vendor V]", "device commands this version knows"),
+    ("recipes", "", "templates with values to fill in, for one device"),
+    ("recipe", "NAME [--set K=VALUE] [--to V]", "write the configuration of a template; NAME can also be a file of yours with {{values}}"),
+    ("ports", "", "the console cables on this computer (USB, USB-C, RS-232)"),
+    ("terminal", "PORT [--baud N]", "sit down at a real device over its console cable; Ctrl+] leaves"),
+    ("backup", "PORT --vendor V [FILE]", "read the configuration of a real device into a file"),
+    ("push", "PORT WHAT --vendor V [--save]", "WHAT is a file or a template: load a configuration into a real device: backup first, show what changes, ask, load, compare"),
     ("gui", "[FILE]", "open this lab in Netzy Lab, the graphical program; installs or updates it first when needed"),
     ("update", "[--check] [--json]", "bring every netzy on this computer and Netzy Lab to the newest version; --check only looks"),
     ("shell", "", "stay in the lab and leave out the nz"),
@@ -90,10 +116,14 @@ struct Args {
     count: Option<u64>,
     size: Option<u64>,
     latency: Option<f64>,
+    baud: u32,
+    save: bool,
+    yes: bool,
+    set: Vec<(String, String)>,
 }
 
 fn parse(list: &[String]) -> Result<Args, String> {
-    let mut a = Args { words: vec![], json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None };
+    let mut a = Args { words: vec![], json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None, baud: 9600, save: false, yes: false, set: vec![] };
     let mut i = 0;
     let mut plain = false;
     while i < list.len() {
@@ -125,7 +155,14 @@ fn parse(list: &[String]) -> Result<Args, String> {
             "--cold" => a.cold = true,
             "--force" => a.force = true,
             "--check" => a.check = true,
-            "-y" | "--yes" => {} // update never asks
+            "-y" | "--yes" => a.yes = true,
+            "--save" => a.save = true,
+            "--baud" => a.baud = num(k, value()?)?,
+            "--set" => {
+                let v = value()?;
+                let (n, x) = v.split_once('=').ok_or(format!("--set {v}: written like --set hostname=SW1"))?;
+                a.set.push((n.trim().into(), x.into()));
+            }
             "-h" | "--help" => a.help = true,
             "-V" | "--version" => a.words.insert(0, "version".into()),
             "-f" | "--file" => a.file = Some(value()?),
@@ -177,6 +214,7 @@ pub fn run(list: &[String], h: &mut dyn Host) -> i32 {
 
 type Out = Result<i32, String>;
 
+
 impl App<'_> {
     fn say(&mut self, t: &str) {
         self.h.print(t);
@@ -219,6 +257,136 @@ impl App<'_> {
         if r["ok"] == true { Ok(r["result"].take()) } else { Err(r["error"].as_str().unwrap_or("").into()) }
     }
 
+    fn notes(&mut self, notes: &[String]) {
+        for n in notes {
+            self.h.error(&format!("note: {n}"));
+        }
+    }
+
+    /// The text for a device: a template, a file with values, or a configuration of any vendor.
+    fn wanted(&mut self, what: &str, a: &Args, to: Target, ports: &[String]) -> Result<(String, Vec<String>), String> {
+        let values = Value::Object(a.set.iter().map(|(k, v)| (k.clone(), json!(v))).collect());
+        if recipe::RECIPES.iter().any(|r| r.name == what) {
+            let f = recipe::fill(what, &values, to, ports, None)?;
+            return Ok((f.config.join("\n"), f.notes));
+        }
+        if what != "-" && !self.h.exists(what) {
+            return Err(format!("{what} is neither a template nor a file; \"nz recipes\" lists the templates"));
+        }
+        let (_, text, open) = recipe::own(&self.h.read(what)?, &values);
+        if !open.is_empty() {
+            return Err(format!("values are missing: {}", open.iter().map(|o| format!("--set {o}=...")).collect::<Vec<_>>().join(" ")));
+        }
+        if a.to.is_none() && a.vendor.is_none() || console::whose(&text) == Some(to) {
+            return Ok((text, vec![]));
+        }
+        let c = convert::convert_text(&text, None, to, None, ports)?;
+        let mut notes = c.notes;
+        notes.extend(c.problems.iter().map(|p| format!("line {} was not understood and left out: {}", p.0, p.1.trim())));
+        Ok((c.config.join("\n"), notes))
+    }
+
+    /// Enters a real device and does something there.
+    fn sit<T>(&mut self, wire: &mut dyn Wire, to: Target, act: impl FnOnce(&mut Talk) -> Result<T, String>) -> Result<T, String> {
+        let h = &mut *self.h;
+        let mut ask = |x: Ask| {
+            h.error(match x {
+                Ask::User => "user name:",
+                Ask::Password => "password (it is not shown):",
+                Ask::Enable => "password for the privileged mode (it is not shown):",
+            });
+            if x == Ask::User { h.line() } else { h.secret() }
+        };
+        let mut seen = |_: &[u8]| {};
+        let mut t = Talk::new(wire, to, &mut seen, &mut ask);
+        t.enter()?;
+        act(&mut t)
+    }
+
+    /// A name for a backup that is not taken yet.
+    fn free(&mut self, host: &str) -> String {
+        (1..).map(|n| format!("{host}-backup-{n}.txt")).find(|f| !self.h.exists(f)).unwrap()
+    }
+
+    fn yes(&mut self, ask: &str) -> bool {
+        self.h.print(&format!("{ask} [y/N] "));
+        self.h.line().is_some_and(|l| matches!(l.trim().to_lowercase().as_str(), "y" | "yes" | "e" | "evet"))
+    }
+
+    fn push(&mut self, port: &str, what: &str, a: &Args) -> Out {
+        let to = Target::parse(a.vendor.as_deref().ok_or("whose device is it? --vendor cisco, huawei, juniper ...")?)?;
+        // A mistake in the values shows before the cable is touched.
+        self.wanted(what, a, to, &[])?;
+        let mut wire = self.h.wire(port, a.baud)?;
+        let (before, host) = self.sit(&mut *wire, to, |t| Ok((t.backup()?, name_of(t.prompt()))))?;
+        let file = self.free(&host);
+        self.h.write(&file, &(before.clone() + "\n"))?;
+        let ports = console::ports(to, &before);
+        let (text, notes) = self.wanted(what, a, to, &ports)?;
+        let (_, new) = console::compare(&before, &text);
+        let talk = !a.json;
+        if talk {
+            self.say(&format!("{host}: the configuration of now is kept in {file}"));
+            self.notes(&notes);
+            if let Some(w) = console::whose(&before).filter(|w| *w != to) {
+                self.h.error(&format!("careful: this looks like a device with {}, not {}", w.language(), to.language()));
+            }
+            if new.is_empty() {
+                self.say("everything in it is on the device already");
+            } else {
+                self.say(&format!("{} lines are not on the device yet:", new.len()));
+                for l in &new {
+                    let l = self.paint("32", &format!("  + {l}"));
+                    self.say(&l);
+                }
+            }
+        }
+        if !a.yes && (!self.h.tty() || !self.yes(&format!("Load this into {host}?"))) {
+            if a.json {
+                return Err("nothing was loaded; --yes says that it may be".into());
+            }
+            self.say("nothing was loaded");
+            return Ok(1);
+        }
+        let (r, after) = self.sit(&mut *wire, to, |t| Ok((t.load(&text)?, t.backup()?)))?;
+        let (gone, came) = console::compare(&before, &after);
+        if talk {
+            for (c, e) in &r.refused {
+                self.h.error(&format!("refused: {c}\n         {e}"));
+            }
+            if r.dropped {
+                self.h.error("because of this the device took nothing");
+            }
+            for (sign, color, list) in [("-", "31", &gone), ("+", "32", &came)] {
+                for l in list {
+                    let l = self.paint(color, &format!("  {sign} {l}"));
+                    self.say(&l);
+                }
+            }
+            self.say(&format!("{} commands sent, {} refused, {} lines came, {} went", r.sent, r.refused.len(), came.len(), gone.len()));
+        }
+        let mut kept = false;
+        if !r.dropped && to != Target::Mikrotik {
+            if let Some(m) = r.back_in {
+                self.h.error(&format!("the device takes this back by itself in {m} minutes unless it is kept"));
+            }
+            if a.save || talk && self.h.tty() && !a.yes && self.yes("Keep it over a restart?") {
+                self.sit(&mut *wire, to, |t| t.keep())?;
+                kept = true;
+                if talk {
+                    self.say("kept");
+                }
+            } else if talk && r.back_in.is_none() {
+                self.say("not kept: after a restart the device is as it was before");
+            }
+        }
+        if a.json {
+            let refused: Vec<Value> = r.refused.iter().map(|(c, e)| json!({"command": c, "answer": e})).collect();
+            self.json(&json!({"backup": file, "sent": r.sent, "refused": refused, "dropped": r.dropped, "new": came, "gone": gone, "kept": kept}));
+        }
+        Ok(!r.refused.is_empty() as i32)
+    }
+
     fn command(&mut self, a: &Args, shell: bool) -> Out {
         let Some(first) = a.words.first() else {
             self.help(None);
@@ -245,6 +413,73 @@ impl App<'_> {
         match (name, w.as_slice()) {
             ("help", w) => self.help(w.first().copied()),
             ("version", _) => self.say(&format!("netzy {}", env!("CARGO_PKG_VERSION"))),
+            ("vendors", _) => {
+                result = Engine::default().call(&json!({"op": "vendors"}))["result"].clone();
+                if !a.json {
+                    let rows: Vec<Vec<String>> = result
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|v| vec![v["name"].as_str().unwrap_or("").into(), v["language"].as_str().unwrap_or("").into(), if v["simulated"] == true { "simulated and written" } else { "written" }.into()])
+                        .collect();
+                    self.table(&["NAME", "LANGUAGE", "HERE"], &rows);
+                }
+            }
+            ("recipes", _) => {
+                result = recipe::list();
+                if !a.json {
+                    for r in recipe::RECIPES {
+                        let n = self.paint("1", &format!("{:<16}", r.name));
+                        self.say(&format!("{n}{}", r.about));
+                        for f in r.fields {
+                            self.say(&format!("    {:<12}{}{}", f.0, f.1, if f.2 { if f.1.is_empty() { "(may stay empty)" } else { "  (may stay empty)" } } else { "" }));
+                        }
+                    }
+                    self.say("\nnz recipe access-switch --set hostname=SW7 --to juniper");
+                }
+            }
+            ("recipe", [name]) => {
+                let to = Target::parse(a.to.as_deref().or(a.vendor.as_deref()).unwrap_or("cisco"))?;
+                let (text, notes) = self.wanted(name, a, to, &[])?;
+                result = json!({"config": text, "notes": notes});
+                if !a.json {
+                    self.say(&text);
+                    self.notes(&notes);
+                }
+            }
+            ("ports", _) => {
+                let list = self.h.serial()?;
+                if !a.json {
+                    if list.is_empty() {
+                        self.say("no serial port here. Plug the console cable in; a USB cable shows up after a second");
+                    }
+                    let rows: Vec<Vec<String>> = list.iter().map(|p| vec![p["port"].as_str().unwrap_or("").into(), if p["usb"] == true { "USB".into() } else { String::new() }, p["about"].as_str().unwrap_or("").into()]).collect();
+                    if !rows.is_empty() {
+                        self.table(&["PORT", "", "CABLE"], &rows);
+                    }
+                }
+                result = json!(list);
+            }
+            ("terminal", [port]) => {
+                if !self.h.tty() {
+                    return Err("this needs a keyboard and a screen".into());
+                }
+                self.say(&format!("{port} at {} baud. Press Enter to wake the device, Ctrl+] to leave.", a.baud));
+                self.h.terminal(port, a.baud)?;
+                self.say("");
+            }
+            ("backup", [port, rest @ ..]) if rest.len() < 2 => {
+                let to = Target::parse(a.vendor.as_deref().ok_or("whose device is it? --vendor cisco, huawei, juniper ...")?)?;
+                let mut wire = self.h.wire(port, a.baud)?;
+                let (config, host) = self.sit(&mut *wire, to, |t| Ok((t.backup()?, name_of(t.prompt()))))?;
+                let file = rest.first().map(|f| f.to_string()).unwrap_or_else(|| self.free(&host));
+                self.h.write(&file, &(config.clone() + "\n"))?;
+                result = json!({"file": file, "config": config, "ports": console::ports(to, &config)});
+                if !a.json {
+                    self.say(&format!("{host}: {} lines are in {file}", config.lines().count()));
+                }
+            }
+            ("push", [port, what]) => return self.push(port, what, a),
             ("templates", _) => {
                 result = json!(TEMPLATES.iter().map(|t| json!({"name": t.0, "about": t.1})).collect::<Vec<_>>());
                 if !a.json {
@@ -397,8 +632,13 @@ impl App<'_> {
                 return Ok(!good as i32);
             }
             ("config", [d]) => {
-                result = self.call(json!({"op": "config", "device": d, "compact": true}))?;
-                if !a.json {
+                result = self.call(json!({"op": "config", "device": d, "compact": true, "to": a.to}))?;
+                if let Some(c) = result["config"].as_str().map(String::from).filter(|_| !a.json) {
+                    self.say(&c);
+                    for n in result["notes"].as_array().cloned().unwrap_or_default() {
+                        self.h.error(&format!("note: {}", n.as_str().unwrap_or("")));
+                    }
+                } else if !a.json {
                     self.say(result.as_str().unwrap_or(""));
                 }
             }
@@ -436,7 +676,7 @@ impl App<'_> {
             }
             ("commands", [k]) => {
                 let kind = Kind::parse(k).ok_or("the kind is router, switch, l3switch or host")?;
-                let vendor = Vendor::parse(a.vendor.as_deref().unwrap_or("cisco")).ok_or("the vendor is cisco or huawei")?;
+                let vendor = Vendor::parse(a.vendor.as_deref().unwrap_or("cisco")).ok_or_else(|| format!("the vendor is one of {}", Vendor::names()))?;
                 let list = commands(kind, vendor);
                 if !a.json {
                     let mut mode = String::new();
@@ -664,7 +904,7 @@ impl App<'_> {
 
     fn run(&mut self, d: usize, lines: &[&str], as_json: bool) -> Out {
         let e = self.lab()?;
-        if e.lab.devices[d].kind != Kind::Host && e.lab.devices[d].vendor == Vendor::Cisco {
+        if e.lab.devices[d].kind != Kind::Host && e.lab.devices[d].vendor.family() == Vendor::Cisco {
             e.exec(d, "run", "enable");
         }
         let mut all = vec![];

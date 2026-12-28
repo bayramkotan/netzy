@@ -2,7 +2,7 @@
 use crate::net::{Ip, Vlans};
 
 /// `modes`: letters of the modes a command belongs to. `only`: letters of the device kinds, empty for all.
-/// In a pattern, capitals and `<1-9>` are parameters: A.B.C.D MASK WORD LINE IFACE VLANS.
+/// In a pattern, capitals and `<1-9>` are parameters: A.B.C.D MASK PREFIX (10.0.0.1/24) WORD LINE IFACE VLANS.
 pub struct Cmd {
     pub modes: &'static str,
     pub only: &'static str,
@@ -50,7 +50,7 @@ fn tokens(line: &str) -> Vec<Tok> {
 }
 
 fn is_param(spec: &str) -> bool {
-    spec.starts_with('<') || matches!(spec, "A.B.C.D" | "WORD" | "LINE" | "IFACE" | "VLANS" | "MASK")
+    spec.starts_with('<') || matches!(spec, "A.B.C.D" | "WORD" | "LINE" | "IFACE" | "VLANS" | "MASK" | "PREFIX")
 }
 
 type Alive<'a> = Vec<(&'a Cmd, Vec<&'static str>, Vec<String>)>;
@@ -87,11 +87,12 @@ impl<'a> Table<'a> {
             }
             // Parameters, the most specific first.
             let mut taken = None;
-            for spec in ["A.B.C.D", "MASK", "<", "IFACE", "VLANS", "WORD", "LINE"] {
+            for spec in ["PREFIX", "A.B.C.D", "MASK", "<", "IFACE", "VLANS", "WORD", "LINE"] {
                 let Some(full) = here.iter().find(|h| if spec == "<" { h.starts_with('<') } else { **h == spec }) else { continue };
                 let one = Some((t.text.clone(), 1));
                 let got = match spec {
                     "A.B.C.D" => t.text.parse::<Ip>().ok().and(one),
+                    "PREFIX" => t.text.split_once('/').filter(|(a, m)| a.parse::<Ip>().is_ok() && m.parse::<u8>().is_ok_and(|m| m <= 32)).and(one),
                     // 255.255.255.0 or 24
                     "MASK" => match t.text.parse::<Ip>() {
                         Ok(m) => crate::net::len_of(m).and(one),
@@ -104,7 +105,7 @@ impl<'a> Table<'a> {
                     }
                     "IFACE" => (self.iface)(&t.text).map(|n| (n, 1)).or_else(|| {
                         let next = toks.get(i + 1).filter(|n| n.text.starts_with(|c: char| c.is_ascii_digit()))?;
-                        t.text.chars().all(|c| c.is_ascii_alphabetic()).then_some(())?;
+                        t.text.chars().all(|c| c.is_ascii_alphabetic() || c == '-').then_some(())?;
                         (self.iface)(&format!("{}{}", t.text, next.text)).map(|n| (n, 2))
                     }),
                     "VLANS" => Vlans::parse(&t.text).and(one),

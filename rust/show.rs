@@ -11,13 +11,14 @@ fn ok(out: String) -> Reply {
 /// so the text rebuilds the device exactly. Otherwise the text is what the device would print.
 pub fn config(d: &Device, compact: bool) -> Vec<String> {
     let mut t = vec![format!("hostname {}", d.hostname), "!".to_string()];
-    if !d.domain_lookup {
+    let arista = d.vendor == Vendor::Arista;
+    if !d.domain_lookup && !arista {
         t.push("no ip domain-lookup".into());
     }
     if d.kind == Kind::L3Switch && d.ip_routing {
         t.push("ip routing".into());
     }
-    if !d.domain_lookup || (d.kind == Kind::L3Switch && d.ip_routing) {
+    if !d.domain_lookup && !arista || (d.kind == Kind::L3Switch && d.ip_routing) {
         t.push("!".into());
     }
     // VLANs without a name of their own share a line: vlan 20,100-110
@@ -30,12 +31,18 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
         t.extend([format!("vlan {v}"), format!(" name {name}"), "!".into()]);
     }
     t.extend(crate::proto_cli::ios_stp_config(d, compact));
+    let blank = {
+        let mut x = d.clone();
+        x.factory();
+        x
+    };
     for i in d.ordered() {
         let lines = iface_config(d, i);
         let f = &d.ifaces[i];
         let off = f.shutdown;
         let rest = off as u8;
         let touched = match (d.kind, f.kind) {
+            (_, PortKind::Physical | PortKind::Svi(1)) if arista => blank.iface(&f.name).is_none_or(|b| iface_config(&blank, b) != lines),
             (Kind::Router, PortKind::Physical) => !off || lines.len() as u8 > 2 + rest,
             (_, PortKind::Physical) => lines.len() > 2,
             (_, PortKind::Svi(1)) => !off || lines.len() as u8 > 3 + rest,
@@ -43,7 +50,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
         };
         if !compact || touched {
             t.extend(lines);
-            if compact && !off && (d.kind == Kind::Router && f.kind == PortKind::Physical || f.kind == PortKind::Svi(1)) {
+            if compact && !off && !arista && (d.kind == Kind::Router && f.kind == PortKind::Physical || f.kind == PortKind::Svi(1)) {
                 let end = t.len() - 1;
                 t.insert(end, " no shutdown".into());
             }
@@ -54,7 +61,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
         t.push(format!("ip default-gateway {g}"));
     }
     for r in &d.routes {
-        let mut l = format!("ip route {} {}", r.net.ip, r.net.mask());
+        let mut l = if arista { format!("ip route {}", r.net) } else { format!("ip route {} {}", r.net.ip, r.net.mask()) };
         if let Some(o) = &r.out {
             l += &format!(" {o}");
         }
@@ -73,7 +80,13 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
         t.push("!".into());
     }
     if !d.banner.is_empty() {
-        t.extend(format!("banner motd ^C{}^C", d.banner).split('\n').map(String::from));
+        if arista {
+            t.push("banner motd".into());
+            t.extend(d.banner.split('\n').map(String::from));
+            t.push("EOF".into());
+        } else {
+            t.extend(format!("banner motd ^C{}^C", d.banner).split('\n').map(String::from));
+        }
         t.push("!".into());
     }
     t
@@ -82,12 +95,16 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
 pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
     let f = &d.ifaces[i];
     let mut t = vec![format!("interface {}", f.name)];
-    let mut p = |s: String| t.push(format!(" {s}"));
+    let arista = d.vendor == Vendor::Arista;
+    let mut p = |s: String| t.push(format!("{}{s}", if arista { "   " } else { " " }));
     if !f.desc.is_empty() {
         p(format!("description {}", f.desc));
     }
     if let Some((v, native)) = f.tag {
-        p(format!("encapsulation dot1Q {v}{}", if native { " native" } else { "" }));
+        p(if arista { format!("encapsulation dot1q vlan {v}") } else { format!("encapsulation dot1Q {v}{}", if native { " native" } else { "" }) });
+    }
+    if f.kind == PortKind::Physical && arista && !d.kind.switches() {
+        p("no switchport".into()); // every port of EOS is a switch port at first
     }
     if f.kind == PortKind::Physical && d.kind.switches() {
         if f.mode == Mode::Routed {
@@ -103,23 +120,25 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
                 p(format!("switchport trunk allowed vlan {}", f.allowed));
             }
             match f.mode {
+                Mode::Access if arista => {}
                 Mode::Access => p("switchport mode access".into()),
                 Mode::Trunk => p("switchport mode trunk".into()),
                 Mode::Desirable => p("switchport mode dynamic desirable".into()),
                 _ => {}
             }
-            if !f.negotiate {
+            if !f.negotiate && !arista {
                 p("switchport nonegotiate".into());
             }
         }
     }
     if !d.is_switchport(i) {
-        if f.ips.is_empty() {
+        if f.ips.is_empty() && !arista {
             p("no ip address".into());
         }
         // Secondary addresses come first in the text of a real device; order does not matter to it, but to us it does.
         for (k, n) in f.ips.iter().enumerate() {
-            p(format!("ip address {} {}{}", n.ip, n.mask(), if k > 0 { " secondary" } else { "" }));
+            let at = if arista { n.to_string() } else { format!("{} {}", n.ip, n.mask()) };
+            p(format!("ip address {at}{}", if k > 0 { " secondary" } else { "" }));
         }
     }
     crate::proto_cli::ios_iface(d, i).into_iter().for_each(&mut p);
@@ -190,8 +209,8 @@ impl Lab {
                     Kind::Switch => "layer 2 switch",
                     _ => "layer 3 switch",
                 };
-                t.push(format!("netzy {} simulated {what}, Cisco IOS command dialect", env!("CARGO_PKG_VERSION")));
-                t.push("This is not Cisco software.".into());
+                t.push(format!("netzy {} simulated {what}, {} command dialect", env!("CARGO_PKG_VERSION"), dev.vendor.language()));
+                t.push(format!("This is not {} software.", if dev.vendor == Vendor::Arista { "Arista" } else { "Cisco" }));
                 t.push(String::new());
                 t.push(format!("{} uptime is {}", dev.hostname, span(self.now - dev.booted)));
                 t.push(format!("{} Gigabit Ethernet interfaces", dev.ports));
@@ -534,6 +553,8 @@ static HELP: &[(&str, &str)] = &[
     ("log-adjacency-changes", "Report changes of neighbours"), ("neighbor", "The neighbours in OSPF"), ("protocols", "Routing protocols of this device"),
     ("<1-65535>", "Number"), ("ospf <1-65535>", "Process number, only used inside this device"), ("cost <1-65535>", "Cost"), ("<0-4294967295>", "Area number"),
     ("<0-61440>", "A multiple of 4096"), ("<0-240>", "A multiple of 16"), ("<0-255>", "Priority, 0 never becomes the designated router"), ("<1-200000000>", "Cost"),
+    ("PREFIX", "Address with the length of its network, 10.0.0.1/24"), ("mstp", "One tree for all VLANs, 802.1s"), ("rstp", "One tree for all VLANs, 802.1w"), ("mode none", "No spanning tree"),
+    ("<0-0>", "The instance 0"), ("force", "Without asking"), ("Ethernet", "Ethernet interface"), ("spanning-tree root", "Make this switch the root of the tree"), ("mst <0-0>", "The instance 0, all VLANs"),
     ("<cr>", ""), ("enable", "Turn on privileged commands"), ("disable", "Turn off privileged commands"),
     ("exit", "Exit from the current mode"), ("logout", "Exit from the EXEC"), ("end", "Exit from configure mode"),
     ("configure", "Enter configuration mode"), ("configure terminal", "Configure from the terminal"),

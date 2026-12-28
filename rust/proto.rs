@@ -95,6 +95,9 @@ pub fn stp_cost(d: &Device, i: usize) -> u32 {
         (Vendor::Cisco, "10") => 100,
         (Vendor::Cisco, "100") => 19,
         (Vendor::Cisco, _) => 4,
+        (Vendor::Comware, "10") => 2000,
+        (Vendor::Comware, "100") => 200,
+        (Vendor::Comware, _) => 20,
         (_, "10") => 2_000_000,
         (_, "100") => 200_000,
         _ => 20_000,
@@ -107,7 +110,7 @@ pub fn ospf_cost(d: &Device, i: usize) -> u32 {
         return c as u32;
     }
     match (f.kind, d.vendor, f.speed.as_str()) {
-        (PortKind::Loopback, Vendor::Huawei, _) => 0,
+        (PortKind::Loopback, Vendor::Huawei | Vendor::Comware, _) => 0,
         (PortKind::Physical, _, "10") => 10,
         _ => 1,
     }
@@ -115,6 +118,16 @@ pub fn ospf_cost(d: &Device, i: usize) -> u32 {
 
 pub fn passive(d: &Device, i: usize) -> bool {
     d.ifaces[i].ospf_passive.unwrap_or(d.ospf.as_ref().is_some_and(|o| o.passive)) || d.ifaces[i].kind == PortKind::Loopback
+}
+
+/// The OSPF area of an interface, by its own word or by the networks of the process.
+pub fn area_of(dev: &Device, i: usize) -> Option<u32> {
+    let o = dev.ospf.as_ref()?;
+    let f = &dev.ifaces[i];
+    let ip = f.ips.first()?.ip;
+    let hit = |n: &&(Ip, Ip, u32)| (u32::from(n.0) ^ u32::from(ip)) & !u32::from(n.1) == 0;
+    // The most precise statement decides.
+    f.ospf_area.or_else(|| o.nets.iter().filter(hit).min_by_key(|n| u32::from(n.1).count_ones()).map(|n| n.2))
 }
 
 pub fn area_text(a: u32) -> String {
@@ -203,23 +216,23 @@ impl Lab {
 
     fn grow(&self, vlan: u16) -> Tree {
         let n = self.devices.len();
-        // Switches joined by cables, whatever the VLAN. Where all are from Huawei, one tree serves every VLAN.
+        // Switches joined by cables, whatever the VLAN. Without a Cisco switch one tree serves every VLAN.
         let joined = |d: usize, i: usize| -> Option<(usize, usize)> {
             let (e, j, _) = self.devices[d].ifaces[i].peer?;
             (self.devices[d].is_switchport(i) && self.devices[e].is_switchport(j) && self.up(d, i)).then_some((e, j))
         };
         let mut group: Vec<Option<usize>> = vec![None; n];
-        let mut huawei: Vec<bool> = vec![];
+        let mut single: Vec<bool> = vec![];
         for s in (0..n).filter(|&s| self.devices[s].kind.switches() && self.devices[s].on) {
             if group[s].is_some() {
                 continue;
             }
-            let g = huawei.len();
-            huawei.push(true);
+            let g = single.len();
+            single.push(true);
             group[s] = Some(g);
             let mut todo = vec![s];
             while let Some(d) = todo.pop() {
-                huawei[g] &= self.devices[d].vendor == Vendor::Huawei;
+                single[g] &= self.devices[d].vendor != Vendor::Cisco;
                 for (e, _) in (0..self.devices[d].ports).filter_map(|i| joined(d, i)) {
                     if group[e].is_none() {
                         group[e] = Some(g);
@@ -228,7 +241,7 @@ impl Lab {
                 }
             }
         }
-        let one = |d: usize| group[d].is_some_and(|g| huawei[g]);
+        let one = |d: usize| group[d].is_some_and(|g| single[g]);
         let part = |d: usize| group[d].is_some() && !self.devices[d].stp.off.has(vlan) && (one(d) || self.devices[d].vlans.contains_key(&vlan));
         let mut t = Tree::default();
         let mut links: Vec<((usize, usize), (usize, usize))> = vec![];
@@ -363,13 +376,7 @@ impl Lab {
 
     /// The area of an interface, also when it is down.
     pub fn ospf_area(&self, d: usize, i: usize) -> Option<u32> {
-        let dev = &self.devices[d];
-        let o = dev.ospf.as_ref()?;
-        let f = &dev.ifaces[i];
-        let ip = f.ips.first()?.ip;
-        let hit = |n: &&(Ip, Ip, u32)| (u32::from(n.0) ^ u32::from(ip)) & !u32::from(n.1) == 0;
-        // The most precise statement decides.
-        f.ospf_area.or_else(|| o.nets.iter().filter(hit).min_by_key(|n| u32::from(n.1).count_ones()).map(|n| n.2))
+        area_of(&self.devices[d], i)
     }
 
     pub fn ospf_id(&self, d: usize) -> Option<Ip> {
@@ -481,7 +488,7 @@ impl Lab {
         for &d in s.ids.keys() {
             let dev = &self.devices[d];
             let o = dev.ospf.as_ref().unwrap();
-            let cost = if dev.vendor == Vendor::Cisco { 20 } else { 1 };
+            let cost = if dev.vendor.family() == Vendor::Cisco { 20 } else { 1 };
             let works = |r: &Static| {
                 r.distance < 255
                     && match &r.out {
@@ -575,7 +582,7 @@ impl Lab {
                     });
                 }
             };
-            let (near, far) = if dev.vendor == Vendor::Cisco { (110, 110) } else { (10, 150) };
+            let (near, far) = if dev.vendor.family() == Vendor::Cisco { (110, 110) } else { (10, 150) };
             for (k, w) in &inner {
                 if let Key::Net(n) = k {
                     add(*n, w, w.cost, "", near);

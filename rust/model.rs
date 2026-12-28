@@ -42,12 +42,14 @@ impl Kind {
     }
     pub fn port_name(self, vendor: Vendor, i: usize) -> String {
         match self {
+            Kind::Host => format!("eth{i}"),
+            _ if vendor == Vendor::Arista => format!("Ethernet{}", i + 1),
+            Kind::Switch if vendor == Vendor::Comware => format!("GigabitEthernet1/0/{}", i + 1),
             Kind::Router if vendor == Vendor::Huawei => format!("GigabitEthernet0/0/{i}"),
             Kind::Switch | Kind::L3Switch if vendor == Vendor::Huawei => format!("GigabitEthernet0/0/{}", i + 1),
             Kind::Router => format!("GigabitEthernet0/{i}"),
             Kind::Switch => format!("GigabitEthernet0/{}", i + 1),
             Kind::L3Switch => format!("GigabitEthernet1/0/{}", i + 1),
-            Kind::Host => format!("eth{i}"),
         }
     }
 }
@@ -57,40 +59,67 @@ impl Kind {
 pub enum Vendor {
     Cisco,
     Huawei,
+    /// Arista EOS: close to Cisco IOS.
+    Arista,
+    /// HPE and H3C: close to Huawei VRP.
+    Comware,
 }
 
 impl Vendor {
-    pub const ALL: [Vendor; 2] = [Vendor::Cisco, Vendor::Huawei];
+    pub const ALL: [Vendor; 4] = [Vendor::Cisco, Vendor::Huawei, Vendor::Arista, Vendor::Comware];
     pub fn parse(s: &str) -> Option<Vendor> {
-        Vendor::ALL.into_iter().find(|v| v.name().eq_ignore_ascii_case(s))
+        match s.to_lowercase().as_str() {
+            "hp" | "hpe" | "h3c" => Some(Vendor::Comware),
+            s => Vendor::ALL.into_iter().find(|v| v.name() == s),
+        }
+    }
+    /// For messages: cisco, huawei, ...
+    pub fn names() -> String {
+        Vendor::ALL.map(Vendor::name).join(", ")
+    }
+    /// The language this one descends from: Cisco or Huawei.
+    pub fn family(self) -> Vendor {
+        match self {
+            Vendor::Cisco | Vendor::Arista => Vendor::Cisco,
+            _ => Vendor::Huawei,
+        }
     }
     pub fn name(self) -> &'static str {
         match self {
             Vendor::Cisco => "cisco",
             Vendor::Huawei => "huawei",
+            Vendor::Arista => "arista",
+            Vendor::Comware => "comware",
         }
     }
     pub fn language(self) -> &'static str {
         match self {
             Vendor::Cisco => "Cisco IOS",
             Vendor::Huawei => "Huawei VRP",
+            Vendor::Arista => "Arista EOS",
+            Vendor::Comware => "HPE Comware",
         }
     }
     /// How much a static route is trusted when nothing is said about it.
     pub fn static_distance(self) -> u8 {
-        match self {
+        match self.family() {
             Vendor::Cisco => 1,
-            Vendor::Huawei => 60,
+            _ => 60,
         }
     }
     pub fn vlan_iface(self, vlan: u16) -> String {
-        format!("{}{vlan}", if self == Vendor::Cisco { "Vlan" } else { "Vlanif" })
+        let word = match self {
+            Vendor::Huawei => "Vlanif",
+            Vendor::Comware => "Vlan-interface",
+            _ => "Vlan",
+        };
+        format!("{word}{vlan}")
     }
     pub fn null(self) -> &'static str {
-        if self == Vendor::Cisco { "Null0" } else { "NULL0" }
+        if self.family() == Vendor::Cisco { "Null0" } else { "NULL0" }
     }
     pub fn loopback(self) -> &'static str {
-        if self == Vendor::Cisco { "Loopback" } else { "LoopBack" }
+        if self.family() == Vendor::Cisco { "Loopback" } else { "LoopBack" }
     }
 }
 
@@ -275,7 +304,7 @@ impl Device {
         self.routes.clear();
         self.gateway = None;
         // A Huawei layer 3 switch routes from the start.
-        self.ip_routing = self.kind == Kind::Router || self.kind == Kind::L3Switch && self.vendor == Vendor::Huawei;
+        self.ip_routing = self.kind == Kind::Router || self.kind == Kind::L3Switch && self.vendor.family() == Vendor::Huawei;
         self.domain_lookup = true;
         self.banner.clear();
         self.stp = crate::proto::Stp::new(self.vendor);
@@ -290,6 +319,10 @@ impl Device {
             Vendor::Cisco => {
                 f.shutdown = self.kind == Kind::Router;
                 f.mode = if switch { Mode::Auto } else { Mode::Routed };
+            }
+            Vendor::Arista | Vendor::Comware => {
+                f.negotiate = self.vendor == Vendor::Arista;
+                f.mode = if switch { Mode::Access } else { Mode::Routed };
             }
             Vendor::Huawei => {
                 f.negotiate = false;
@@ -364,7 +397,7 @@ impl Device {
         if self.kind.switches() {
             t.push(self.vendor.vlan_iface(0).trim_end_matches('0').into());
         }
-        if matches!(self.kind, Kind::Router | Kind::L3Switch) || self.vendor == Vendor::Huawei && self.kind == Kind::Switch {
+        if matches!(self.kind, Kind::Router | Kind::L3Switch) || self.vendor != Vendor::Cisco && self.kind == Kind::Switch {
             t.push(self.vendor.loopback().into());
             t.push(self.vendor.null().trim_end_matches('0').into());
         }
@@ -382,8 +415,8 @@ impl Device {
         let t = self.iface_types().into_iter().find(|t| !word.is_empty() && t.to_lowercase().starts_with(&word))?;
         let number = |s: &str, max: u32| s.parse::<u32>().ok().filter(|n| *n <= max);
         match t.to_lowercase().as_str() {
-            "vlan" | "vlanif" => number(num, 4094).filter(|n| *n > 0).map(|n| self.vendor.vlan_iface(n as u16)),
-            "loopback" => number(num, if self.vendor == Vendor::Cisco { i32::MAX as u32 } else { 1023 }).map(|n| format!("{t}{n}")),
+            "vlan" | "vlanif" | "vlan-interface" => number(num, 4094).filter(|n| *n > 0).map(|n| self.vendor.vlan_iface(n as u16)),
+            "loopback" => number(num, if self.vendor.family() == Vendor::Cisco { i32::MAX as u32 } else { 1023 }).map(|n| format!("{t}{n}")),
             "null" => (num == "0").then(|| self.vendor.null().into()),
             _ => {
                 let (port, sub) = match num.split_once('.') {
@@ -407,7 +440,7 @@ impl Device {
 
     /// Short name as shown in tables: `Gi0/1`, `Vl10`, `Lo0`.
     pub fn short(name: &str) -> String {
-        for (l, s) in [("GigabitEthernet", "Gi"), ("Vlanif", "Vlanif"), ("Vlan", "Vl"), ("Loopback", "Lo"), ("LoopBack", "Lo")] {
+        for (l, s) in [("GigabitEthernet", "Gi"), ("Ten-GigabitEthernet", "XGE"), ("Ethernet", "Et"), ("Vlan-interface", "Vlan-int"), ("Vlanif", "Vlanif"), ("Vlan", "Vl"), ("Loopback", "Lo"), ("LoopBack", "Lo")] {
             if let Some(r) = name.strip_prefix(l) {
                 return format!("{s}{r}");
             }
@@ -730,7 +763,7 @@ impl Lab {
             }
         }
         // A Huawei layer 2 switch reaches other networks through static routes, a Cisco one through its default gateway.
-        if dev.routes_packets() || dev.vendor == Vendor::Huawei && dev.kind != Kind::Host {
+        if dev.routes_packets() || dev.vendor != Vendor::Cisco && dev.kind != Kind::Host {
             // A next hop may itself be reached through a static route, so repeat until nothing is added.
             let mut left: Vec<&Static> = dev.routes.iter().filter(|r| r.distance < 255).collect();
             left.sort_by_key(|r| r.distance);

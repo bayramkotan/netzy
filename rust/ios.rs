@@ -310,6 +310,15 @@ pub fn prompt(d: &Device, s: &Session) -> String {
         return String::new();
     }
     let h: String = d.hostname.chars().take(20).collect();
+    if d.vendor == Vendor::Arista {
+        let short = |v: &[String]| if v.len() > 1 { format!("{}-{}", Device::short(&v[0]), Device::short(&v[v.len() - 1]).trim_start_matches(|c: char| c.is_alphabetic())) } else { Device::short(&v[0]) };
+        match &s.at {
+            At::If(v) => return format!("{h}(config-if-{})#", short(v)),
+            At::Vlan(v) => return format!("{h}(config-vlan-{})#", v[0]),
+            At::Router(_) => return format!("{h}(config-router-ospf)#"),
+            _ => {}
+        }
+    }
     match &s.at {
         At::User => format!("{h}>"),
         At::Priv => format!("{h}#"),
@@ -334,7 +343,78 @@ fn letter(at: &At) -> char {
     }
 }
 
-pub fn available(kind: Kind, mode: char) -> Vec<&'static Cmd> {
+/// What Arista EOS says differently, and what it does not have.
+static ARISTA: &[Cmd] = crate::commands! {
+    "UP" "" "show spanning-tree root" "later"
+    "C" "" "configure" "nothing"
+    "P" "" "configure" "conf"
+    "P" "" "copy running-config startup-config force" "save"
+    "C" "" "banner motd" "banner-eof"
+    "C" "" "ip route PREFIX A.B.C.D" "route-via-p"
+    "C" "" "ip route PREFIX A.B.C.D <1-255>" "route-via-p"
+    "C" "" "ip route PREFIX A.B.C.D name WORD" "route-via-name-p"
+    "C" "" "ip route PREFIX A.B.C.D <1-255> name WORD" "route-via-name-p"
+    "C" "" "ip route PREFIX IFACE" "route-out-p"
+    "C" "" "ip route PREFIX IFACE <1-255>" "route-out-p"
+    "C" "" "ip route PREFIX IFACE A.B.C.D" "route-both-p"
+    "C" "" "ip route PREFIX IFACE A.B.C.D <1-255>" "route-both-p"
+    "C" "" "no ip route PREFIX" "no-route-p"
+    "C" "" "no ip route PREFIX A.B.C.D" "no-route-via-p"
+    "C" "" "no ip route PREFIX A.B.C.D <1-255>" "no-route-via-p"
+    "C" "" "no ip route PREFIX IFACE" "no-route-out-p"
+    "C" "" "no ip route PREFIX IFACE <1-255>" "no-route-out-p"
+    "C" "" "no ip route PREFIX IFACE A.B.C.D" "no-route-out-p"
+    "C" "sl" "spanning-tree mode mstp" "p-stp-mode-mstp"
+    "C" "sl" "spanning-tree mode rstp" "p-stp-mode-rstp"
+    "C" "sl" "spanning-tree mode none" "p-stp-off"
+    "C" "sl" "no spanning-tree mode" "p-stp-mode-mstp"
+    "C" "sl" "spanning-tree mst <0-0> priority <0-61440>" "p-stp-prio"
+    "C" "sl" "no spanning-tree mst <0-0> priority" "p-stp-no-prio"
+    "C" "sl" "spanning-tree priority <0-61440>" "p-stp-prio"
+    "C" "sl" "no spanning-tree priority" "p-stp-no-prio"
+    "C" "sl" "spanning-tree root primary" "p-stp-root1"
+    "C" "sl" "spanning-tree root secondary" "p-stp-root2"
+    "R" "rl" "network PREFIX area <0-4294967295>" "p-net-p"
+    "R" "rl" "network PREFIX area A.B.C.D" "p-net-p"
+    "R" "rl" "no network PREFIX area <0-4294967295>" "p-no-net-p"
+    "R" "rl" "no network PREFIX area A.B.C.D" "p-no-net-p"
+    "I" "" "ip address PREFIX" "addr-p"
+    "I" "" "ip address PREFIX secondary" "addr2-p"
+    "I" "" "no ip address PREFIX" "no-addr-p"
+    "I" "" "no ip address PREFIX secondary" "no-addr2-p"
+    "I" "r" "encapsulation dot1q vlan <1-4094>" "dot1q"
+    "I" "r" "no encapsulation dot1q vlan" "no-dot1q"
+    "I" "r" "no switchport" "nothing"
+    "I" "rl" "ip ospf area <0-4294967295>" "p-if-area1"
+    "I" "rl" "ip ospf area A.B.C.D" "p-if-area1"
+    "I" "rl" "no ip ospf area" "p-if-no-area1"
+    "I" "rl" "no ip ospf area <0-4294967295>" "p-if-no-area1"
+    "I" "rl" "no ip ospf area A.B.C.D" "p-if-no-area1"
+};
+static NOT_ARISTA: &[&str] = &[
+    "banner motd LINE", "ip domain-lookup", "ip domain lookup", "ip default-gateway", "ip route A.B.C.D", "spanning-tree mode", "spanning-tree extend", "spanning-tree vlan", "encapsulation dot1Q",
+    "switchport mode dynamic", "switchport mode", "switchport nonegotiate", "switchport trunk encapsulation", "ip ospf <1-65535>", "show cdp", "redistribute static subnets", "redistribute connected subnets",
+];
+
+/// The table of a vendor: the common one without `not`, and what is its own.
+pub(crate) fn table_of(common: &'static [Cmd], own: &'static [Cmd], not: &[&str], no: &str, kind: Kind, mode: char) -> Vec<&'static Cmd> {
+    let k = match kind {
+        Kind::Router => 'r',
+        Kind::Switch => 's',
+        _ => 'l',
+    };
+    let left_out = |c: &Cmd| {
+        let bare = c.pat.strip_prefix(no).unwrap_or(c.pat);
+        // "switchport mode" alone means only the command that ends there.
+        not.iter().any(|n| bare == *n || bare.starts_with(n) && *n != "switchport mode")
+    };
+    common.iter().filter(|c| !left_out(c)).chain(own).filter(|c| c.modes.contains(mode) && (c.only.is_empty() || c.only.contains(k))).collect()
+}
+
+pub fn available(kind: Kind, mode: char, vendor: Vendor) -> Vec<&'static Cmd> {
+    if vendor == Vendor::Arista {
+        return table_of(CMDS, ARISTA, NOT_ARISTA, "no ", kind, mode);
+    }
     let k = match kind {
         Kind::Router => 'r',
         Kind::Switch => 's',
@@ -387,6 +467,15 @@ pub(crate) fn filter(text: &str, how: &str) -> Result<String, ()> {
 impl Lab {
     pub fn ios_exec(&mut self, d: usize, s: &mut Session, line: &str) -> Reply {
         if let Some((end, mut text)) = s.banner.take() {
+            if end == '\u{4}' {
+                // Arista: the text ends with a line that says EOF.
+                if line.trim() == "EOF" {
+                    self.devices[d].banner = text.trim_end_matches('\n').into();
+                } else {
+                    s.banner = Some((end, format!("{text}{line}\n")));
+                }
+                return ok("");
+            }
             let line = if end == '\u{3}' { line.replace("^C", "\u{3}") } else { line.to_string() };
             match line.split_once(end) {
                 Some((last, _)) => {
@@ -431,7 +520,7 @@ impl Lab {
     fn run_line(&mut self, d: usize, s: &mut Session, line: &str) -> Reply {
         let dev = self.devices[d].clone();
         let find = |mode: char| {
-            Table { cmds: available(dev.kind, mode), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() }.find(line)
+            Table { cmds: available(dev.kind, mode, dev.vendor), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() }.find(line)
         };
         let mode = letter(&s.at);
         let mut m = find(mode);
@@ -477,7 +566,7 @@ impl Lab {
             || matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_)) && LATER.iter().any(|(ms, w)| *ms == "C" && starts(w, first));
         let show = first.len() >= 2 && "show".starts_with(first);
         // Only when the words are right for a real device but unknown here.
-        let ours = Table { cmds: available(dev.kind, mode), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() };
+        let ours = Table { cmds: available(dev.kind, mode, dev.vendor), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() };
         let depth_ok = |words: usize| {
             let head: Vec<&str> = known.split_whitespace().take(words).collect();
             !matches!(ours.find(&head.join(" ")), Match::Invalid(_))
@@ -503,7 +592,7 @@ impl Lab {
     /// `?`: one line per possibility, or the matching words when the last word is unfinished.
     pub fn ios_help(&self, d: usize, s: &Session, line: &str) -> String {
         let dev = &self.devices[d];
-        let table = Table { cmds: available(dev.kind, letter(&s.at)), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() };
+        let table = Table { cmds: available(dev.kind, letter(&s.at), dev.vendor), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() };
         let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_) | At::Router(_)).then(|| line.trim_start().strip_prefix("do ")).flatten();
         if let Some(rest) = doing {
             return self.ios_help(d, &Session { at: At::Priv, ..Default::default() }, rest);
@@ -522,7 +611,7 @@ impl Lab {
 
     pub fn ios_complete(&self, d: usize, s: &Session, line: &str) -> Option<String> {
         let dev = &self.devices[d];
-        let try_mode = |m| Table { cmds: available(dev.kind, m), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() }.complete(line);
+        let try_mode = |m| Table { cmds: available(dev.kind, m, dev.vendor), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() }.complete(line);
         if let (Some(rest), false) = (line.strip_prefix("do "), matches!(s.at, At::User | At::Priv)) {
             return self.ios_complete(d, &Session { at: At::Priv, ..Default::default() }, rest).map(|x| format!("do {x}"));
         }
@@ -530,6 +619,14 @@ impl Lab {
     }
 
     fn ios_run(&mut self, d: usize, s: &mut Session, id: &str, a: &[String]) -> Reply {
+        // Arista writes 10.0.0.1/24: from here on it is address and mask, or wildcard bits for OSPF.
+        if let (Some(plain), Some((net, len))) = (id.strip_suffix("-p"), a.first().and_then(|x| x.split_once('/'))) {
+            let mask = Net::new(Ip::UNSPECIFIED, len.parse().unwrap_or(32)).mask();
+            let second = if plain.ends_with("net") { Ip::from(!u32::from(mask)) } else { mask };
+            let mut b = vec![net.to_string(), second.to_string()];
+            b.extend_from_slice(&a[1..]);
+            return self.ios_run(d, s, plain, &b);
+        }
         let ip = |i: usize| a[i].parse::<Ip>().unwrap_or(Ip::UNSPECIFIED);
         let num = |i: usize| a[i].parse::<u16>().unwrap_or(0);
         match id {
@@ -652,6 +749,10 @@ impl Lab {
                         return ok(format!("Enter TEXT message.  End with the character '{}'.", if end == '\u{3}' { "^C".into() } else { end.to_string() }));
                     }
                 }
+            }
+            "banner-eof" => {
+                s.banner = Some(('\u{4}', String::new()));
+                return ok("Enter TEXT message. Type 'EOF' on its own line to end.");
             }
             "no-banner" => self.devices[d].banner.clear(),
             "dns" => self.devices[d].domain_lookup = true,
