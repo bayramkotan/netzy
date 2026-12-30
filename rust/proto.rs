@@ -91,9 +91,11 @@ pub struct OspfState {
 /// Results kept while nothing can change.
 #[derive(Default)]
 pub struct Memo {
-    keep: usize,
+    pub(crate) keep: usize,
     trees: BTreeMap<u16, Arc<Tree>>,
     ospf: Option<Arc<OspfState>>,
+    pub(crate) gates: Option<Arc<crate::gate::Stands>>,
+    pub(crate) bgp: Option<Arc<crate::bgp::State>>,
 }
 
 pub fn stp_cost(d: &Device, i: usize) -> u32 {

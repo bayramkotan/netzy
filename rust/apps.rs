@@ -499,7 +499,7 @@ impl Lab {
                 }
                 let wrap = |kind: u8, b: &[u8]| [&[0xff; 16][..], &(19 + b.len() as u16).to_be_bytes(), &[kind], b].concat();
                 // Everybody its own number, from those that are free for private use.
-                let asn = |l: &Lab, d: usize| 64512 + l.devices[d].id;
+                let asn = |l: &Lab, d: usize| l.devices[d].bgp.as_ref().map(|b| u16::try_from(b.asn).unwrap_or(23456)).unwrap_or(64512 + l.devices[d].id);
                 let who = |l: &Lab, d: usize| l.devices[d].ifaces.iter().filter(|f| f.kind == PortKind::Loopback).chain(&l.devices[d].ifaces).find_map(|f| f.ips.first()).map(|n| n.ip).unwrap_or(dst);
                 self.phase(a, "Introducing themselves");
                 for (up, d) in [(true, a), (false, b)] {
@@ -514,13 +514,52 @@ impl Lab {
                 }
                 self.phase(a, "Telling which networks they reach");
                 for (up, d, me, you) in [(true, a, src, dst), (false, b, dst, src)] {
-                    let nets: Vec<Net> = self.devices[d].ifaces.iter().filter_map(|f| f.ips.first()).filter(|n| !n.contains(you)).map(|n| Net::new(n.network(), n.len)).take(6).collect();
-                    let attrs = [&[0x40, 1, 1, 0, 0x40, 2, 4, 2, 1][..], &asn(self, d).to_be_bytes(), &[0x40, 3, 4], &me.octets()].concat();
-                    let reach: Vec<u8> = nets.iter().flat_map(|n| [&[n.len][..], &n.ip.octets()[..(n.len as usize).div_ceil(8)]].concat()).collect();
-                    let list = nets.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
-                    let text = if nets.is_empty() { "UPDATE: nothing more to reach".into() } else { format!("UPDATE: I reach {list}") };
-                    if !self.piece(c, up, PSH, "bgp", &text, wrap(2, &[&[0, 0][..], &(attrs.len() as u16).to_be_bytes(), &attrs, &reach].concat())) {
-                        return false;
+                    let (from, to) = (asn(self, d), asn(self, if up { b } else { a }));
+                    let inside = from == to && self.devices[d].bgp.is_some();
+                    // One message for every way: all networks in it have been through the same others.
+                    let mut ways: Vec<(Vec<u16>, Vec<Net>)> = vec![];
+                    if let Some(l) = self.bgp().paths.get(&d) {
+                        // Not back to who said it, and what was heard inside is not told again inside.
+                        for p in l.iter().filter(|p| p.best && p.from.is_none_or(|f| f.0 != you && !(inside && !p.external))) {
+                            let way: Vec<u16> = p.path.iter().map(|&n| u16::try_from(n).unwrap_or(23456)).collect();
+                            if way.contains(&to) {
+                                continue;
+                            }
+                            match ways.iter_mut().find(|w| w.0 == way) {
+                                Some(w) if w.1.len() < 6 => w.1.push(p.net),
+                                Some(_) => {}
+                                None => ways.push((way, vec![p.net])),
+                            }
+                        }
+                    } else {
+                        ways.push((vec![], self.devices[d].ifaces.iter().filter_map(|f| f.ips.first()).filter(|n| !n.contains(you)).map(|n| Net::new(n.network(), n.len)).take(6).collect()));
+                    }
+                    ways.truncate(4);
+                    if ways.is_empty() {
+                        ways.push((vec![], vec![]));
+                    }
+                    for (way, nets) in ways {
+                        let way: Vec<u16> = if inside { way } else { [vec![from], way].concat() };
+                        let mut path = vec![0x40, 2, if way.is_empty() { 0 } else { 2 + 2 * way.len() as u8 }];
+                        if !way.is_empty() {
+                            path.extend([2, way.len() as u8]);
+                            path.extend(way.iter().flat_map(|n| n.to_be_bytes()));
+                        }
+                        let mut attrs = [&[0x40, 1, 1, 0][..], &path, &[0x40, 3, 4], &me.octets()].concat();
+                        if inside {
+                            attrs.extend([0x40, 5, 4, 0, 0, 0, 100]);
+                        }
+                        let reach: Vec<u8> = nets.iter().flat_map(|n| [&[n.len][..], &n.ip.octets()[..(n.len as usize).div_ceil(8)]].concat()).collect();
+                        let list = nets.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
+                        // Without networks it only says: that was all.
+                        let (text, body) = if nets.is_empty() {
+                            ("UPDATE: nothing more to reach".to_string(), vec![0, 0, 0, 0])
+                        } else {
+                            (format!("UPDATE: I reach {list}"), [&[0, 0][..], &(attrs.len() as u16).to_be_bytes(), &attrs, &reach].concat())
+                        };
+                        if !self.piece(c, up, PSH, "bgp", &text, wrap(2, &body)) {
+                            return false;
+                        }
                     }
                 }
                 self.piece(c, true, ACK, "tcp", "", vec![])

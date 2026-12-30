@@ -233,6 +233,8 @@ pub struct Iface {
     /// OSPF switched on for this interface alone.
     pub ospf_area: Option<u32>,
     pub ospf_passive: Option<bool>,
+    /// Shared gateway addresses (VRRP, HSRP) by group.
+    pub gates: BTreeMap<u8, crate::gate::Group>,
     /// Names of the lists that packets are checked against, coming in and going out.
     pub inspect_in: Option<String>,
     pub inspect_out: Option<String>,
@@ -297,6 +299,7 @@ pub struct Device {
     pub banner: String,
     pub stp: crate::proto::Stp,
     pub ospf: Option<crate::proto::Ospf>,
+    pub bgp: Option<crate::bgp::Bgp>,
     pub acls: BTreeMap<String, crate::acl::Acl>,
     /// How many packets a rule decided about: list and number of the rule.
     pub hits: BTreeMap<(String, u32), u64>,
@@ -361,6 +364,7 @@ impl Device {
             banner: String::new(),
             stp: crate::proto::Stp::new(vendor),
             ospf: None,
+            bgp: None,
             acls: BTreeMap::new(),
             hits: BTreeMap::new(),
             dhcp_on: false,
@@ -418,6 +422,7 @@ impl Device {
         self.banner.clear();
         self.stp = crate::proto::Stp::new(self.vendor);
         self.ospf = None;
+        self.bgp = None;
         self.acls.clear();
         self.inspect.clear();
         self.off.clear();
@@ -516,6 +521,7 @@ impl Device {
             ospf_prio: None,
             ospf_area: None,
             ospf_passive: None,
+            gates: BTreeMap::new(),
             count: Counters::default(),
             peer: None,
         }
@@ -550,6 +556,7 @@ impl Device {
         n.stp = crate::proto::Stp::new(self.vendor);
         n.stp.off = Vlans::all();
         n.ospf = None;
+        n.bgp = None;
         n
     }
 
@@ -988,6 +995,15 @@ impl Lab {
 
     /// The routing table: the best working route for every prefix.
     pub fn table(&self, d: usize) -> Vec<Route> {
+        self.table_with(d, true)
+    }
+
+    /// What there is without BGP: its neighbours have to be reached before it can say anything.
+    pub(crate) fn table_without(&self, d: usize) -> Vec<Route> {
+        self.table_with(d, false)
+    }
+
+    fn table_with(&self, d: usize, bgp: bool) -> Vec<Route> {
         let dev = &self.devices[d];
         let mut out: Vec<Route> = vec![];
         for i in 0..dev.ifaces.len() {
@@ -1011,6 +1027,9 @@ impl Lab {
             left.sort_by_key(|r| r.distance);
             if dev.ospf.is_some() {
                 out.extend(self.ospf().routes.get(&d).into_iter().flatten().cloned());
+            }
+            if bgp && dev.bgp.is_some() {
+                out.extend(self.bgp().routes.get(&d).into_iter().flatten().cloned());
             }
             loop {
                 let mut ready = vec![];
@@ -1084,7 +1103,7 @@ impl Lab {
 
     pub fn owns(&self, d: usize, ip: Ip) -> Option<usize> {
         let dev = &self.devices[d];
-        (0..dev.ifaces.len()).find(|&i| dev.ifaces[i].ips.iter().any(|n| n.ip == ip) && self.up(d, i))
+        (0..dev.ifaces.len()).find(|&i| dev.ifaces[i].ips.iter().any(|n| n.ip == ip) && self.up(d, i)).or_else(|| self.stands_for(d, ip).map(|x| x.0))
     }
 }
 

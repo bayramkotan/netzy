@@ -17,6 +17,8 @@ pub mod acl;
 pub mod apps;
 pub mod decode;
 pub mod gear;
+pub mod bgp;
+pub mod gate;
 mod api;
 mod aruba;
 mod convert;

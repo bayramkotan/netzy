@@ -23,6 +23,8 @@ pub enum At {
     Pool(String),
     /// A route-map by its name.
     Map(String),
+    /// BGP by its AS number.
+    Bgp(u32),
     /// A section that is not simulated yet: its lines are reported, not applied.
     Skip(&'static str),
 }
@@ -140,9 +142,9 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "UP" "sl" "show spanning-tree" "sh-stp"
     "UP" "sl" "show spanning-tree vlan <1-4094>" "sh-stp"
 
-    "CIVRLDM" "" "end" "end"
-    "CIVRLDM" "" "exit" "up"
-    "CIVRLDM" "" "do LINE" "do"
+    "CIVRLDMB" "" "end" "end"
+    "CIVRLDMB" "" "exit" "up"
+    "CIVRLDMB" "" "do LINE" "do"
     "C" "" "hostname WORD" "host"
     "C" "" "no hostname" "no-host"
     "C" "" "interface IFACE" "int"
@@ -342,8 +344,78 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "I" "rl" "no ip ospf cost" "p-if-no-cost"
     "I" "rl" "ip ospf priority <0-255>" "p-if-prio"
     "I" "rl" "no ip ospf priority" "p-if-no-prio"
+
+    "C" "rl" "router bgp <1-4294967295>" "bg-on"
+    "C" "rl" "no router bgp <1-4294967295>" "bg-off"
+    "B" "rl" "bgp router-id A.B.C.D" "bg-id"
+    "B" "rl" "no bgp router-id" "bg-no-id"
+    "B" "rl" "no bgp router-id A.B.C.D" "bg-no-id"
+    "B" "rl" "bgp log-neighbor-changes" "nothing"
+    "B" "rl" "no bgp log-neighbor-changes" "nothing"
+    "B" "rl" "neighbor A.B.C.D remote-as <1-4294967295>" "bg-peer"
+    "B" "rl" "no neighbor A.B.C.D" "bg-no-peer"
+    "B" "rl" "no neighbor A.B.C.D remote-as" "bg-no-peer"
+    "B" "rl" "no neighbor A.B.C.D remote-as <1-4294967295>" "bg-no-peer"
+    "B" "rl" "neighbor A.B.C.D activate" "nothing"
+    "B" "rl" "neighbor A.B.C.D description LINE" "bg-desc"
+    "B" "rl" "no neighbor A.B.C.D description" "bg-no-desc"
+    "B" "rl" "neighbor A.B.C.D shutdown" "bg-shut"
+    "B" "rl" "no neighbor A.B.C.D shutdown" "bg-no-shut"
+    "B" "rl" "neighbor A.B.C.D ebgp-multihop" "bg-hops"
+    "B" "rl" "neighbor A.B.C.D ebgp-multihop <1-255>" "bg-hops"
+    "B" "rl" "no neighbor A.B.C.D ebgp-multihop" "bg-no-hops"
+    "B" "rl" "neighbor A.B.C.D update-source IFACE" "bg-source"
+    "B" "rl" "no neighbor A.B.C.D update-source" "bg-no-source"
+    "B" "rl" "neighbor A.B.C.D next-hop-self" "bg-self"
+    "B" "rl" "no neighbor A.B.C.D next-hop-self" "bg-no-self"
+    "B" "rl" "neighbor A.B.C.D weight <0-65535>" "bg-weight"
+    "B" "rl" "no neighbor A.B.C.D weight" "bg-no-weight"
+    "B" "rl" "neighbor A.B.C.D default-originate" "bg-default"
+    "B" "rl" "no neighbor A.B.C.D default-originate" "bg-no-default"
+    "B" "rl" "network A.B.C.D" "bg-net-class"
+    "B" "rl" "network A.B.C.D mask A.B.C.D" "bg-net"
+    "B" "rl" "no network A.B.C.D" "bg-no-net-class"
+    "B" "rl" "no network A.B.C.D mask A.B.C.D" "bg-no-net"
+    "B" "rl" "redistribute connected" "bg-connected"
+    "B" "rl" "no redistribute connected" "bg-no-connected"
+    "B" "rl" "redistribute static" "bg-static"
+    "B" "rl" "no redistribute static" "bg-no-static"
+    "B" "rl" "redistribute ospf <1-65535>" "bg-ospf"
+    "B" "rl" "no redistribute ospf <1-65535>" "bg-no-ospf"
+    "UP" "rl" "show ip bgp" "sb-table"
+    "UP" "rl" "show ip bgp summary" "sb-sum"
+    "UP" "rl" "show ip route bgp" "sh-route-b"
+    "I" "rl" "vrrp <1-255> ip A.B.C.D" "vr-ip"
+    "I" "rl" "no vrrp <1-255> ip" "vr-no-ip"
+    "I" "rl" "no vrrp <1-255> ip A.B.C.D" "vr-no-ip"
+    "I" "rl" "vrrp <1-255> priority <1-254>" "vr-prio"
+    "I" "rl" "no vrrp <1-255> priority" "vr-no-prio"
+    "I" "rl" "no vrrp <1-255> priority <1-254>" "vr-no-prio"
+    "I" "rl" "vrrp <1-255> preempt" "vr-preempt"
+    "I" "rl" "no vrrp <1-255> preempt" "vr-no-preempt"
+    "I" "rl" "no vrrp <1-255>" "vr-no-group"
+    "I" "rl" "standby ip A.B.C.D" "vr-s-0-ip"
+    "I" "rl" "standby priority <0-255>" "vr-s-0-prio"
+    "I" "rl" "standby preempt" "vr-s-0-preempt"
+    "I" "rl" "standby version <1-2>" "nothing"
+    "I" "rl" "standby <0-255> ip A.B.C.D" "vr-s-ip"
+    "I" "rl" "no standby <0-255> ip" "vr-s-no-ip"
+    "I" "rl" "no standby <0-255> ip A.B.C.D" "vr-s-no-ip"
+    "I" "rl" "standby <0-255> priority <0-255>" "vr-s-prio"
+    "I" "rl" "no standby <0-255> priority" "vr-s-no-prio"
+    "I" "rl" "no standby <0-255> priority <0-255>" "vr-s-no-prio"
+    "I" "rl" "standby <0-255> preempt" "vr-s-preempt"
+    "I" "rl" "no standby <0-255> preempt" "vr-s-no-preempt"
+    "I" "rl" "no standby <0-255>" "vr-s-no-group"
+    "UP" "rl" "show vrrp" "sh-vrrp"
+    "UP" "rl" "show vrrp brief" "sh-vrrp-brief"
+    "UP" "rl" "show standby" "sh-standby"
+    "UP" "rl" "show standby brief" "sh-standby-brief"
 };
 
+/// What can be set at a neighbour on a real device but not here.
+const PEER_LATER: &str = "activate advertisement-interval allowas-in distribute-list fall-over filter-list inherit local-as maximum-prefix password peer-group prefix-list \
+                          remove-private-as route-map route-reflector-client send-community send-label soft-reconfiguration timers translate-update ttl-security unsuppress-map version";
 /// Commands of real devices that this version does not simulate, by the mode they start in.
 static LATER: &[(&str, &str)] = &[
     ("P", "debug undebug delete dir boot archive copy telnet ssh clock test monitor vtp"),
@@ -354,7 +426,9 @@ static LATER: &[(&str, &str)] = &[
            tacacs track username vtp"),
     ("I", "arp bandwidth carrier-delay cdp channel-group channel-protocol clock crypto delay encapsulation glbp ip ipv6 \
            keepalive lldp load-interval mdix media-type mls mtu negotiation ntp power service-policy snmp spanning-tree \
-           standby storm-control switchport tunnel vrf vrrp"),
+           storm-control switchport tunnel vrf"),
+    ("I", "standby vrrp"),
+    ("B", "address-family aggregate-address auto-summary bgp distance maximum-paths neighbor redistribute synchronization table-map timers"),
     ("R", "address-family area auto-cost bfd capability compatible default-metric discard-route distance distribute-list ignore interface-id \
            ispf limit max-lsa max-metric maximum-paths neighbor nsf queue-depth redistribute shutdown summary-address timers traffic-share"),
 ];
@@ -362,7 +436,6 @@ static LATER: &[(&str, &str)] = &[
 /// Sections whose lines belong to them.
 static SECTIONS: &[(&str, &str)] = &[
     ("line", "config-line"),
-    ("router bgp", "config-router"),
     ("router eigrp", "config-router"),
     ("router isis", "config-router"),
     ("router rip", "config-router"),
@@ -378,7 +451,7 @@ static SECTIONS: &[(&str, &str)] = &[
 /// Known top-level words of `show`, to tell "not yet" from "wrong".
 const SHOW_LATER: &str = "access-lists adjacency authentication boot cdp controllers crypto debugging dtp env etherchannel \
     flash: interfaces inventory ip ipv6 lldp logging mac memory monitor ntp platform port-security power privilege processes \
-    protocols sdm sessions snmp spanning-tree ssh standby tcp tech-support terminal track users vtp";
+    protocols sdm sessions snmp spanning-tree ssh tcp tech-support terminal track users vtp";
 
 pub const NOT_YET: &str = "% netzy does not simulate this command yet.";
 
@@ -398,6 +471,7 @@ pub fn prompt(d: &Device, s: &Session) -> String {
             At::If(v) => return format!("{h}(config-if-{})#", short(v)),
             At::Vlan(v) => return format!("{h}(config-vlan-{})#", v[0]),
             At::Router(_) => return format!("{h}(config-router-ospf)#"),
+            At::Bgp(_) => return format!("{h}(config-router-bgp)#"),
             At::Acl(n) => return format!("{h}(config-{}acl-{n})#", if d.acls.get(n).is_some_and(|a| a.basic) { "std-" } else { "" }),
             At::Pool(n) => return if n.is_empty() { format!("{h}(config-dhcp-server)#") } else { format!("{h}(config-dhcp-server-subnet)#") },
             _ => {}
@@ -422,7 +496,7 @@ pub fn prompt(d: &Device, s: &Session) -> String {
         At::If(v) if v.iter().any(|n| n.contains('.')) => format!("{h}(config-subif)#"),
         At::If(_) => format!("{h}(config-if)#"),
         At::Vlan(_) => format!("{h}(config-vlan)#"),
-        At::Router(_) | At::Area(..) => format!("{h}(config-router)#"),
+        At::Router(_) | At::Bgp(_) | At::Area(..) => format!("{h}(config-router)#"),
         At::Acl(n) => format!("{h}(config-{}-nacl)#", if d.acls.get(n).is_some_and(|a| a.basic) { "std" } else { "ext" }),
         At::Pool(_) => format!("{h}(dhcp-config)#"),
         At::Map(_) => format!("{h}(config-route-map)#"),
@@ -441,6 +515,7 @@ fn letter(at: &At) -> char {
         At::Acl(_) => 'L',
         At::Pool(_) => 'D',
         At::Map(_) => 'M',
+        At::Bgp(_) => 'B',
     }
 }
 
@@ -515,6 +590,18 @@ static ARISTA: &[Cmd] = crate::commands! {
     "I" "rl" "no ip ospf area" "p-if-no-area1"
     "I" "rl" "no ip ospf area <0-4294967295>" "p-if-no-area1"
     "I" "rl" "no ip ospf area A.B.C.D" "p-if-no-area1"
+    "B" "rl" "router-id A.B.C.D" "bg-id"
+    "B" "rl" "no router-id" "bg-no-id"
+    "B" "rl" "network PREFIX" "bg-net-p"
+    "B" "rl" "no network PREFIX" "bg-no-net-p"
+    "B" "rl" "redistribute ospf" "bg-ospf"
+    "B" "rl" "no redistribute ospf" "bg-no-ospf"
+    "I" "rl" "vrrp <1-255> ipv4 A.B.C.D" "vr-ip"
+    "I" "rl" "no vrrp <1-255> ipv4" "vr-no-ip"
+    "I" "rl" "no vrrp <1-255> ipv4 A.B.C.D" "vr-no-ip"
+    "I" "rl" "vrrp <1-255> priority-level <1-254>" "vr-prio"
+    "I" "rl" "no vrrp <1-255> priority-level" "vr-no-prio"
+    "I" "rl" "no vrrp <1-255> priority-level <1-254>" "vr-no-prio"
 };
 /// Aruba AOS-CX: every port and address is written its own way, OSPF is said at the interface.
 static ARUBA: &[Cmd] = crate::commands! {
@@ -614,6 +701,7 @@ static ARUBA: &[Cmd] = crate::commands! {
     "I" "rl" "no ip ospf passive" "p-if-no-quiet"
 };
 static NOT_ARUBA: &[&str] = &[
+    "router bgp", "bgp ", "neighbor", "show ip bgp", "vrrp", "standby", "show vrrp", "show standby",
     "ip access-list", "access-list <1-199>", "ip access-group", "show access-lists", "show ip access-lists", "clear access-list",
     "show interfaces", "show ip arp", "show ip ospf neighbor", "show ip interface", "show mac", "show vlan", "show arp", "show cdp", "show ip route", "show spanning-tree", "show ip protocols", "reload", "clear mac", "terminal", "ip domain",
     "ip domain-lookup", "ip default-gateway", "ip route A.B.C.D", "ip routing", "spanning-tree", "encapsulation dot1Q", "switchport", "switchport mode", "ip address A.B.C.D", "network", "passive-interface IFACE", "redistribute static subnets", "redistribute connected subnets", "interface range", "copy running-config",
@@ -621,6 +709,7 @@ static NOT_ARUBA: &[&str] = &[
 ];
 
 static NOT_ARISTA: &[&str] = &[
+    "bgp router-id", "network A.B.C.D mask", "redistribute ospf <1-65535>", "vrrp <1-255> ip", "vrrp <1-255> priority", "standby", "show standby",
     "banner motd LINE", "ip domain-lookup", "ip domain lookup", "ip default-gateway", "ip route A.B.C.D", "spanning-tree mode", "spanning-tree extend", "spanning-tree vlan", "encapsulation dot1Q",
     "switchport mode dynamic", "switchport mode", "switchport nonegotiate", "switchport trunk encapsulation", "ip ospf <1-65535>", "show cdp", "redistribute static subnets", "redistribute connected subnets",
     "ip inspect", "show ip inspect", "route-map", "match", "ip dhcp", "service dhcp", "ip nat inside", "ip nat outside", "show ip dhcp", "show ip nat translations", "clear ip nat", "clear ip dhcp", "default-router", "dns-server", "network A.B.C.D MASK", "domain-name", "lease",
@@ -643,6 +732,9 @@ pub(crate) fn table_of(common: &'static [Cmd], own: &'static [Cmd], not: &[&str]
 
 pub fn available(kind: Kind, mode: char, vendor: Vendor) -> Vec<&'static Cmd> {
     if vendor == Vendor::Aruba {
+        if mode == 'B' {
+            return vec![];
+        }
         return table_of(CMDS, ARUBA, NOT_ARUBA, "no ", kind, mode);
     }
     if vendor == Vendor::Arista {
@@ -771,7 +863,7 @@ impl Lab {
         };
         let mode = letter(&s.at);
         let mut m = find(mode);
-        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Acl(_) | At::Pool(_) | At::Map(_)) {
+        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Acl(_) | At::Pool(_) | At::Map(_)) {
             // Global commands work inside a section and leave it.
             let global = find('C');
             if matches!(global, Match::Ok(..)) {
@@ -810,7 +902,10 @@ impl Lab {
             _ => {}
         }
         let later = LATER.iter().any(|(ms, w)| ms.contains(mode) && starts(w, first))
-            || matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Acl(_) | At::Pool(_) | At::Map(_)) && LATER.iter().any(|(ms, w)| *ms == "C" && starts(w, first));
+            || matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Acl(_) | At::Pool(_) | At::Map(_)) && LATER.iter().any(|(ms, w)| *ms == "C" && starts(w, first));
+        if mode == 'B' && first.len() >= 3 && "neighbor".starts_with(first) && known.split_whitespace().nth(2).is_some_and(|w| w.len() >= 3 && starts(PEER_LATER, w)) {
+            return err("unsupported", NOT_YET);
+        }
         let show = first.len() >= 2 && "show".starts_with(first);
         // Only when the words are right for a real device but unknown here.
         let ours = Table { cmds: available(dev.kind, mode, dev.vendor), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() };
@@ -843,7 +938,7 @@ impl Lab {
             return self.ios_help(d, &Session { at: At::Priv, ..Default::default() }, line);
         }
         let table = Table { cmds: available(dev.kind, letter(&s.at), dev.vendor), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() };
-        let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_) | At::Router(_) | At::Acl(_) | At::Pool(_) | At::Map(_)).then(|| line.trim_start().strip_prefix("do ")).flatten();
+        let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Acl(_) | At::Pool(_) | At::Map(_)).then(|| line.trim_start().strip_prefix("do ")).flatten();
         if let Some(rest) = doing {
             return self.ios_help(d, &Session { at: At::Priv, ..Default::default() }, rest);
         }
@@ -868,14 +963,14 @@ impl Lab {
         if let (Some(rest), false) = (line.strip_prefix("do "), matches!(s.at, At::User | At::Priv)) {
             return self.ios_complete(d, &Session { at: At::Priv, ..Default::default() }, rest).map(|x| format!("do {x}"));
         }
-        try_mode(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Acl(_) | At::Pool(_) | At::Map(_)).then(|| try_mode('C')).flatten())
+        try_mode(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Acl(_) | At::Pool(_) | At::Map(_)).then(|| try_mode('C')).flatten())
     }
 
     fn ios_run(&mut self, d: usize, s: &mut Session, id: &str, a: &[String]) -> Reply {
         // Arista writes 10.0.0.1/24: from here on it is address and mask, or wildcard bits for OSPF.
         if let (Some(plain), Some((net, len))) = (id.strip_suffix("-p"), a.first().and_then(|x| x.split_once('/'))) {
             let mask = Net::new(Ip::UNSPECIFIED, len.parse().unwrap_or(32)).mask();
-            let second = if plain.ends_with("net") { Ip::from(!u32::from(mask)) } else { mask };
+            let second = if plain.starts_with("p-") && plain.ends_with("net") { Ip::from(!u32::from(mask)) } else { mask };
             let mut b = vec![net.to_string(), second.to_string()];
             b.extend_from_slice(&a[1..]);
             return self.ios_run(d, s, plain, &b);
@@ -953,6 +1048,10 @@ impl Lab {
             _ if id.starts_with("sv-") => return self.service_run(d, s, id, a),
             _ if id.starts_with("fw-") => return self.guard_run(d, s, id, a),
             _ if id.starts_with("acl-") => return self.acl_run(d, s, id, a),
+            _ if id.starts_with("bg-") => return self.bgp_run(d, s, id, a),
+            _ if id.starts_with("sb-") => return self.bgp_show(d, id),
+            _ if id.starts_with("vr-") => return self.gate_run(d, s, id, a),
+            _ if id.starts_with("sh-vrrp") || id.starts_with("sh-standby") => return self.gate_show(d, id),
             _ if id.starts_with("p-") => return self.proto_run(d, s, id, a),
             _ if id.starts_with("sh-stp") || id.starts_with("sh-ospf") || id == "sh-protocols" => return self.ios_proto_show(d, id, a),
             _ if id.starts_with("sh-") => return self.ios_show(d, id, a),

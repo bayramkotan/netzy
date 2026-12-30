@@ -875,7 +875,12 @@ impl Lab {
                 match dev.gateway {
                     None => say("warn", "host_gateway", name, json!({}), none.clone()),
                     Some(g) if !ip.contains(g) => say("bad", "gateway_outside", name, json!({"gateway": g.to_string(), "network": Net::new(ip.network(), ip.len).to_string()}), none.clone()),
-                    Some(g) if !seen.contains_key(&g) => say("bad", "gateway_nobody", name, json!({"gateway": g.to_string()}), none.clone()),
+                    // The router itself instead of the address that survives it.
+                    Some(g) if self.gates().iter().any(|(k, s)| ip.contains(s.ip) && self.devices[k.0].ifaces[k.1].ips.iter().any(|n| n.ip == g)) => {
+                        let shared = self.gates().iter().find(|(k, s)| ip.contains(s.ip) && self.devices[k.0].ifaces[k.1].ips.iter().any(|n| n.ip == g)).map(|x| x.1.ip.to_string());
+                        say("warn", "gateway_alone", name, json!({"gateway": g.to_string(), "shared": shared}), none.clone())
+                    }
+                    Some(g) if !seen.contains_key(&g) && !self.gates().values().any(|s| s.ip == g) => say("bad", "gateway_nobody", name, json!({"gateway": g.to_string()}), none.clone()),
                     _ => {}
                 }
                 continue;
@@ -913,6 +918,14 @@ impl Lab {
             }
             if dev.kind == Kind::L3Switch && !dev.ip_routing && dev.ifaces.iter().filter(|f| matches!(f.kind, PortKind::Svi(_)) && !f.ips.is_empty()).count() > 1 {
                 say("bad", "not_routing", name, json!({}), json!({"device": name, "text": "ip routing"}));
+            }
+            for t in self.bgp().talks.get(&d).into_iter().flatten().filter(|t| t.why.as_deref().is_some_and(|w| !w.starts_with("switched off"))) {
+                say("warn", "bgp_problem", name, json!({"peer": t.peer.to_string(), "why": t.why}), none.clone());
+            }
+            for ((_, i, _), s) in self.gates().iter().filter(|x| x.0 .0 == d) {
+                if let Some(w) = &s.problem {
+                    say("warn", "gate_problem", name, json!({"port": dev.ifaces[*i].name, "why": w}), none.clone());
+                }
             }
             for (i, why) in self.ospf().problems.get(&d).into_iter().flatten() {
                 say("warn", "ospf_problem", name, json!({"port": dev.ifaces[*i].name, "why": why}), none.clone());

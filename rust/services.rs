@@ -275,7 +275,7 @@ impl Lab {
         if m.say == Say::Request && Some(m.server) != mine && self.owns(d, m.server).is_none() {
             return self.log(d, Some(i), "drop", format!("the computer chose {}", m.server), None);
         }
-        let used = |ip: Ip| dev.leases.get(&ip).is_some_and(|l| l.0 != m.client) || self.devices.iter().any(|x| x.ifaces.iter().any(|f| f.ips.iter().any(|n| n.ip == ip)));
+        let used = |ip: Ip| dev.leases.get(&ip).is_some_and(|l| l.0 != m.client) || self.devices.iter().any(|x| x.ifaces.iter().any(|f| f.gates.values().any(|g| g.ip == Some(ip)) || f.ips.iter().any(|n| n.ip == ip)));
         let spans = dev.free(&pool);
         let fits = |ip: Ip| spans.iter().any(|s| s.0 <= ip && ip <= s.1);
         let had = dev.leases.iter().filter(|l| l.1 .0 == m.client && l.1 .1 == name).map(|l| *l.0).find(|ip| fits(*ip));

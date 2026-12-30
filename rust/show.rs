@@ -58,6 +58,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
         }
     }
     t.extend(crate::proto_cli::ios_ospf_config(d));
+    t.extend(crate::bgp::config(d));
     if let Some(g) = d.gateway {
         t.push(format!("ip default-gateway {g}"));
     }
@@ -144,6 +145,7 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
             p(format!("ip address {at}{}", if k > 0 { " secondary" } else { "" }));
         }
     }
+    crate::gate::config(d, i).into_iter().for_each(&mut p);
     crate::acl::ios_iface(d, i).into_iter().for_each(&mut p);
     crate::services::iface_config(d, i).into_iter().for_each(&mut p);
     crate::proto_cli::ios_iface(d, i).into_iter().for_each(&mut p);
@@ -400,7 +402,7 @@ impl Lab {
                     ));
                 }
             }
-            "sh-route" | "sh-route-s" | "sh-route-c" | "sh-route-o" => {
+            "sh-route" | "sh-route-s" | "sh-route-c" | "sh-route-o" | "sh-route-b" => {
                 if !dev.routes_packets() {
                     t.push(match dev.gateway {
                         Some(g) => format!("Default gateway is {g}\n"),
@@ -423,6 +425,7 @@ impl Lab {
                     if k == 0 {
                         let (how, more) = match (r.code, r.sub) {
                             ('S', _) => ("static".to_string(), ""),
+                            ('B', _) => (format!("bgp {}", dev.bgp.as_ref().map(|b| b.asn).unwrap_or(0)), if r.distance == 20 { ", type external" } else { ", type internal" }),
                             ('O', x) => {
                                 let p = dev.ospf.as_ref().map(|o| o.process).unwrap_or(1);
                                 (format!("ospf {p}"), if x == "IA" { ", type inter area" } else if x == "E2" { ", type extern 2" } else { ", type intra area" })
@@ -505,6 +508,7 @@ impl Lab {
                 "sh-route-s" => r.code == 'S',
                 "sh-route-c" => matches!(r.code, 'C' | 'L'),
                 "sh-route-o" => r.code == 'O',
+                "sh-route-b" => r.code == 'B',
                 _ => true,
             })
             .collect();
@@ -537,7 +541,7 @@ impl Lab {
                     (_, Some(o), 'C' | 'L') => format!("is directly connected, {o}"),
                     (None, Some(o), _) => format!("is directly connected, {o}"),
                     (Some(v), Some(o), _) => format!("[{}/{}] via {v}, {o}", r.distance, r.metric),
-                    (Some(v), None, _) => format!("[{}/0] via {v}", r.distance),
+                    (Some(v), None, _) => format!("[{}/{}] via {v}", r.distance, r.metric),
                     _ => String::new(),
                 };
                 if before == Some((r.net, r.code)) {
@@ -553,6 +557,12 @@ impl Lab {
 
 /// Words explained by `?`. The longest matching end of the command line wins.
 static HELP: &[(&str, &str)] = &[
+    ("bgp", "Border Gateway Protocol: networks of different owners tell each other what they reach"), ("router bgp <1-4294967295>", "The number of your own AS"), ("<1-4294967295>", "A number"), ("log-neighbor-changes", "Say when a neighbour comes or goes"),
+    ("neighbor", "A router this one talks BGP with"), ("remote-as", "The number of the AS it belongs to"), ("activate", "Tell it routes"), ("ebgp-multihop", "It may be several routers away"), ("update-source", "Speak from the address of this interface"),
+    ("next-hop-self", "Tell it to send everything to this router"), ("weight", "Ways over this neighbour are preferred, the highest wins"), ("<0-65535>", "A number"), ("default-originate", "Give it a default route"), ("neighbor A.B.C.D shutdown", "Do not talk to it for now"),
+    ("network A.B.C.D mask", "Mask of the network"), ("redistribute ospf", "Tell what OSPF knows"), ("summary", "Neighbours and how many networks they told"),
+    ("vrrp", "Several routers share one gateway address"), ("standby", "Several routers share one gateway address (HSRP)"), ("<0-255>", "A number"), ("vrrp <1-255> priority", "The highest priority becomes the gateway"), ("priority-level", "The highest priority becomes the gateway"),
+    ("standby priority", "The highest priority becomes the gateway"), ("preempt", "Take the place back after a failure"), ("vrrp <1-255> ip", "The address the computers know"), ("standby ip", "The address the computers know"), ("ipv4", "The address the computers know"), ("standby version", "Version of the messages"), ("<1-2>", "1 or 2"), ("<1-254>", "The highest wins"),
     ("spanning-tree", "Spanning tree: no loops between switches"), ("mode pvst", "One tree per VLAN"), ("rapid-pvst", "One tree per VLAN, faster"),
     ("mst", "Several VLANs share a tree"), ("spanning-tree mode", "Which spanning tree protocol"), ("extend", "The VLAN number is part of the bridge ID"),
     ("system-id", "The VLAN number is part of the bridge ID"), ("spanning-tree vlan", "The tree of a VLAN"), ("priority", "The lowest priority wins"),

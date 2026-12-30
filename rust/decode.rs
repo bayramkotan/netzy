@@ -420,14 +420,38 @@ impl Reader<'_> {
             self.f("timers", "Hold Time", a + 22, 2, format!("{} s", n16(&b[22..])));
             self.f("ospf.router", "BGP Identifier", a + 24, 4, ip(&b[24..]));
         } else if b[18] == 2 {
-            let n = n16(&b[21..]) as usize;
-            self.f("bgp.path", "AS_PATH", a + 27, 7, n16(&b[32..]).to_string());
-            self.f("bgp.next", "NEXT_HOP", a + 34, 7, ip(&b[37..]));
-            let mut at = 23 + n;
+            if b.len() < 23 {
+                return;
+            }
+            let gone = 21 + n16(&b[19..]) as usize;
+            if b.len() < gone + 2 {
+                return;
+            }
+            let stop = (gone + 2 + n16(&b[gone..]) as usize).min(b.len());
+            let mut at = gone + 2;
+            // Flags, type, length (one byte or two), value.
+            while at + 3 < stop {
+                let wide = b[at] & 0x10 != 0;
+                let head = if wide { 4 } else { 3 };
+                if at + head > stop {
+                    break;
+                }
+                let len = if wide { n16(&b[at + 2..]) as usize } else { b[at + 2] as usize };
+                let Some(v) = b.get(at + head..at + head + len).filter(|_| at + head + len <= stop) else { break };
+                if b[at + 1] == 2 {
+                    let way: Vec<String> = if v.len() < 2 { vec![] } else { v[2..].chunks_exact(2).take(v[1] as usize).map(|x| n16(x).to_string()).collect() };
+                    self.f("bgp.path", "AS_PATH", a + at, head + len, if way.is_empty() { "-".into() } else { way.join(" ") });
+                } else if b[at + 1] == 3 && len == 4 {
+                    self.f("bgp.next", "NEXT_HOP", a + at, head + len, ip(v));
+                }
+                at += head + len;
+            }
+            at = stop;
             while at < b.len() {
                 let k = (b[at] as usize).div_ceil(8);
+                let Some(v) = b.get(at + 1..at + 1 + k).filter(|v| v.len() <= 4) else { break };
                 let mut x = [0; 4];
-                x[..k].copy_from_slice(&b[at + 1..at + 1 + k]);
+                x[..k].copy_from_slice(v);
                 self.f("bgp.nets", "Network Layer Reachability", a + at, 1 + k, format!("{}/{}", ip(&x), b[at]));
                 at += 1 + k;
             }

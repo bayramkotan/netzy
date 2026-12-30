@@ -113,33 +113,40 @@ impl Lab {
     }
 
     pub fn talk_vrrp(&mut self, only: Option<usize>) {
-        let Some((a, b, net)) = self.twins(only) else { return };
+        // A real group first, or two routers that could be one.
+        let real = self.gates().iter().find_map(|(k, s)| {
+            let (first, next) = (s.first?, s.next?);
+            let port = |x: (usize, Ip)| self.devices[x.0].ifaces.iter().position(|f| f.ips.iter().any(|n| n.ip == x.1)).map(|i| (x.0, i));
+            let prio = |e: (usize, usize)| self.gates().get(&(e.0, e.1, k.2)).map(|s| s.prio).unwrap_or(100);
+            let (a, b) = (port(first)?, port(next)?);
+            (!s.hsrp && only.is_none_or(|o| o == a.0 || o == b.0)).then(|| (a, b, s.ip, prio(a), prio(b), k.2))
+        });
+        let Some((a, b, shared, high, low, group_id)) = real.or_else(|| self.twins(only).map(|(a, b, net)| (a, b, Ip::from(u32::from(net.broadcast()) - 1), 120, 100, 1))) else { return };
         self.hold();
-        let shared = Ip::from(u32::from(net.broadcast()) - 1);
         let group = Mac(0x0100_5e00_0012);
         let say = |l: &mut Lab, (d, i): (usize, usize), prio: u8, text: String| {
-            let mut m = [&[0x21, 1, prio, 1, 0, 1, 0, 0][..], &shared.octets(), &[0; 8]].concat();
+            let mut m = [&[0x21, group_id, prio, 1, 0, 1, 0, 0][..], &shared.octets(), &[0; 8]].concat();
             let sum = checksum(&m);
             m[6..8].copy_from_slice(&sum.to_be_bytes());
             l.tell(d, i, group, "vrrp", text, m);
         };
         self.part(a.0, "Choosing who is the gateway");
-        say(self, b, 100, format!("I am the gateway {shared}, priority 100"));
-        say(self, a, 120, format!("I am the gateway {shared}, priority 120"));
+        say(self, b, low, format!("I am the gateway {shared}, priority {low}"));
+        say(self, a, high, format!("I am the gateway {shared}, priority {high}"));
         self.log(b.0, Some(b.1), "vrrp", "hears a higher priority and steps back".into(), None);
         for _ in 0..2 {
             self.advance(1_000_000);
-            say(self, a, 120, format!("I am the gateway {shared}, priority 120"));
+            say(self, a, high, format!("I am the gateway {shared}, priority {high}"));
         }
         self.part(b.0, "The first falls silent, the other takes over");
         self.advance(3_600_000);
         self.log(b.0, Some(b.1), "vrrp", "has heard nothing for three seconds".into(), None);
-        say(self, b, 100, format!("I am the gateway {shared}, priority 100"));
+        say(self, b, low, format!("I am the gateway {shared}, priority {low}"));
         // Everybody shall send to the new one from now on.
-        self.l2_out(b.0, b.1, Mac::BROADCAST, Payload::Arp(Arp { request: true, smac: Mac(0x0000_5e00_0101), sip: shared, tip: shared }));
+        self.l2_out(b.0, b.1, Mac::BROADCAST, Payload::Arp(Arp { request: true, smac: crate::gate::shared_mac(false, group_id), sip: shared, tip: shared }));
         self.settle();
         self.part(a.0, "The first is back and takes its place again");
-        say(self, a, 120, format!("I am the gateway {shared}, priority 120"));
+        say(self, a, high, format!("I am the gateway {shared}, priority {high}"));
         self.release();
     }
 
@@ -282,6 +289,11 @@ let planned: Vec<(String, String)> = if self.plan.is_null() { vec![] } else { se
             let server = all.iter().copied().find(|&d| self.devices[d].role == "server");
             let routers: Vec<usize> = all.iter().copied().filter(|&d| self.devices[d].routes_packets() && self.devices[d].kind != Kind::Host).collect();
             match (proto, server) {
+                ("bgp", _) if self.bgp().talks.values().flatten().any(|t| t.why.is_none()) => {
+                    let st = self.bgp();
+                    let found = st.talks.iter().find_map(|(d, l)| l.iter().find(|t| t.why.is_none() && t.external).or(l.iter().find(|t| t.why.is_none())).map(|t| (*d, t.peer)));
+                    return found.map(|(d, ip)| (name(d), ip.to_string()));
+                }
                 ("bgp" | "ipsec" | "wireguard", _) => {
                     // The two ends of a line between routers.
                     for l in &self.links {
@@ -332,6 +344,7 @@ pub fn sample(proto: &str) -> &'static str {
         "stp" | "lacp" => "loop",
         "ospf" => "ospf",
         "vrrp" => "two-gateways",
+        "bgp" => "bgp",
         "dhcp" | "wifi" | "ipv6" | "radius" | "sip" | "imap" | "smtp" | "ftp" | "http" | "https" | "dns" => "company",
         _ => "two-routers",
     }

@@ -207,7 +207,7 @@ fn cisco_messages() {
     assert_eq!(r["prompt"], "R1#");
     assert_eq!(x(&mut e, "c")["error"], "ambiguous");
     assert_eq!(x(&mut e, "show ip")["error"], "incomplete");
-    assert_eq!(x(&mut e, "show ip bgp")["error"], "unsupported");
+    assert_eq!(x(&mut e, "show ip eigrp neighbors")["error"], "unsupported");
     assert_eq!(x(&mut e, "show vlan brief")["error"], "invalid", "a router has no VLAN table");
     assert_eq!(x(&mut e, "conf t")["prompt"], "R1(config)#");
     let r = x(&mut e, "interface gi 0/0");
@@ -225,8 +225,9 @@ fn cisco_messages() {
     assert_eq!(x(&mut e, "router ospf 1")["prompt"], "R1(config-router)#");
     assert_eq!(x(&mut e, "network 10.0.0.0 0.0.0.255 area 0")["error"], Value::Null);
     assert_eq!(x(&mut e, "area 0 authentication")["error"], "unsupported");
-    assert_eq!(x(&mut e, "router bgp 65000")["prompt"], "Core(config-router)#".replace("Core", "R1"));
-    assert_eq!(x(&mut e, "neighbor 10.0.0.2 remote-as 65001")["error"], "unsupported");
+    assert_eq!(x(&mut e, "router bgp 65000")["prompt"], "R1(config-router)#");
+    assert_eq!(x(&mut e, "neighbor 10.0.0.2 remote-as 65001")["error"], Value::Null);
+    assert_eq!(x(&mut e, "neighbor 10.0.0.2 route-reflector-client")["error"], "unsupported");
     assert_eq!(x(&mut e, "hostname Core")["prompt"], "Core(config)#");
     let r = x(&mut e, "end");
     assert_eq!(r["log"], json!(["%SYS-5-CONFIG_I: Configured from console by console"]));
@@ -243,7 +244,7 @@ fn pasted_configuration_never_lands_in_the_wrong_place() {
     let text = "Building configuration...\n\nversion 15.1\nhostname R9\n!\ninterface GigabitEthernet0/0\n ip address 1.1.1.1 255.255.255.0\n!\ninterface Serial0/0/0\n ip address 2.2.2.2 255.0.0.0\n!\nrouter bgp 1\n network 1.1.1.0\n neighbor 1.1.1.2 remote-as 2\n!\nline con 0\n password x\n login\n!\nip route 0.0.0.0 0.0.0.0 1.1.1.2\nend\n";
     let r = call(&mut e, json!({"op": "configure", "device": "R1", "text": text, "replace": true}));
     let lines: Vec<u64> = r["problems"].as_array().unwrap().iter().map(|p| p["line"].as_u64().unwrap()).collect();
-    assert_eq!(lines, [9, 10, 12, 13, 14, 16, 17, 18]);
+    assert_eq!(lines, [9, 10, 16, 17, 18]);
     let c = call(&mut e, json!({"op": "config", "device": "R1", "compact": true}));
     let c = c.as_str().unwrap();
     assert!(c.contains("1.1.1.1") && !c.contains("2.2.2.2") && c.contains("ip route 0.0.0.0"), "{c}");
@@ -271,7 +272,7 @@ fn ios_commands(vendor: &str) {
             let line = line.join(" ");
             let into: &[&str] = match c["mode"].as_str().unwrap() {
                 "user" => &["exit"], "privileged" => &["enable"], "config" => &["enable", "conf t"],
-                "interface" => &["enable", "conf t", &into_port], "router" => &["enable", "conf t", "ip routing", "router ospf 1"], "access list" if vendor == "aruba" => &["conf t", "access-list ip T"], "access list" if vendor == "arista" => &["enable", "conf t", "ip access-list T"], "access list" => &["enable", "conf t", "ip access-list extended T"], "route map" => &["enable", "conf t", "route-map M permit 10"], "dhcp pool" if vendor == "arista" => &["enable", "conf t", "dhcp server", "subnet 10.1.0.0/16"], "dhcp pool" if vendor == "aruba" => &["conf t", "dhcp-server vrf default", "pool P"], "dhcp pool" => &["enable", "conf t", "ip dhcp pool P"], _ => &["enable", "conf t", "vlan 9"],
+                "interface" => &["enable", "conf t", &into_port], "router" => &["enable", "conf t", "ip routing", "router ospf 1"], "bgp" => &["enable", "conf t", "ip routing", "router bgp 1"], "access list" if vendor == "aruba" => &["conf t", "access-list ip T"], "access list" if vendor == "arista" => &["enable", "conf t", "ip access-list T"], "access list" => &["enable", "conf t", "ip access-list extended T"], "route map" => &["enable", "conf t", "route-map M permit 10"], "dhcp pool" if vendor == "arista" => &["enable", "conf t", "dhcp server", "subnet 10.1.0.0/16"], "dhcp pool" if vendor == "aruba" => &["conf t", "dhcp-server vrf default", "pool P"], "dhcp pool" => &["enable", "conf t", "ip dhcp pool P"], _ => &["enable", "conf t", "vlan 9"],
             };
             let id = format!("s{line}{}", c["mode"]);
             for l in into {
@@ -303,7 +304,7 @@ fn ios_commands(vendor: &str) {
 fn wrong_requests_are_answered() {
     let mut e = Engine::default();
     for q in [json!(null), json!({"op": "fly"}), json!({"op": "add", "kind": "toaster", "name": "T"}), json!({"op": "add", "kind": "host", "name": "a b"}),
-        json!({"op": "exec", "device": "R1", "command": "x"}), json!({"op": "load", "lab": {"netzy": 8}}), json!({"op": "load", "lab": 5}), json!({"op": "new", "template": "x"})] {
+        json!({"op": "exec", "device": "R1", "command": "x"}), json!({"op": "load", "lab": {"netzy": 9}}), json!({"op": "load", "lab": 5}), json!({"op": "new", "template": "x"})] {
         assert_eq!(e.call(&q)["ok"], false, "{q}");
     }
     assert!(e.call_text("{").contains("not JSON"));
@@ -347,7 +348,9 @@ fn a_network_works_with_devices_of_another_vendor() {
         let was: std::collections::BTreeMap<String, String> = e.state()["devices"].as_array().unwrap().iter().filter(|d| d["kind"] != "host").map(|d| (d["name"].as_str().unwrap().into(), d["vendor"].as_str().unwrap().into())).collect();
         let mut n = 0;
         // Without spanning tree a ring ends as a storm, on the real device as well.
-        for (d, to) in all.iter().filter(|x| t.0 != "loop" || x.1 != "nokia") {
+        for (d, to) in all.iter().filter(|x| t.0 != "loop" || x.1 != "nokia")
+            // Shared gateways and BGP are simulated for four vendors; the others say what they leave out.
+            .filter(|x| !["two-gateways", "bgp"].contains(&t.0) || !["juniper", "nokia", "mikrotik", "aruba"].contains(&x.1.as_str())) {
             call(&mut e, json!({"op": "vendor", "device": d, "to": was[d]}));
             let old = call(&mut e, json!({"op": "config", "device": d}));
             let notes = call(&mut e, json!({"op": "vendor", "device": d, "to": to})).to_string();
@@ -397,7 +400,7 @@ fn vrp_commands(vendor: &str, kinds: [(&str, &str); 3]) {
             }).collect();
             let line = line.join(" ");
             let into: &[&str] = match mode {
-                "user" => &[], "system" => &["system-view"], "interface" => &["sys", if kind == "router" { &sub } else { &main }], "ospf" => &["sys", "ospf 1"], "ospf area" => &["sys", "ospf 1", "area 0"], "access list" => &["sys", "acl 3000"], "address pool" => &["sys", if vendor == "comware" { "dhcp server ip-pool P" } else { "ip pool P" }], _ => &["sys", "vlan 9"],
+                "user" => &[], "system" => &["system-view"], "interface" => &["sys", if kind == "router" { &sub } else { &main }], "ospf" => &["sys", "ospf 1"], "ospf area" => &["sys", "ospf 1", "area 0"], "access list" => &["sys", "acl 3000"], "bgp" => &["sys", "bgp 1"], "address pool" => &["sys", if vendor == "comware" { "dhcp server ip-pool P" } else { "ip pool P" }], _ => &["sys", "vlan 9"],
             };
             let id = format!("s{line}{mode}");
             for l in into {
@@ -489,12 +492,12 @@ fn huawei_messages() {
     for (line, want) in [
         ("displai version", "   ^\nError: Unrecognized command found at '^' position."),
         ("display ip", "Error: Incomplete command found at '^' position."),
-        ("display bgp peer", "netzy does not simulate this command yet"),
+        ("display bgp peer", "BGP is not running"),
         ("system-view", "Enter system view, return user view with Ctrl+Z."),
         ("ip address 1.1.1.1 24", "Error"),
         ("ip route-static 10.0.0.0 40 1.1.1.1", "Error: Wrong parameter found at '^' position."),
         ("interface g0/0/9", "Error: Wrong parameter found at '^' position."),
-        ("bgp 1", "netzy does not simulate this command yet"),
+        ("bgp 0", "Error: Wrong parameter found at '^' position."),
         ("interface g0/0/0", ""),
         ("ip address 10.0.0.0 24", "Error: The specified IP address is invalid."),
     ] {

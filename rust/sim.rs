@@ -20,6 +20,8 @@ pub struct Queue {
     pub storm: bool,
     /// The trees of the last run. When they change, switches forget what they learned.
     trees: Vec<(usize, usize, u16, u8)>,
+    /// Who answered for which shared gateway in the last run.
+    pub(crate) gates: BTreeMap<(usize, usize, u8), Ip>,
 }
 
 struct Outstanding {
@@ -155,6 +157,7 @@ impl Lab {
                 self.devices.iter_mut().filter(|d| d.kind.switches()).for_each(|d| d.macs.clear());
             }
         }
+        self.watch_gates();
     }
 
     /// Runs until no frame is under way.
@@ -230,8 +233,13 @@ impl Lab {
     }
 
     pub(crate) fn l2_out(&mut self, d: usize, i: usize, dst: Mac, payload: Payload) {
+        self.l2_as(d, i, self.devices[d].ifaces[i].mac, dst, payload)
+    }
+
+    /// The same with another sender: the shared network card of a group.
+    pub(crate) fn l2_as(&mut self, d: usize, i: usize, src: Mac, dst: Mac, payload: Payload) {
         let f = &self.devices[d].ifaces[i];
-        let mut frame = Frame { src: f.mac, dst, vlan: None, hops: 0, payload };
+        let mut frame = Frame { src, dst, vlan: None, hops: 0, payload };
         match f.kind {
             PortKind::Physical => self.emit(d, i, frame),
             PortKind::Sub { parent } => {
@@ -306,7 +314,7 @@ impl Lab {
         if !self.up(d, l3) {
             return self.log(d, Some(l3), "drop", "the interface is down".into(), Some(&frame));
         }
-        if frame.dst != self.devices[d].ifaces[l3].mac && !frame.dst.is_group() {
+        if frame.dst != self.devices[d].ifaces[l3].mac && !frame.dst.is_group() && !self.wears(d, l3, frame.dst) {
             return self.log(d, Some(i), "drop", format!("addressed to {}, not to this device", frame.dst), Some(&frame));
         }
         self.l3_in(d, l3, frame);
@@ -322,7 +330,7 @@ impl Lab {
                 self.log(d, Some(i), "learn", format!("{} is in VLAN {vlan} behind this port", frame.src), None);
             }
             let svi = self.devices[d].svi(vlan).filter(|&s| self.up(d, s));
-            let mine = frame.dst == self.devices[d].base_mac();
+            let mine = frame.dst == self.devices[d].base_mac() || svi.is_some_and(|s| self.wears(d, s, frame.dst));
             if let Some(s) = svi.filter(|_| mine || frame.dst.is_group()) {
                 self.l3_in(d, s, frame.clone());
             }
@@ -387,9 +395,11 @@ impl Lab {
 
     fn arp_in(&mut self, d: usize, i: usize, a: Arp) {
         let now = self.now;
+        // The shared address of a group has a network card of its own.
+        let shared = self.stands_for(d, a.tip).filter(|x| x.0 == i).map(|x| crate::gate::shared_mac(x.2, x.1));
         let f = &self.devices[d].ifaces[i];
-        let (mac, mine) = (f.mac, f.ips.iter().any(|n| n.ip == a.tip));
-        if f.ips.iter().any(|n| n.ip == a.sip) && a.smac != mac {
+        let (own, mac, mine) = (f.mac, shared.unwrap_or(f.mac), shared.is_some() || f.ips.iter().any(|n| n.ip == a.tip));
+        if f.ips.iter().any(|n| n.ip == a.sip) && a.smac != own && !self.gates().iter().any(|(k, s)| shared_group(k.2, s) == a.smac) {
             self.log(d, Some(i), "conflict", format!("{} is also used by {}", a.sip, a.smac), None);
             return;
         }
@@ -398,6 +408,10 @@ impl Lab {
             if self.devices[d].arp.insert(a.sip, new).is_none_or(|o| o.mac != a.smac) {
                 self.log(d, Some(i), "arp", format!("{} is at {}", a.sip, a.smac), None);
             }
+        }
+        // Whoever takes over a shared address asks for it; the one before keeps quiet.
+        if a.request && a.sip == a.tip && self.shares(a.smac) {
+            return;
         }
         if a.request {
             let proxy = !mine
@@ -408,7 +422,7 @@ impl Lab {
             }
             if mine || proxy {
                 let reply = Arp { request: false, smac: mac, sip: a.tip, tip: a.sip };
-                self.l2_out(d, i, a.smac, Payload::Arp(reply));
+                self.l2_as(d, i, mac, a.smac, Payload::Arp(reply));
             }
             return;
         }
@@ -492,4 +506,8 @@ impl Lab {
             }
         }
     }
+}
+
+fn shared_group(n: u8, s: &crate::gate::Stand) -> Mac {
+    crate::gate::shared_mac(s.hsrp, n)
 }

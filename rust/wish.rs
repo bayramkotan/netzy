@@ -70,6 +70,21 @@ impl Lab {
                 if dev.vendor == Vendor::Arista && l.contains("spanning-tree vlan 1-4094 ") {
                     return l.replace("vlan 1-4094 ", "");
                 }
+                if dev.vendor == Vendor::Arista {
+                    let k = usize::from(w.first() == Some(&"no"));
+                    match w.get(k..).unwrap_or(&[]) {
+                        ["vrrp", _, "ip", ..] => return l.replacen(" ip", " ipv4", 1),
+                        ["vrrp", _, "priority", ..] => return l.replacen(" priority", " priority-level", 1),
+                        ["bgp", "router-id", ..] => return l.replacen("bgp ", "", 1),
+                        ["redistribute", "ospf", _] => return w[..k + 2].join(" "),
+                        ["network", ip, "mask", m] => {
+                            if let (Ok(ip), Some(len)) = (ip.parse(), m.parse().ok().and_then(len_of)) {
+                                return format!("{}network {}", if k > 0 { "no " } else { "" }, Net::new(ip, len));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 if dev.vendor == Vendor::Arista && w.contains(&"redistribute") {
                     return l.replace(" subnets", "");
                 }

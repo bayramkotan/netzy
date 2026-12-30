@@ -22,6 +22,7 @@ nz show                     devices, addresses, cables
 nz trace PC1 PC2            one packet, step by step
 nz live                     the network at work, slowly enough to read along (--step waits for Enter)
 nz new company              internet, firewall, server, printer, and phone and laptop on the Wi-Fi
+nz new bgp                  a company with two providers, each under its own number
 nz protocols                27 protocols that can be watched
 nz talk ospf                what the devices say to each other: ospf, stp or dhcp
 nz talk http PC1 PC2 --packets   a web page as a table of packets; --packet 6 opens one byte by byte
@@ -156,14 +157,16 @@ It asks who is there, which of ten usual ports are open, and, where a device ans
 | DHCP | address pools with exclusions, gateway and name server, relays, and computers that ask (`ip dhcp`); in the words of every vendor. SR Linux has only the relay. Lease times are read and not simulated |
 | NAT | many computers behind the address of an interface (overload, masquerade): Cisco with inside, outside and route-maps for two lines, Arista, Huawei, HPE, Junos (as on SRX) and RouterOS. AOS-CX and SR Linux do not translate, and say so. Static translation and port forwarding are not simulated |
 | Programs | DNS, HTTP, HTTPS (TLS 1.3), SMTP, IMAP, FTP, SIP with voice, SSH, NTP, SNMP, syslog, TFTP, RADIUS and plain TCP from one device to another, as real packets that take the ways of the lab, with its lists and its translation. The device asked plays the server; a server that has the service switched off refuses |
-| To watch only | BGP, IPsec, WireGuard, IPv6, VRRP, LACP and the four messages of a Wi-Fi password: played as real packets between the devices of the lab. They cannot be configured yet, and change no route |
+| BGP | `router bgp`, `bgp`: sessions inside and between AS, several hops, source interface, next-hop-self, weight, default-originate, networks and redistribution; the shortest path wins, and another one takes over when a line fails. A session that does not come up is explained: `R2 is AS 65002, not 65009`. Cisco, Arista, Huawei and HPE |
+| Shared gateway | VRRP, and HSRP on Cisco: priority, preemption, one hardware address for the group; when the first router fails the other takes over and the computers go on. Cisco, Arista, Huawei and HPE |
+| To watch only | IPsec, WireGuard, IPv6, LACP and the four messages of a Wi-Fi password: played as real packets between the devices of the lab. They cannot be configured yet, and change no route |
 | ICMP | ping, traceroute, unreachable, time exceeded |
 | Command language | Cisco IOS: about 185 commands with abbreviations, `?`, Tab, `do`, `no`, `interface range`, output filters (`\| include`) and the messages of the device. `nz commands router` lists them, `--vendor` those of the others. Huawei VRP: about 170 commands with views, `display`, `undo`, `display this` and hybrid ports; `nz add router R1 --vendor huawei`, `nz commands router --vendor huawei`. Arista EOS (about 185) and HPE Comware (about 170) have their own forms: `ip address 10.0.0.1/24`, `port access vlan 10`; their tables look like those of Cisco and Huawei. Aruba AOS-CX (about 140) has its own commands and tables |
 | A draft first | Juniper Junos and Nokia SR Linux change a draft: `set`, `delete`, `edit`, `show \| compare`, `commit check`, `commit confirmed`, `rollback 1`; `enter candidate`, `diff`, `commit now`, `save startup`. A mistake stops the commit and says where it is. Configurations are read as `set` lines or as blocks |
 | Menus | MikroTik RouterOS 7: `/ip address add`, `set [find interface=ether1]`, `remove`, `print`, `/export`. Bridges with VLAN filtering, VLAN interfaces, routes, OSPF; every change works at once and is kept |
 | Between vendors | `nz convert FILE` translates a configuration and lists every line it could not carry over. `nz vendor R1 huawei` exchanges a device in the lab; cables and configuration stay |
 
-A command that exists on real devices but not here says so (`% netzy does not simulate this command yet.`) instead of pretending. Spanning tree and OSPF are always in the state they settle in, and convergence takes no time. Their messages can be watched and recorded: `nz talk ospf` tells the way from the first hello to the full neighbour, with real hello, database, request, update and acknowledge packets, and `nz talk stp` the election of the root. A loop of switches without spanning tree ends as a reported broadcast storm. Configurable BGP, IS-IS, IPv6, VRRP and LACP are planned on the same engine.
+A command that exists on real devices but not here says so (`% netzy does not simulate this command yet.`) instead of pretending. Spanning tree and OSPF are always in the state they settle in, and convergence takes no time. Their messages can be watched and recorded: `nz talk ospf` tells the way from the first hello to the full neighbour, with real hello, database, request, update and acknowledge packets, and `nz talk stp` the election of the root. A loop of switches without spanning tree ends as a reported broadcast storm. BGP and shared gateways on Juniper, Nokia, MikroTik and Aruba, and configurable IPv6, LACP and IS-IS are planned on the same engine; until then a device exchanged for one of these four says what was left out.
 
 ## Python
 
