@@ -1006,7 +1006,7 @@ impl Lab {
                 t.push(table(&["#", "", "MAC-ADDRESS", "VID", "ON-INTERFACE"], dev.macs.iter().filter(|(_, l)| self.now - l.at < MAC_AGE && up(l.iface)).enumerate().map(|(n, ((v, m), l))| vec![n.to_string(), "D".into(), m.to_string().to_uppercase(), v.to_string(), dev.ifaces[l.iface].name.clone()]).collect()));
             }
             "ip dhcp-server lease" => t.push(table(&["#", "", "ADDRESS", "MAC-ADDRESS", "SERVER", "STATUS"], dev.leases.iter().enumerate().map(|(n, (ip, l))| vec![n.to_string(), "D".into(), ip.to_string(), l.0.to_string().to_uppercase(), l.1.clone(), "bound".into()]).collect())),
-            "ip firewall connection" => t.push(table(&["#", "", "PROTOCOL", "SRC-ADDRESS", "DST-ADDRESS", "REPLY-DST-ADDRESS"], dev.nat_table.iter().enumerate().map(|(n, x)| vec![n.to_string(), "s".into(), if x.udp { "udp" } else { "icmp" }.into(), x.inside.to_string(), x.to.to_string(), x.outside.to_string()]).collect())),
+            "ip firewall connection" => t.push(table(&["#", "", "PROTOCOL", "SRC-ADDRESS", "DST-ADDRESS", "REPLY-DST-ADDRESS"], dev.nat_table.iter().enumerate().map(|(n, x)| vec![n.to_string(), "s".into(), x.l4.into(), x.inside.to_string(), x.to.to_string(), x.outside.to_string()]).collect())),
             "ip pool" | "ip dhcp-server" | "ip dhcp-server network" | "ip dhcp-relay" | "ip firewall nat" | "ip firewall filter" | "routing ospf instance" | "routing ospf area" | "routing ospf interface-template" => {
                 t.push("Flags: X - disabled".into());
                 t.extend(self.ros_items(d, path).iter().enumerate().map(|(n, x)| format!("{n:>2} {} {}", flag(x), x.kv.iter().filter(|x| x.0 != "disabled").map(|(k, v)| format!("{k}={}", quote(v))).collect::<Vec<_>>().join(" "))));

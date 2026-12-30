@@ -17,6 +17,10 @@ pub trait Host {
         Err("this netzy writes only text files".into())
     }
     fn exists(&mut self, path: &str) -> bool;
+    /// Waits. False where nobody can.
+    fn wait(&mut self, _ms: u64) -> bool {
+        false
+    }
     fn print(&mut self, text: &str);
     fn error(&mut self, text: &str);
     fn line(&mut self) -> Option<String>;
@@ -81,14 +85,25 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("link", "A[:PORT] B[:PORT] [--latency MS]", "connect a cable; without a port, the first free one"),
     ("unlink", "A:PORT", "pull a cable"),
     ("power", "NAME on|off", "switch a device on or off"),
+    ("move", "NAME X Y", "put a device to another place on the bench of Netzy Lab"),
+    ("note", "TEXT --at X,Y [--area WxH] [--color N] [--id N]", "write a note on the bench, or lay a coloured area; --id changes one"),
+    ("erase", "ID...", "take notes and areas away; nz show lists them"),
+    ("undo", "", "take the last change of this lab back"),
+    ("redo", "", "and do it again"),
+    ("find", "TEXT", "where a name, an address, a card (MAC) or a VLAN is"),
     ("console", "DEVICE", "sit down at a device: Tab, ? and history work"),
-    ("run", "DEVICE COMMAND...", "run commands on a device; short: nz R1 \"show ip route\""),
+    ("run", "DEVICE[,DEVICE...]|all COMMAND...", "run commands on a device or on many; short: nz R1 \"show ip route\""),
+    ("set", "DEVICE LINE...", "configure a device, in its own words or in Cisco's: all of the lines or none"),
     ("ping", "FROM TO [--count N] [--size N]", "TO is an address or a device"),
-    ("traceroute", "FROM TO", "the routers on the way"),
-    ("trace", "FROM TO [--cold] [--all]", "follow one packet through every device; --cold: before anybody has learned an address"),
-    ("talk", "ospf|stp|dhcp [DEVICE] [--all]", "what the devices say to each other, message by message: hellos, the election of the root, addresses"),
-    ("capture", "FILE FROM TO | FILE ospf|stp|dhcp [DEVICE]", "record a ping or a talk for Wireshark (.pcap)"),
+    ("traceroute", "FROM TO [--udp]", "the routers on the way; a computer asks with ICMP, with --udp like a router"),
+    ("trace", "FROM TO [--cold] [--all] [--packets | --packet N]", "follow one packet through every device; --cold: before anybody has learned an address"),
+    ("live", "[--speed crawl|slow|normal|fast] [--step] [--count N]", "the network at work: one conversation after another, with what happens and why; --step waits for Enter"),
+    ("protocols", "", "everything that can be watched, with layer, port and standard"),
+    ("talk", "PROTOCOL [DEVICE [TO]] [--all] [--packets | --packet N]", "a whole conversation, message by message: ospf, stp, dhcp, or dns, http, ssh ... from one device to another; --packet N opens one packet byte by byte"),
+    ("capture", "FILE FROM TO | FILE PROTOCOL [DEVICE [TO]]", "record a ping or a talk for Wireshark (.pcap)"),
     ("config", "DEVICE [--to V]", "print the configuration, also in the language of another vendor"),
+    ("compare", "X [Y]", "what differs between two devices or files; with one device: what is not saved yet"),
+    ("image", "FILE.svg", "draw the network into a picture"),
     ("vendors", "", "whose devices there are"),
     ("load", "DEVICE FILE [--replace]", "type a configuration file into a device (- reads standard input)"),
     ("export", "[FOLDER]", "write the configuration of every device to a file"),
@@ -132,16 +147,25 @@ struct Args {
     guests: bool,
     two_lines: bool,
     sturdy: bool,
+    at: Option<(f64, f64)>,
+    area: Option<(f64, f64)>,
+    color: Option<u64>,
+    id: Option<u64>,
+    speed: Option<String>,
+    step: bool,
+    udp: bool,
+    packets: bool,
+    packet: Option<u64>,
 }
 
 fn parse(list: &[String]) -> Result<Args, String> {
-    let mut a = Args { words: vec![], json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None, baud: 9600, save: false, yes: false, set: vec![], branch: vec![], guests: false, two_lines: false, sturdy: false };
+    let mut a = Args { words: vec![], json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None, baud: 9600, save: false, yes: false, set: vec![], branch: vec![], guests: false, two_lines: false, sturdy: false, at: None, area: None, color: None, id: None, speed: None, step: false, udp: false, packets: false, packet: None };
     let mut i = 0;
     let mut plain = false;
     while i < list.len() {
         let w = &list[i];
         i += 1;
-        if plain || !w.starts_with('-') || w == "-" {
+        if plain || !w.starts_with('-') || w == "-" || w.parse::<f64>().is_ok() {
             a.words.push(w.clone());
             continue;
         }
@@ -173,6 +197,15 @@ fn parse(list: &[String]) -> Result<Args, String> {
             "--guests" => a.guests = true,
             "--two-lines" => a.two_lines = true,
             "--sturdy" => a.sturdy = true,
+            "--step" => a.step = true,
+            "--udp" => a.udp = true,
+            "--packets" => a.packets = true,
+            "--packet" => a.packet = Some(num(k, value()?)?),
+            "--speed" => a.speed = Some(value()?),
+            "--color" => a.color = Some(num(k, value()?)?),
+            "--id" => a.id = Some(num(k, value()?)?),
+            "--at" => a.at = Some(two(k, &value()?, ',')?),
+            "--area" => a.area = Some(two(k, &value()?, 'x')?),
             "--branch" => a.branch.push(value()?),
             "--set" => {
                 let v = value()?;
@@ -195,6 +228,89 @@ fn parse(list: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
+/// Two numbers as in 120,80 or 300x200.
+fn two(k: &str, v: &str, by: char) -> Result<(f64, f64), String> {
+    v.split_once(by).and_then(|(x, y)| Some((x.trim().parse().ok()?, y.trim().parse().ok()?))).ok_or(format!("{k}: {v} is not written like 120{by}80"))
+}
+
+/// The command line inside a program: what it prints is kept, and files are handed over instead of written.
+struct Inside {
+    text: String,
+    files: Vec<Value>,
+}
+
+impl Host for Inside {
+    fn read(&mut self, _: &str) -> Result<String, String> {
+        Err("files are not in reach from here; type this in a terminal window of your computer".into())
+    }
+    fn write(&mut self, path: &str, text: &str) -> Result<(), String> {
+        self.bytes(path, text.as_bytes())
+    }
+    fn bytes(&mut self, path: &str, b: &[u8]) -> Result<(), String> {
+        self.files.push(json!({"name": path, "base64": crate::chat::base64(b)}));
+        Ok(())
+    }
+    fn exists(&mut self, _: &str) -> bool {
+        false
+    }
+    fn print(&mut self, text: &str) {
+        self.text += text;
+    }
+    fn error(&mut self, text: &str) {
+        self.text += &format!("{text}\n");
+    }
+    fn line(&mut self) -> Option<String> {
+        None
+    }
+    fn tty(&mut self) -> bool {
+        false
+    }
+    fn color(&mut self) -> bool {
+        false
+    }
+    fn columns(&mut self) -> usize {
+        100
+    }
+    fn raw(&mut self, _: bool) {}
+    fn key(&mut self) -> Option<Key> {
+        None
+    }
+}
+
+/// The line as far as Tab can finish it.
+pub fn finish(e: &Engine, line: &str) -> Option<String> {
+    Shell_(e.lab.devices.iter().map(|d| d.name.clone()).collect()).complete(line)
+}
+
+/// One line on the lab a program holds: `text`, `code`, `files` (name, base64) and `open`, a device to sit down at.
+pub fn inside(e: &mut Engine, line: &str) -> Value {
+    let line = line.trim();
+    let line = line.strip_prefix("nz ").or(line.strip_prefix("netzy ")).unwrap_or(if line == "nz" { "" } else { line }).trim();
+    let words = split(line);
+    let outside = ["gui", "update", "shell", "rpc", "terminal", "push", "backup", "ports", "undo", "redo", "live"];
+    let first = words.first().cloned().unwrap_or_default();
+    if outside.contains(&first.as_str()) {
+        return json!({"text": format!("nz {first} belongs into a terminal window of your computer"), "code": 1, "files": [], "open": null});
+    }
+    let sit = match words.as_slice() {
+        [c, d] if c == "console" => e.lab.find(d).ok(),
+        [d] if !COMMANDS.iter().any(|c| c.0 == d) => e.lab.find(d).ok(),
+        _ => None,
+    };
+    if let Some(d) = sit {
+        return json!({"text": "", "code": 0, "files": [], "open": e.lab.devices[d].name});
+    }
+    let mut h = Inside { text: String::new(), files: vec![] };
+    let mut app = App { h: &mut h, file: FILE.into(), e: Some(std::mem::take(e)), saved: String::new(), color: false, inside: true };
+    let r = app.one(line, &words);
+    *e = app.e.take().unwrap_or_default();
+    let code = r.unwrap_or_else(|x| {
+        h.error(&x);
+        1
+    });
+    json!({"text": h.text.trim_end(), "code": code, "files": h.files, "open": null})
+}
+
 struct App<'h> {
     h: &'h mut dyn Host,
     file: String,
@@ -202,6 +318,8 @@ struct App<'h> {
     /// The lab as it is in the file.
     saved: String,
     color: bool,
+    /// In a program, which keeps the lab itself.
+    inside: bool,
 }
 
 pub fn run(list: &[String], h: &mut dyn Host) -> i32 {
@@ -213,7 +331,7 @@ pub fn run(list: &[String], h: &mut dyn Host) -> i32 {
         }
     };
     let color = h.color();
-    let mut app = App { h, file: a.file.clone().unwrap_or(FILE.into()), e: None, saved: String::new(), color };
+    let mut app = App { h, file: a.file.clone().unwrap_or(FILE.into()), e: None, saved: String::new(), color, inside: false };
     let r = app.command(&a, false).and_then(|c| app.save().map(|_| c));
     match r {
         Ok(c) => c,
@@ -259,13 +377,52 @@ impl App<'_> {
     }
 
     fn save(&mut self) -> Result<(), String> {
-        let Some(e) = &self.e else { return Ok(()) };
+        let Some(e) = self.e.as_ref().filter(|_| !self.inside) else { return Ok(()) };
         let t = layout(&e.dump());
         if t != self.saved {
+            if self.h.exists(&self.file) {
+                let old = self.h.read(&self.file)?;
+                if old != t {
+                    let (mut undo, _) = self.past();
+                    undo.push(old);
+                    self.keep_past(undo, vec![])?;
+                }
+            }
             self.h.write(&self.file, &t)?;
             self.saved = t;
         }
         Ok(())
+    }
+
+    /// Earlier states of the lab file, and the ones taken back.
+    fn past(&mut self) -> (Vec<String>, Vec<String>) {
+        let file = format!("{}.undo", self.file);
+        let v: Value = if self.h.exists(&file) { self.h.read(&file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() } else { json!(null) };
+        let list = |k: &str| v[k].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
+        (list("undo"), list("redo"))
+    }
+
+    fn keep_past(&mut self, mut undo: Vec<String>, redo: Vec<String>) -> Result<(), String> {
+        let n = undo.len();
+        undo.drain(..n.saturating_sub(30));
+        self.h.write(&format!("{}.undo", self.file), &json!({"undo": undo, "redo": redo}).to_string())
+    }
+
+    /// One line of the shell: a command, or a device with what to say to it.
+    fn one(&mut self, line: &str, words: &[String]) -> Out {
+        // Device commands may contain anything that looks like an option.
+        let device = self.lab()?.lab.find(words.first().map(String::as_str).unwrap_or("")).ok().filter(|_| words.len() > 1);
+        match device {
+            Some(d) if !COMMANDS.iter().any(|c| c.0 == words[0]) => {
+                let rest = line.trim_start().trim_start_matches("nz ").trim_start()[words[0].len()..].trim();
+                if rest.starts_with(['"', '\'']) {
+                    let l: Vec<&str> = words[1..].iter().map(String::as_str).collect();
+                    return self.run(d, &l, false);
+                }
+                self.run(d, &[rest], false)
+            }
+            _ => parse(words).and_then(|a| self.command(&a, true)),
+        }
     }
 
     fn call(&mut self, q: Value) -> Result<Value, String> {
@@ -619,8 +776,8 @@ impl App<'_> {
                 }
             }
             ("add", [kind, names @ ..]) if !names.is_empty() => {
-                for n in names {
-                    self.call(json!({"op": "add", "kind": kind, "name": n, "ports": a.ports, "vendor": a.vendor}))?;
+                for (i, n) in names.iter().enumerate() {
+                    self.call(json!({"op": "add", "kind": kind, "name": n, "ports": a.ports, "vendor": a.vendor, "x": a.at.map(|p| p.0 + i as f64 * 160.0), "y": a.at.map(|p| p.1)}))?;
                 }
             }
             ("vendor", [d, to]) => {
@@ -688,9 +845,142 @@ impl App<'_> {
                 return self.console(d);
             }
             ("run", [d, lines @ ..]) if !lines.is_empty() => {
-                let d = self.lab()?.lab.find(d)?;
-                return self.run(d, lines, a.json);
+                let l = &self.lab()?.lab;
+                let many: Vec<usize> = match *d {
+                    "all" if l.find(d).is_err() => (0..l.devices.len()).filter(|&i| l.devices[i].kind != Kind::Host && l.devices[i].on).collect(),
+                    _ => d.split(',').map(|n| l.find(n.trim())).collect::<Result<_, _>>()?,
+                };
+                let mut code = 0;
+                for d in &many {
+                    if many.len() > 1 && !a.json {
+                        let t = format!("--- {} ---", self.lab()?.lab.devices[*d].name);
+                        let t = self.paint("1", &t);
+                        self.say(&t);
+                    }
+                    code |= self.run(*d, lines, a.json)?;
+                }
+                return Ok(code);
             }
+            ("set", [d, lines @ ..]) if !lines.is_empty() => return self.set(d, lines, a.json),
+            ("move", [d, x, y]) => {
+                let n = |t: &str| t.parse::<f64>().map_err(|_| format!("{t} is not a number"));
+                self.call(json!({"op": "move", "device": d, "x": n(x)?, "y": n(y)?}))?;
+            }
+            ("note", [text]) => {
+                let mut items = self.lab()?.lab.drawings.clone();
+                let text = text.replace("\\n", "\n");
+                let old = a.id.and_then(|id| items.iter().position(|x| x["id"] == id));
+                if a.id.is_some() && old.is_none() {
+                    return Err(format!("there is no note {}", a.id.unwrap()));
+                }
+                let mut x = old.map(|i| items[i].clone()).unwrap_or(json!({"id": items.iter().filter_map(|x| x["id"].as_u64()).max().unwrap_or(0) + 1, "kind": "note", "x": 0, "y": 0, "color": 0}));
+                x["text"] = json!(text);
+                if let Some((px, py)) = a.at {
+                    x["x"] = json!(px.round() as i64);
+                    x["y"] = json!(py.round() as i64);
+                }
+                if let Some((w, h)) = a.area {
+                    x["kind"] = json!("area");
+                    x["w"] = json!(w.round() as i64);
+                    x["h"] = json!(h.round() as i64);
+                }
+                if let Some(c) = a.color {
+                    x["color"] = json!(c);
+                }
+                result = x.clone();
+                match old {
+                    Some(i) => items[i] = x,
+                    None => items.push(x),
+                }
+                self.call(json!({"op": "draw", "items": items}))?;
+            }
+            ("erase", ids) if !ids.is_empty() => {
+                let mut items = self.lab()?.lab.drawings.clone();
+                for id in ids {
+                    let i = items.iter().position(|x| x["id"].to_string() == **id).ok_or(format!("there is no note {id}"))?;
+                    items.remove(i);
+                }
+                self.call(json!({"op": "draw", "items": items}))?;
+            }
+            ("undo" | "redo", []) => {
+                self.lab()?;
+                let now = self.saved.clone();
+                let (mut undo, mut redo) = self.past();
+                let (from, to) = if name == "undo" { (&mut undo, &mut redo) } else { (&mut redo, &mut undo) };
+                let back = from.pop().ok_or(format!("there is nothing to {name}"))?;
+                to.push(now);
+                self.h.write(&self.file, &back)?;
+                self.keep_past(undo, redo)?;
+                self.e = None;
+                if !a.json {
+                    let n = self.lab()?.lab.devices.len();
+                    self.say(&format!("{} is as it was, with {n} devices", self.file));
+                }
+            }
+            ("find", [t]) => {
+                let t = t.to_lowercase();
+                let s = self.call(json!({"op": "state"}))?;
+                let mut rows = vec![];
+                let has = |v: &Value| v.as_str().is_some_and(|x| x.to_lowercase().contains(&t));
+                for d in s["devices"].as_array().into_iter().flatten() {
+                    let me = d["name"].as_str().unwrap_or("").to_string();
+                    let mut hit = |place: &str, what: &str| rows.push(vec![me.clone(), place.to_string(), what.to_string()]);
+                    if has(&d["name"]) {
+                        hit("", d["kind"].as_str().unwrap_or(""));
+                    }
+                    for f in d["interfaces"].as_array().into_iter().flatten() {
+                        let port = f["short"].as_str().unwrap_or("");
+                        for x in f["addresses"].as_array().into_iter().flatten().chain([&f["mac"], &f["description"]]).filter(|x| has(x)) {
+                            hit(port, x.as_str().unwrap_or(""));
+                        }
+                    }
+                    for v in d["vlans"].as_array().into_iter().flatten().filter(|v| has(&v["name"]) || v["id"].to_string() == t || format!("vlan {}", v["id"]) == t) {
+                        hit("", &format!("VLAN {} {}", v["id"], v["name"].as_str().unwrap_or("")));
+                    }
+                }
+                if !a.json {
+                    if rows.is_empty() {
+                        self.say("nowhere");
+                        return Ok(1);
+                    }
+                    self.table(&["DEVICE", "PORT", "FOUND"], &rows);
+                }
+                result = json!(rows.iter().map(|r| json!({"device": r[0], "port": r[1], "found": r[2]})).collect::<Vec<_>>());
+            }
+            ("compare", [x, rest @ ..]) if rest.len() < 2 => {
+                let (old, new) = match rest.first() {
+                    Some(y) => (self.config_of(x)?, self.config_of(y)?),
+                    None => {
+                        let d = self.lab()?.lab.find(x)?;
+                        let kept = self.lab()?.lab.devices[d].startup.clone().unwrap_or_default().join("\n");
+                        (kept, self.config_of(x)?)
+                    }
+                };
+                let (gone, came) = console::compare(&old, &new);
+                result = json!({"gone": gone, "new": came});
+                if !a.json {
+                    for (sign, color, list) in [("-", "31", &gone), ("+", "32", &came)] {
+                        for l in list {
+                            let l = self.paint(color, &format!("{sign} {l}"));
+                            self.say(&l);
+                        }
+                    }
+                    if gone.is_empty() && came.is_empty() {
+                        self.say("no difference");
+                    }
+                }
+            }
+            ("image", [file]) => {
+                if !file.to_lowercase().ends_with(".svg") {
+                    return Err("the picture is an SVG: nz image network.svg".into());
+                }
+                let s = self.call(json!({"op": "state"}))?;
+                self.h.write(file, &picture(&s))?;
+                if !a.json {
+                    self.say(&format!("the network is drawn in {file}"));
+                }
+            }
+            ("live", []) => return self.live(a),
             ("ping", [x, y]) => {
                 let mut q = json!({"op": "ping", "from": x, "to": y, "count": a.count.unwrap_or(5)});
                 if let Some(s) = a.size {
@@ -706,7 +996,7 @@ impl App<'_> {
                 return Ok((good == 0) as i32);
             }
             ("traceroute", [x, y]) => {
-                result = self.call(json!({"op": "traceroute", "from": x, "to": y}))?;
+                result = self.call(json!({"op": "traceroute", "from": x, "to": y, "udp": a.udp}))?;
                 let end = result["reached"] == true;
                 if a.json {
                     self.json(&result);
@@ -725,6 +1015,9 @@ impl App<'_> {
                     }
                 }
                 result = self.call(json!({"op": "ping", "from": x, "to": y, "count": 1, "trace": true}))?;
+                if (a.packets || a.packet.is_some()) && !a.json {
+                    return self.packets(&result, a.packet);
+                }
                 let good = result["received"] == 1;
                 if a.json {
                     self.json(&result);
@@ -733,24 +1026,37 @@ impl App<'_> {
                 }
                 return Ok(!good as i32);
             }
-            ("talk", [p, rest @ ..]) if rest.len() < 2 => {
-                result = self.call(json!({"op": "talk", "protocol": p, "device": rest.first()}))?;
+            ("protocols", []) => {
+                result = self.call(json!({"op": "protocols"})).or_else(|_| Ok::<Value, String>(Engine::default().call(&json!({"op": "protocols"}))["result"].clone()))?;
+                if !a.json {
+                    let t = |v: &Value| v.as_str().unwrap_or("").to_string();
+                    let rows: Vec<Vec<String>> = result.as_array().into_iter().flatten().map(|p| vec![t(&p["name"]), p["layer"].to_string(), t(&p["over"]), t(&p["port"]), t(&p["title"]), t(&p["rfc"])]).collect();
+                    self.table(&["NAME", "LAYER", "OVER", "PORT", "PROTOCOL", "STANDARD"], &rows);
+                    self.say("\nnz talk http PC1 PC2 --packets");
+                }
+            }
+            ("talk", [p, rest @ ..]) if rest.len() < 3 => {
+                result = self.call(json!({"op": "talk", "protocol": p, "device": rest.first(), "to": rest.get(1)}))?;
+                if (a.packets || a.packet.is_some()) && !a.json {
+                    return self.packets(&result, a.packet);
+                }
                 if a.json {
                     self.json(&result);
                 } else if result["events"].as_array().is_none_or(|e| e.is_empty()) {
                     self.say(match *p {
                         "ospf" => "No device speaks OSPF here.",
                         "stp" => "No switch speaks spanning tree here.",
-                        _ => "No computer asks for its address here (ip dhcp).",
+                        "dhcp" => "No computer asks for its address here (ip dhcp).",
+                        _ => "Nothing was sent.",
                     });
                     return Ok(1);
                 } else {
                     self.events(&result, a.all || *p == "stp");
                 }
             }
-            ("capture", [file, what @ ..]) if (1..=2).contains(&what.len()) => {
-                let talks = ["ospf", "stp", "dhcp"].contains(&what[0]);
-                let r = if talks { self.call(json!({"op": "talk", "protocol": what[0], "device": what.get(1)}))? } else {
+            ("capture", [file, what @ ..]) if (1..=3).contains(&what.len()) => {
+                let talks = ["ospf", "stp", "dhcp"].contains(&what[0]) || crate::apps::is_app(what[0]);
+                let r = if talks { self.call(json!({"op": "talk", "protocol": what[0], "device": what.get(1), "to": what.get(2)}))? } else {
                     let [x, y] = what else { return Err("say from where to where: nz capture ping.pcap PC1 PC2".into()) };
                     self.call(json!({"op": "ping", "from": x, "to": y, "count": a.count.unwrap_or(5), "trace": true}))?
                 };
@@ -935,6 +1241,11 @@ impl App<'_> {
             self.say("");
             self.table(&["CABLE FROM", "TO", "STATE", "DELAY"], &rows);
         }
+        let rows: Vec<Vec<String>> = list("drawings").iter().map(|x| vec![x["id"].to_string(), x["kind"].as_str().unwrap_or("").into(), x["text"].as_str().unwrap_or("").lines().next().unwrap_or("").into()]).collect();
+        if !rows.is_empty() {
+            self.say("");
+            self.table(&["ID", "KIND", "TEXT"], &rows);
+        }
     }
 
     fn detail(&mut self, d: &Value) {
@@ -1053,12 +1364,55 @@ impl App<'_> {
                 "ospf" | "stp" | "dhcp" => "33",
                 "learn" | "arp" => "2",
                 "deliver" => "32",
+                "phase" => "1",
+                "again" => "33",
                 _ => "36",
             };
             let at = ms(e["time_us"].as_u64().unwrap_or(0) - start);
             let k = self.paint(color, &format!("{k:<8}"));
             self.say(&format!("{at:>8} ms  {dev:<10} {port:<11} {k} {proto}{text}{vlan}"));
         }
+    }
+
+    /// The frames as a table, or one of them byte by byte.
+    fn packets(&mut self, r: &Value, one: Option<u64>) -> Out {
+        let sent: Vec<Value> = r["events"].as_array().into_iter().flatten().filter(|e| e["kind"] == "send").cloned().collect();
+        let start = sent.first().and_then(|e| e["time_us"].as_u64()).unwrap_or(0);
+        let t = |v: &Value| v.as_str().unwrap_or("").to_string();
+        let Some(n) = one else {
+            let rows: Vec<Vec<String>> = sent
+                .iter()
+                .enumerate()
+                .map(|(i, e)| {
+                    let f = &e["frame"];
+                    vec![(i + 1).to_string(), ms(e["time_us"].as_u64().unwrap_or(0) - start), t(&e["device"]), t(&f["from"]), t(&f["to"]), t(&f["protocol"]).to_uppercase(), f["bytes"].to_string(), t(&f["info"])]
+                })
+                .collect();
+            self.table(&["NO", "MS", "SENT BY", "FROM", "TO", "PROTOCOL", "BYTES", "INFO"], &rows);
+            return Ok(0);
+        };
+        let e = (n as usize).checked_sub(1).and_then(|i| sent.get(i)).ok_or(format!("there are {} packets", sent.len()))?;
+        let d = self.call(json!({"op": "decode", "seq": e["seq"]}))?;
+        self.say(&format!("{n}: {} sends {}", t(&e["device"]), t(&e["frame"]["info"])));
+        for l in d["layers"].as_array().into_iter().flatten() {
+            let head = self.paint("1", &format!("\n{} ({} bytes)", t(&l["name"]), l["len"]));
+            self.say(&head);
+            for f in l["fields"].as_array().into_iter().flatten() {
+                self.say(&format!("  {:<28}{}", t(&f["name"]), t(&f["value"])));
+                let why = crate::decode::ABOUT.iter().find(|x| f["key"] == x.0).map(|x| x.1).unwrap_or("");
+                let why = self.paint("2", &format!("  {:<28}{why}", ""));
+                self.say(&why);
+            }
+        }
+        let hex = t(&d["hex"]);
+        let bytes: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap_or(0)).collect();
+        self.say("");
+        for (i, row) in bytes.chunks(16).enumerate() {
+            let left: String = row.iter().map(|x| format!("{x:02x} ")).collect();
+            let right: String = row.iter().map(|x| if (32..127).contains(x) { *x as char } else { '.' }).collect();
+            self.say(&format!("{:04x}  {left:<48}  {right}", i * 16));
+        }
+        Ok(0)
     }
 
     // ---- device sessions ----
@@ -1094,6 +1448,118 @@ impl App<'_> {
             self.json(&json!(all));
         }
         Ok(bad as i32)
+    }
+
+    /// The configuration of a device, or a file.
+    fn config_of(&mut self, what: &str) -> Result<String, String> {
+        if self.lab()?.lab.find(what).is_ok() {
+            return Ok(self.call(json!({"op": "config", "device": what, "compact": true}))?.as_str().unwrap_or("").into());
+        }
+        self.h.read(what)
+    }
+
+    /// All of the lines or none: in the words of the device, or in Cisco's for any device.
+    fn set(&mut self, d: &str, lines: &[&str], as_json: bool) -> Out {
+        let i = self.lab()?.lab.find(d)?;
+        let text = lines.join("\n");
+        let before = self.lab()?.dump();
+        let r = self.call(json!({"op": "configure", "device": d, "text": text}))?;
+        let mut bad: Vec<String> = r["problems"].as_array().into_iter().flatten().map(|p| format!("{}: {}", p["text"].as_str().unwrap_or("").trim(), p["message"].as_str().unwrap_or("").trim())).collect();
+        let mut typed: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+        if !bad.is_empty() {
+            self.e = Some(Engine::load(&before)?.0);
+            // Not its own words; perhaps Cisco's.
+            if self.lab()?.lab.devices[i].kind != Kind::Host {
+                if let Ok(w) = self.call(json!({"op": "wish", "device": d, "text": text})) {
+                    let own: Vec<String> = w["commands"].as_array().into_iter().flatten().filter_map(|c| c.as_str().map(String::from)).collect();
+                    if w["refused"].as_array().is_some_and(|r| r.is_empty()) && !own.is_empty() {
+                        let fine = own.iter().all(|c| self.lab().is_ok_and(|e| e.exec(i, "set", c)["error"].is_null()));
+                        if fine {
+                            bad.clear();
+                            typed = own;
+                        } else {
+                            self.e = Some(Engine::load(&before)?.0);
+                        }
+                    }
+                }
+            }
+        }
+        if as_json {
+            self.json(&json!({"typed": if bad.is_empty() { typed } else { vec![] }, "problems": bad}));
+        } else if bad.is_empty() {
+            for l in &typed {
+                self.say(&format!("  {l}"));
+            }
+        } else {
+            for b in &bad {
+                let b = self.paint("31", b);
+                self.say(&b);
+            }
+            self.say("nothing was changed");
+        }
+        Ok(!bad.is_empty() as i32)
+    }
+
+    /// The network at work, slowly enough to read along.
+    fn live(&mut self, a: &Args) -> Out {
+        let pace = match a.speed.as_deref().unwrap_or("slow") {
+            "crawl" => 3000,
+            "slow" => 1200,
+            "normal" => 500,
+            "fast" => 100,
+            s => return Err(format!("the speed is crawl, slow, normal or fast, not {s}")),
+        };
+        let s = self.call(json!({"op": "state"}))?;
+        let devices = s["devices"].as_array().cloned().unwrap_or_default();
+        let goals = self.lab()?.lab.goals();
+        let mut talks: Vec<(String, String)> = goals.iter().filter(|g| g.reach).map(|g| (g.from.clone(), g.to.clone())).collect();
+        for (p, k) in [("ospf", "ospf"), ("stp", "tree")] {
+            if devices.iter().any(|d| if k == "ospf" { !d[k].is_null() } else { d[k]["on"] == true }) {
+                talks.insert(0, (p.into(), String::new()));
+            }
+        }
+        if devices.iter().any(|d| d["kind"] == "host" && d["interfaces"][0]["dhcp"] == true) {
+            talks.insert(0, ("dhcp".into(), String::new()));
+        }
+        if talks.is_empty() {
+            return Err("nobody here has anything to say yet; computers need a cable and an address".into());
+        }
+        // Without an end only where somebody is watching.
+        let end = a.count.unwrap_or(if self.h.tty() { u64::MAX } else { talks.len() as u64 });
+        for n in 0..end {
+            let (x, y) = talks[n as usize % talks.len()].clone();
+            let r = if y.is_empty() { self.call(json!({"op": "talk", "protocol": x, "brief": true}))? } else { self.call(json!({"op": "ping", "from": x, "to": y, "count": 1, "trace": true}))? };
+            let title = if y.is_empty() { x.to_uppercase() } else { format!("{x} to {y}") };
+            let title = self.paint("1", &format!("\n{title}"));
+            self.say(&title);
+            let mut told = String::new();
+            for e in r["events"].as_array().cloned().unwrap_or_default() {
+                let k = e["kind"].as_str().unwrap_or("");
+                if k == "receive" {
+                    continue;
+                }
+                let p = e["frame"]["protocol"].as_str().unwrap_or("").to_string();
+                if k == "send" && p != told {
+                    let t = self.paint("2", &format!("  {}", why(&p)));
+                    self.say(&t);
+                    told = p;
+                }
+                self.events(&json!({"events": [e]}), true);
+                if a.step && self.h.tty() {
+                    if self.h.line().is_none() {
+                        return Ok(0);
+                    }
+                } else {
+                    self.h.wait(pace);
+                }
+            }
+            if !y.is_empty() {
+                let good = r["received"] == 1;
+                let t = if good { self.paint("32", "  answered") } else { self.paint("31", "  no answer") };
+                self.say(&t);
+            }
+        }
+        Ok(0)
     }
 
     fn console(&mut self, d: usize) -> Out {
@@ -1179,15 +1645,7 @@ impl App<'_> {
                 return Ok(code);
             }
             let words: Vec<String> = if words[0] == "nz" { words[1..].to_vec() } else { words };
-            // Device commands may contain anything that looks like an option.
-            let device = self.lab()?.lab.find(words.first().map(String::as_str).unwrap_or("")).ok().filter(|_| words.len() > 1);
-            let r = match device {
-                Some(d) if !COMMANDS.iter().any(|c| c.0 == words[0]) => {
-                    let rest = line.trim_start().trim_start_matches("nz ").trim_start()[words[0].len()..].trim().to_string();
-                    self.run(d, &[&rest], false)
-                }
-                _ => parse(&words).and_then(|a| self.command(&a, true)),
-            };
+            let r = self.one(&line, &words);
             code = match r.and_then(|c| self.save().map(|_| c)) {
                 Ok(c) => c,
                 Err(e) => {
@@ -1264,6 +1722,81 @@ impl Assist for Shell_ {
         let same = (0..=first.len()).rev().find(|&n| hits.iter().all(|h| h.get(..n) == first.get(..n)))?;
         (same > last.len()).then(|| format!("{head}{}", &first[..same]))
     }
+}
+
+/// What a protocol is there for.
+fn why(p: &str) -> &'static str {
+    match p {
+        "arp" => "ARP: the address is known, the network card is not. The device asks everybody whose it is.",
+        "icmp" => "ICMP: are you there? The answer comes back the same way or another one.",
+        "ospf" => "OSPF: every ten seconds routers say that they are alive. If one stays silent, the others look for another way.",
+        "stp" => "STP: switches agree on one root and close spare cables, so that no packet runs in circles.",
+        "dhcp" => "DHCP: a computer without an address asks for one; the server offers, the computer accepts, the server confirms.",
+        _ => "UDP: a small packet that finds out which routers are on the way.",
+    }
+}
+
+/// The network as an SVG picture.
+fn picture(s: &Value) -> String {
+    let esc = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;");
+    let devices = s["devices"].as_array().cloned().unwrap_or_default();
+    let spot = |i: usize, d: &Value| d["x"].as_f64().zip(d["y"].as_f64()).unwrap_or(((i % 4) as f64 * 240.0, (i / 4) as f64 * 160.0));
+    // Boxes need room between them, whatever the places were made for.
+    let all: Vec<(f64, f64)> = devices.iter().enumerate().map(|(i, d)| spot(i, d)).collect();
+    let near = all.iter().enumerate().flat_map(|(i, a)| all[i + 1..].iter().map(move |b| ((a.0 - b.0).abs() / 230.0).max((a.1 - b.1).abs() / 110.0))).fold(f64::MAX, f64::min);
+    let wide = if near > 0.0 { (1.0 / near).clamp(1.0, 4.0) } else { 1.0 };
+    let spot = |i: usize, d: &Value| (spot(i, d).0 * wide, spot(i, d).1 * wide);
+    let at: std::collections::BTreeMap<String, (f64, f64)> = devices.iter().enumerate().map(|(i, d)| (d["name"].as_str().unwrap_or("").to_string(), spot(i, d))).collect();
+    let end = |e: &Value| e.as_str().and_then(|e| at.get(e.split(':').next()?)).copied().unwrap_or_default();
+    let mut body = String::new();
+    let (mut x0, mut y0, mut x1, mut y1) = (0f64, 0f64, 200f64, 100f64);
+    if let Some(p) = at.values().next() {
+        (x0, y0, x1, y1) = (p.0, p.1, p.0, p.1);
+    }
+    let mut room = |x: f64, y: f64| {
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+    };
+    let colors = ["#5b8fb9", "#5fa777", "#c79a3e", "#b0685e", "#8573b5", "#4f9a9a"];
+    for n in s["drawings"].as_array().into_iter().flatten() {
+        let f = |k: &str| n[k].as_f64().unwrap_or(0.0) * wide;
+        let color = colors[n["color"].as_u64().unwrap_or(0) as usize % 6];
+        room(f("x"), f("y"));
+        room(f("x") + f("w"), f("y") + f("h"));
+        if n["kind"] == "area" {
+            body += &format!("<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"10\" fill=\"{color}\" fill-opacity=\".15\" stroke=\"{color}\"/>\n", f("x"), f("y"), f("w"), f("h"));
+        }
+        for (i, l) in n["text"].as_str().unwrap_or("").lines().enumerate() {
+            body += &format!("<text x=\"{}\" y=\"{}\" fill=\"#33443f\">{}</text>\n", f("x") + 10.0, f("y") + 20.0 + i as f64 * 17.0, esc(l));
+        }
+    }
+    for l in s["links"].as_array().into_iter().flatten() {
+        let ((ax, ay), (bx, by)) = (end(&l["a"]), end(&l["b"]));
+        let look = if l["up"] == true { "stroke=\"#2f7bb5\"" } else { "stroke=\"#b5402f\" stroke-dasharray=\"6 5\"" };
+        body += &format!("<line x1=\"{ax}\" y1=\"{ay}\" x2=\"{bx}\" y2=\"{by}\" stroke-width=\"2.5\" {look}/>\n");
+        for (e, (x, y), (tx, ty)) in [(&l["a"], (ax, ay), (bx, by)), (&l["b"], (bx, by), (ax, ay))] {
+            let port = e.as_str().and_then(|e| e.split_once(':')).map(|p| Device::short(p.1)).unwrap_or_default();
+            let far = ((tx - x).hypot(ty - y)).max(1.0);
+            let k = (75.0 / far).min(0.4);
+            body += &format!("<text x=\"{:.0}\" y=\"{:.0}\" font-size=\"10\" fill=\"#5c6f6a\" text-anchor=\"middle\">{}</text>\n", x + (tx - x) * k, y + (ty - y) * k - 5.0, esc(&port));
+        }
+    }
+    for (i, d) in devices.iter().enumerate() {
+        let (x, y) = spot(i, d);
+        room(x - 70.0, y - 30.0);
+        room(x + 70.0, y + 50.0);
+        let fill = match (d["power"] == true, d["kind"].as_str()) {
+            (false, _) => "#8b9693",
+            (_, Some("host")) => "#3d6f94",
+            (_, Some("router")) => "#24504c",
+            _ => "#2b3a3a",
+        };
+        let what = [d["vendor"].as_str(), d["kind"].as_str()].into_iter().flatten().collect::<Vec<_>>().join(" ");
+        body += &format!("<rect x=\"{}\" y=\"{}\" width=\"110\" height=\"40\" rx=\"6\" fill=\"{fill}\"/>\n<text x=\"{x}\" y=\"{}\" fill=\"#fff\" font-weight=\"600\" text-anchor=\"middle\">{}</text>\n<text x=\"{x}\" y=\"{}\" fill=\"#d5e1de\" font-size=\"10\" text-anchor=\"middle\">{}</text>\n", x - 55.0, y - 20.0, y - 1.0, esc(d["name"].as_str().unwrap_or("")), y + 13.0, esc(&what));
+        let ip = d["interfaces"].as_array().into_iter().flatten().find_map(|f| f["addresses"][0].as_str()).filter(|_| d["kind"] == "host").unwrap_or("");
+        body += &format!("<text x=\"{x}\" y=\"{}\" fill=\"#33443f\" font-size=\"11\" text-anchor=\"middle\">{ip}</text>\n", y + 35.0);
+    }
+    let (w, h) = (x1 - x0 + 60.0, y1 - y0 + 60.0);
+    format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{} {} {w} {h}\" width=\"{w}\" height=\"{h}\" font-family=\"sans-serif\" font-size=\"13\">\n<rect x=\"{}\" y=\"{}\" width=\"{w}\" height=\"{h}\" fill=\"#f3f7f5\"/>\n{body}</svg>\n", x0 - 30.0, y0 - 30.0, x0 - 30.0, y0 - 30.0)
 }
 
 /// Words of a shell line; quotes keep spaces.

@@ -166,6 +166,8 @@ pub enum L4 {
     Unreachable { code: u8, id: u16, seq: u16, to: Ip, probe: bool },
     /// An address is asked for or given.
     Dhcp(Box<crate::services::Dhcp>),
+    /// Programs: names, pages, mail, management.
+    App(Box<crate::apps::App>),
 }
 
 #[derive(Clone, Debug)]
@@ -207,6 +209,7 @@ impl Frame {
         match &self.payload {
             Payload::Arp(_) => "arp",
             Payload::Ip(Packet { l4: L4::Dhcp(_), .. }) => "dhcp",
+            Payload::Ip(Packet { l4: L4::App(a), .. }) => a.proto,
             Payload::Ip(Packet { l4: L4::Udp { .. }, .. }) => "udp",
             Payload::Ip(_) => "icmp",
             Payload::Say(s) => s.proto,
@@ -233,6 +236,7 @@ impl Packet {
     pub fn info(&self) -> String {
         match &self.l4 {
             L4::Dhcp(m) => format!("DHCP {}{}", m.say.name(), if m.yours.len > 0 { format!(" {}", m.yours.ip) } else { String::new() }),
+            L4::App(a) => a.text.clone(),
             L4::Echo { seq, .. } => format!("echo request {seq}"),
             L4::Reply { seq, .. } => format!("echo reply {seq}"),
             L4::Udp { seq, .. } => format!("traceroute probe {seq}"),
@@ -244,9 +248,22 @@ impl Packet {
     pub fn probe(&self) -> (u16, u16) {
         match self.l4 {
             L4::Dhcp(_) => (0, 0),
+            L4::App(ref a) => (a.client, 0),
             L4::Echo { id, seq } | L4::Reply { id, seq } | L4::Udp { id, seq }
             | L4::Exceeded { id, seq, .. } | L4::Unreachable { id, seq, .. } => (id, seq),
         }
+    }
+    pub fn l4(&self) -> crate::acl::Proto {
+        use crate::acl::Proto;
+        match &self.l4 {
+            L4::Udp { .. } | L4::Dhcp(_) => Proto::Udp,
+            L4::App(a) => if a.tcp.is_some() { Proto::Tcp } else { Proto::Udp },
+            _ => Proto::Icmp,
+        }
+    }
+    /// Not a question of ICMP: an error about it carries the head of a UDP packet.
+    pub fn carries(&self) -> bool {
+        matches!(self.l4, L4::Udp { .. } | L4::App(_))
     }
     pub fn is_error(&self) -> bool {
         matches!(self.l4, L4::Exceeded { .. } | L4::Unreachable { .. })

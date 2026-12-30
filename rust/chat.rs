@@ -600,6 +600,19 @@ fn packet(p: &Packet) -> Vec<u8> {
         L4::Udp { id, seq } => (17, udp(p.src, p.dst, *id | 0x8000, 33434 + *seq, &fill(28))),
         L4::Exceeded { id, seq, to, probe } => (1, icmp(11, 0, [0; 4], &about(*id, *seq, *to, *probe))),
         L4::Unreachable { code, id, seq, to, probe } => (1, icmp(3, *code, [0; 4], &about(*id, *seq, *to, *probe))),
+        L4::App(a) => match a.tcp {
+            None => (17, udp(p.src, p.dst, a.sport, a.dport, &a.data)),
+            Some((seq, ack, flags)) => {
+                let mut t = [a.sport.to_be_bytes(), a.dport.to_be_bytes()].concat();
+                t.extend(seq.to_be_bytes());
+                t.extend(ack.to_be_bytes());
+                t.extend([0x50, flags, 0xfa, 0xf0, 0, 0, 0, 0]);
+                t.extend(&a.data);
+                let sum = checksum(&[&p.src.octets()[..], &p.dst.octets(), &[0, 6], &(t.len() as u16).to_be_bytes(), &t].concat());
+                t[16..18].copy_from_slice(&sum.to_be_bytes());
+                (6, t)
+            }
+        },
         L4::Dhcp(m) => {
             let up = matches!(m.say, crate::services::Say::Discover | crate::services::Say::Request);
             let (a, b) = if p.dst != Ip::BROADCAST { (67, 67) } else if up { (68, 67) } else { (67, 68) };

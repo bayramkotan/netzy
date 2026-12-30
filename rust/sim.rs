@@ -15,6 +15,8 @@ pub struct Queue {
     order: u64,
     probe: Option<Outstanding>,
     probe_id: u16,
+    /// Who got the last message of a program, and from which address.
+    pub(crate) heard: Option<(usize, Ip)>,
     pub storm: bool,
     /// The trees of the last run. When they change, switches forget what they learned.
     trees: Vec<(usize, usize, u16, u8)>,
@@ -420,7 +422,7 @@ impl Lab {
         let (id, seq) = p.probe();
         if p.ttl <= 1 {
             self.log(d, Some(i), "drop", format!("TTL of the packet to {} ran out", p.dst), None);
-            return self.complain(d, me, &p, L4::Exceeded { id, seq, to: p.dst, probe: matches!(p.l4, L4::Udp { .. }) });
+            return self.complain(d, me, &p, L4::Exceeded { id, seq, to: p.dst, probe: p.carries() });
         }
         p.ttl -= 1;
         match self.lookup(d, p.src, p.dst) {
@@ -436,7 +438,7 @@ impl Lab {
             r => {
                 let why = if r.is_some() { format!("{} is routed to the null interface", p.dst) } else { format!("no route to {}", p.dst) };
                 self.log(d, Some(i), "drop", why, None);
-                self.complain(d, me, &p, L4::Unreachable { code: 1, id, seq, to: p.dst, probe: matches!(p.l4, L4::Udp { .. }) })
+                self.complain(d, me, &p, L4::Unreachable { code: 1, id, seq, to: p.dst, probe: p.carries() })
             }
         }
     }
@@ -460,6 +462,10 @@ impl Lab {
         }
         let answer = match p.l4 {
             L4::Dhcp(_) => return,
+            L4::App(_) => {
+                self.sim.heard = Some((d, p.src));
+                return;
+            }
             L4::Echo { id, seq } => {
                 if let Some(r) = back(L4::Reply { id, seq }, p.size) {
                     self.send_ip(d, r);

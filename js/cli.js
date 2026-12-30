@@ -109,6 +109,7 @@ const jobs = {
   exists: (q) => fs.existsSync(q.path),
   print: (q) => put(1, q.text),
   error: (q) => put(2, `${q.text}\n`),
+  wait: (q) => { Atomics.wait(wait, 0, 0, q.ms); return true; },
   line,
   key,
   tty: () => Boolean(process.stdin.isTTY && process.stdout.isTTY),

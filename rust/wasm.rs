@@ -97,6 +97,10 @@ impl Host for Js {
     fn print(&mut self, text: &str) {
         ask(json!({"do": "print", "text": text}));
     }
+    fn wait(&mut self, ms: u64) -> bool {
+        ask(json!({"do": "wait", "ms": ms}));
+        true
+    }
     fn error(&mut self, text: &str) {
         ask(json!({"do": "error", "text": text}));
     }

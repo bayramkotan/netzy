@@ -14,11 +14,14 @@
 //! The state is in [`Lab`], without anything vendor specific; the modules `ios` and `vrp` are the Cisco and Huawei dialects on top of it.
 
 pub mod acl;
+pub mod apps;
+pub mod decode;
 mod api;
 mod aruba;
 mod convert;
 mod dialect;
 pub mod cli;
+pub mod nz;
 pub mod console;
 mod edit;
 pub mod export;

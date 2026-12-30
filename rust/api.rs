@@ -284,7 +284,7 @@ impl Engine {
             },
             "can": {"pools": v.vendor.leases(), "nat": v.vendor.translates()},
             "nat": v.nat.iter().map(|r| json!({"list": r.list, "out": r.out, "map": r.map})).collect::<Vec<_>>(),
-            "translations": v.nat_table.iter().rev().take(100).map(|x| json!({"inside": x.inside.to_string(), "outside": x.outside.to_string(), "to": x.to.to_string(), "protocol": if x.udp { "udp" } else { "icmp" }})).collect::<Vec<_>>(),
+            "translations": v.nat_table.iter().rev().take(100).map(|x| json!({"inside": x.inside.to_string(), "outside": x.outside.to_string(), "to": x.to.to_string(), "protocol": x.l4})).collect::<Vec<_>>(),
             "arp": v.arp.iter().map(|(ip, a)| json!({"address": ip.to_string(), "mac": a.mac.to_string(), "interface": v.ifaces[a.iface].name})).collect::<Vec<_>>(),
             "macs": v.macs.iter().map(|((n, m), a)| json!({"vlan": n, "mac": m.to_string(), "interface": v.ifaces[a.iface].name})).collect::<Vec<_>>(),
         })
@@ -386,7 +386,7 @@ impl Engine {
     pub fn call(&mut self, q: &Value) -> Value {
         let r = self.answer(q);
         // Who asks for an address gets one as soon as somebody can give it.
-        let still = ["state", "events", "help", "complete", "prompt", "ping", "traceroute", "dump", "config", "talk", "capture", "advance"];
+        let still = ["state", "events", "help", "complete", "prompt", "ping", "traceroute", "dump", "config", "talk", "capture", "advance", "nz", "decode", "protocols"];
         if r.is_ok() && !still.contains(&q["op"].as_str().unwrap_or("")) {
             self.lab.give_addresses();
         }
@@ -425,6 +425,11 @@ impl Engine {
                 let (gone, new) = console::compare(text(q, "old")?, text(q, "new")?);
                 Ok(json!({"gone": gone, "new": new}))
             }
+            // What would be typed on the command line for this request.
+            "nz" => Ok(json!(crate::nz::words(&q["request"], &self.lab))),
+            // One line of the command line, on the lab as it is here.
+            "cli" if q["complete"] == true => Ok(json!(crate::cli::finish(self, text(q, "line")?))),
+            "cli" => Ok(crate::cli::inside(self, text(q, "line")?)),
             "ops" => Ok(json!(OPS.iter().map(|(a, b)| json!({"op": a, "takes": b})).collect::<Vec<_>>())),
             "templates" => Ok(json!(TEMPLATES.iter().map(|t| json!({"name": t.0, "about": t.1})).collect::<Vec<_>>())),
             "new" => {
@@ -653,7 +658,7 @@ impl Engine {
                     json!({"to": dst.to_string(), "sent": n, "received": good, "probes": r.iter().map(probe).collect::<Vec<_>>()})
                 } else {
                     let host = self.lab.devices[d].kind == Kind::Host;
-                    let hops = self.lab.traceroute(d, ProbeSpec { udp: !host, ..spec }, 3, 30);
+                    let hops = self.lab.traceroute(d, ProbeSpec { udp: !host || q["udp"] == true, ..spec }, 3, 30);
                     let end = hops.last().is_some_and(|h| h.iter().any(|p| p.from == Some(dst)));
                     json!({"to": dst.to_string(), "reached": end, "hops": hops.iter().map(|h| h.iter().map(probe).collect::<Vec<_>>()).collect::<Vec<_>>()})
                 };
@@ -673,7 +678,24 @@ impl Engine {
                 };
                 let vlan = q["vlan"].as_u64().filter(|v| (1..4095).contains(v)).unwrap_or(1) as u16;
                 let brief = q["brief"].as_bool() == Some(true);
-                match text(q, "protocol")? {
+                let p = text(q, "protocol")?;
+                if crate::apps::is_app(p) {
+                    // From one device to another, who plays the server.
+                    let (a, to) = match (only, q["to"].as_str()) {
+                        (Some(a), Some(b)) => (a, b.to_string()),
+                        (None, None) => {
+                            let g = self.lab.goals().into_iter().find(|g| g.reach).ok_or("two devices with addresses are needed for this")?;
+                            (self.lab.find(&g.from)?, g.to)
+                        }
+                        _ => return Err("say who asks whom: \"device\" and \"to\"".into()),
+                    };
+                    let dst = self.target(&to)?;
+                    let b = (0..self.lab.devices.len()).find(|&d| self.lab.owns(d, dst).is_some()).ok_or(format!("nobody has the address {dst}"))?;
+                    let good = self.lab.converse(p, a, b, dst)?;
+                    let name = |d: usize| self.lab.devices[d].name.clone();
+                    return Ok(json!({"events": self.events(since, KEEP_EVENTS), "since": since, "storm": self.lab.sim.storm, "from": name(a), "to": name(b), "good": good}));
+                }
+                match p {
                     "ospf" if brief => self.lab.say_hello(only, true),
                     "ospf" => self.lab.talk_ospf(only),
                     "stp" if brief => self.lab.say_bpdu(vlan),
@@ -684,9 +706,16 @@ impl Engine {
                             let _ = self.lab.ask_address(d);
                         }
                     }
-                    p => return Err(format!("\"protocol\" is ospf, stp or dhcp, not {p}")),
+                    p => return Err(format!("there is no protocol {p} here; \"protocols\" lists them")),
                 }
                 Ok(json!({"events": self.events(since, KEEP_EVENTS), "since": since, "storm": self.lab.sim.storm}))
+            }
+            "protocols" => Ok(json!(crate::apps::PROTOCOLS.iter().map(|p| json!({"name": p.name, "title": p.title, "group": p.group, "layer": p.layer, "over": p.over, "port": p.port, "rfc": p.rfc, "two": crate::apps::is_app(p.name)})).collect::<Vec<_>>())),
+            // One frame of the record, byte by byte.
+            "decode" => {
+                let n = q["seq"].as_u64().ok_or("\"seq\" is the number of an event")?;
+                let f = self.lab.events.iter().find(|e| e.seq == n).and_then(|e| e.frame.as_ref()).ok_or("this frame is not in the record any more")?;
+                Ok(crate::decode::read(&crate::chat::frame(f)))
             }
             // Addresses for the computers behind an interface, or one address for all: what to say, in Cisco's words, for "wish".
             "offer" | "share" => {
@@ -734,7 +763,7 @@ impl Engine {
 
 /// Every operation and what it takes. `?` marks what may be left out.
 pub const OPS: &[(&str, &str)] = &[
-    ("version", ""), ("ops", ""), ("templates", ""),
+    ("version", ""), ("ops", ""), ("nz", "request"), ("cli", "line complete?"), ("templates", ""),
     ("new", "name? template?"), ("load", "lab"), ("dump", ""), ("state", "device?"),
     ("add", "kind name vendor? ports? x? y?"), ("remove", "device"), ("rename", "device name"), ("move", "device x y"), ("draw", "items"), ("power", "device on"),
     ("link", "a b latency_ms?"), ("unlink", "a"),
@@ -742,9 +771,9 @@ pub const OPS: &[(&str, &str)] = &[
     ("complete", "device line session?"), ("commands", "kind vendor?"), ("vendor", "device to"), ("convert", "text from? to? kind? ports?"),
     ("vendors", ""), ("wish", "device text (in Cisco's words)"), ("recipes", ""), ("recipe", "name values? to? ports? count?"), ("fill", "text values?"), ("whose", "text"), ("compare", "old new"), ("config", "device compact? to? ports?"), ("configure", "device text replace?"),
     ("plan", "answers words? try?"), ("touched", ""), ("forget-plan", ""), ("goals", ""), ("risks", ""), ("whatif", "risk all?"), ("check", ""),
-    ("ping", "from to count? size? source? trace?"), ("traceroute", "from to size? source? trace?"),
+    ("ping", "from to count? size? source? trace?"), ("traceroute", "from to size? source? trace? udp?"),
     ("offer", "device interface from? to? gateway? dns? (Cisco's words for wish)"), ("share", "device interfaces (Cisco's words for wish)"),
-    ("talk", "protocol (ospf, stp or dhcp) device? vlan? brief?"), ("capture", "since? until? device? interface?"),
+    ("protocols", ""), ("decode", "seq"), ("talk", "protocol device? to? vlan? brief?"), ("capture", "since? until? device? interface?"),
     ("events", "since? limit?"), ("advance", "seconds"),
 ];
 
@@ -798,6 +827,9 @@ fn event(e: &Event) -> Value {
         let (a, b) = f.ends();
         v["frame"] = json!({"protocol": f.proto(), "from": a.to_string(), "to": b.to_string(), "source_mac": f.src.to_string(),
             "destination_mac": f.dst.to_string(), "vlan": f.vlan, "bytes": f.size(), "info": f.info()});
+        if let Payload::Ip(p) = &f.payload {
+            v["frame"]["ttl"] = json!(p.ttl);
+        }
     }
     v
 }

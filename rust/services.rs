@@ -39,7 +39,7 @@ pub struct Talk {
     pub outside: Ip,
     pub to: Ip,
     pub id: u16,
-    pub udp: bool,
+    pub l4: &'static str,
 }
 
 pub type Span = (Ip, Ip);
@@ -307,14 +307,17 @@ impl Lab {
     /// On the way out: a packet that a rule names takes the address of the interface.
     pub(crate) fn hide(&mut self, d: usize, i: usize, o: usize, p: &mut Packet) {
         let dev = &self.devices[d];
-        let udp = matches!(p.l4, L4::Udp { .. });
-        let proto = if udp { crate::acl::Proto::Udp } else { crate::acl::Proto::Icmp };
+        // The answer of a server is not the beginning of something new.
+        if matches!(&p.l4, L4::App(a) if !a.up) {
+            return;
+        }
+        let proto = p.l4();
         let Some(r) = dev.rules(i, o).into_iter().find(|r| dev.verdict(&r.list, proto, p.src, p.dst).is_some_and(|r| r.permit)) else { return };
         let Some(out) = dev.iface(&r.out).and_then(|o| dev.ifaces[o].ips.first()).map(|n| n.ip) else { return };
         if out == p.src {
             return;
         }
-        let s = Talk { inside: p.src, outside: out, to: p.dst, id: p.probe().0, udp };
+        let s = Talk { inside: p.src, outside: out, to: p.dst, id: p.probe().0, l4: proto.name() };
         let t = &mut self.devices[d].nat_table;
         t.retain(|x| !(x.inside == s.inside && x.id == s.id && x.to == s.to));
         t.push(s);
@@ -327,7 +330,7 @@ impl Lab {
 
     /// On the way back: whose answer is this?
     pub(crate) fn unhide(&mut self, d: usize, i: usize, p: &mut Packet) {
-        if self.devices[d].nat_table.is_empty() || !matches!(p.l4, L4::Reply { .. } | L4::Exceeded { .. } | L4::Unreachable { .. }) {
+        if self.devices[d].nat_table.is_empty() || !matches!(&p.l4, L4::Reply { .. } | L4::Exceeded { .. } | L4::Unreachable { .. }) && !matches!(&p.l4, L4::App(a) if !a.up) {
             return;
         }
         let id = p.probe().0;
@@ -909,13 +912,13 @@ impl Lab {
                     .iter()
                     .map(|x| {
                         let p = |i: Ip| format!("{i}:{}", x.id);
-                        format!("{:<5}{:<22}{:<22}{:<22}{}", if x.udp { "udp" } else { "icmp" }, p(x.outside), p(x.inside), p(x.to), p(x.to))
+                        format!("{:<5}{:<22}{:<22}{:<22}{}", x.l4, p(x.outside), p(x.inside), p(x.to), p(x.to))
                     })
                     .collect(),
             ),
             _ => table(
                 &format!("{:<8}{:<24}{:<24}{}", "Proto", "Source", "Translated to", "Destination"),
-                dev.nat_table.iter().map(|x| format!("{:<8}{:<24}{:<24}{}", if x.udp { "udp" } else { "icmp" }, format!("{}:{}", x.inside, x.id), format!("{}:{}", x.outside, x.id), x.to)).collect(),
+                dev.nat_table.iter().map(|x| format!("{:<8}{:<24}{:<24}{}", x.l4, format!("{}:{}", x.inside, x.id), format!("{}:{}", x.outside, x.id), x.to)).collect(),
             ),
         }
     }

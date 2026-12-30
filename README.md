@@ -20,7 +20,12 @@ Two commands are installed, `netzy` and the short `nz`. They are the same. No de
 nz new two-routers          a ready-made lab in this folder (nz templates lists them)
 nz show                     devices, addresses, cables
 nz trace PC1 PC2            one packet, step by step
+nz live                     the network at work, slowly enough to read along (--step waits for Enter)
+nz protocols                sixteen protocols that can be watched
 nz talk ospf                what the devices say to each other: ospf, stp or dhcp
+nz talk http PC1 PC2 --packets   a web page as a table of packets; --packet 6 opens one byte by byte
+nz set R1 "interface gi0/2" "shutdown"   configure a device: all of the lines or none
+nz undo                     take the last change back (nz redo does it again)
 nz capture a.pcap PC1 PC2   record it for Wireshark
 nz R1 "show ip route"       a command on a device
 nz console R1               sit down at the device: Tab, ? and history work
@@ -127,6 +132,7 @@ This part was tested against the simulated devices on a serial line, not yet aga
 | Access lists | permit and deny by source, destination and protocol (ip, icmp, tcp, udp), in or out at interfaces with an address: Cisco, Arista and Aruba lists, Huawei and HPE `acl`, Junos firewall filters, SR Linux ACLs, RouterOS `/ip firewall filter` in the forward chain. A dropped packet names the rule. Ports and logging are not simulated |
 | DHCP | address pools with exclusions, gateway and name server, relays, and computers that ask (`ip dhcp`); in the words of every vendor. SR Linux has only the relay. Lease times are read and not simulated |
 | NAT | many computers behind the address of an interface (overload, masquerade): Cisco with inside, outside and route-maps for two lines, Arista, Huawei, HPE, Junos (as on SRX) and RouterOS. AOS-CX and SR Linux do not translate, and say so. Static translation and port forwarding are not simulated |
+| Programs | DNS, HTTP, HTTPS (TLS 1.3), SMTP, SSH, NTP, SNMP, syslog, TFTP and plain TCP from one device to another, as real packets that take the ways of the lab, with its lists and its translation. The device asked plays the server; no server is configured on it |
 | ICMP | ping, traceroute, unreachable, time exceeded |
 | Command language | Cisco IOS: about 185 commands with abbreviations, `?`, Tab, `do`, `no`, `interface range`, output filters (`\| include`) and the messages of the device. `nz commands router` lists them, `--vendor` those of the others. Huawei VRP: about 170 commands with views, `display`, `undo`, `display this` and hybrid ports; `nz add router R1 --vendor huawei`, `nz commands router --vendor huawei`. Arista EOS (about 185) and HPE Comware (about 170) have their own forms: `ip address 10.0.0.1/24`, `port access vlan 10`; their tables look like those of Cisco and Huawei. Aruba AOS-CX (about 140) has its own commands and tables |
 | A draft first | Juniper Junos and Nokia SR Linux change a draft: `set`, `delete`, `edit`, `show \| compare`, `commit check`, `commit confirmed`, `rollback 1`; `enter candidate`, `diff`, `commit now`, `save startup`. A mistake stops the commit and says where it is. Configurations are read as `set` lines or as blocks |
@@ -185,7 +191,9 @@ Every operation is a JSON request, `{"op": "ping", "from": "PC1", "to": "PC2"}`,
 | `plan` `goals` `check` `risks` `whatif` | a network from answers; who should reach whom; mistakes with a repair; what fails when something breaks |
 | `wish` | configuration lines in Cisco's words, as the commands of a device of any vendor |
 | `offer` `share` | DHCP for a network and NAT for a device, as lines for `wish` |
-| `talk` `capture` | the messages of OSPF, spanning tree and DHCP, as steps like those of a ping; the frames of any of it as a pcap file in base64 |
+| `nz` `cli` | the command that does the same as a request; a line of the command line, run on the lab held by the program |
+| `protocols` `decode` | what can be watched; one frame of the record byte by byte, with its layers and fields |
+| `talk` `capture` | the messages of OSPF, spanning tree, DHCP and of programs, as steps like those of a ping; the frames of any of it as a pcap file in base64 |
 | `ping` `traceroute` `events` `advance` | send packets and receive every step with time, device, port and frame, ready to animate |
 
 The state of a lab contains nothing vendor specific. Command languages sit on top of it.

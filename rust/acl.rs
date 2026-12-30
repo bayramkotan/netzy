@@ -497,7 +497,7 @@ impl Lab {
         if dev.acls.get(&name).is_none_or(|a| a.rules.is_empty()) {
             return true;
         }
-        let proto = if matches!(p.l4, L4::Udp { .. } | L4::Dhcp(_)) { Proto::Udp } else { Proto::Icmp };
+        let proto = p.l4();
         let (good, what) = match dev.verdict(&name, proto, p.src, p.dst).cloned() {
             Some(r) => {
                 *self.devices[d].hits.entry((name.clone(), r.seq)).or_default() += 1;
@@ -510,7 +510,7 @@ impl Lab {
             if matches!(self.devices[d].vendor, Vendor::Cisco | Vendor::Arista) && inbound {
                 let me = self.devices[d].ifaces[i].ips.first().map(|n| n.ip);
                 let (id, seq) = p.probe();
-                self.complain(d, me, p, L4::Unreachable { code: 13, id, seq, to: p.dst, probe: matches!(p.l4, L4::Udp { .. }) });
+                self.complain(d, me, p, L4::Unreachable { code: 13, id, seq, to: p.dst, probe: p.carries() });
             }
         }
         good

@@ -36,6 +36,10 @@ impl Host for Native {
             std::process::exit(0); // `nz ... | head` closed the pipe
         }
     }
+    fn wait(&mut self, ms: u64) -> bool {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        true
+    }
     fn error(&mut self, text: &str) {
         eprintln!("{text}");
     }
