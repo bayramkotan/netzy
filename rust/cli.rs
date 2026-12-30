@@ -64,6 +64,9 @@ const FILE: &str = "lab.netzy.json";
 /// name, arguments, explanation
 const COMMANDS: &[(&str, &str, &str)] = &[
     ("new", "[TEMPLATE]", "start a lab in this folder, empty or from a template"),
+    ("plan", "[DEPT=PEOPLE...] [--branch NAME=PEOPLE] [--guests] [--two-lines] [--sturdy] [--vendor V]", "a whole network from a few answers, with the reasons; V can be mixed"),
+    ("check", "", "look for mistakes in this lab, and test whether everybody reaches whom they should"),
+    ("whatif", "[DEVICE | DEVICE DEVICE]", "what stops working when this device fails or this cable breaks; without a name: every one of them"),
     ("templates", "", "ready-made labs"),
     ("show", "[DEVICE]", "devices, addresses and cables; or everything about one device"),
     ("add", "KIND NAME... [--vendor V]", "add devices: router, switch, l3switch or host; cisco, huawei, juniper, nokia ..."),
@@ -119,10 +122,14 @@ struct Args {
     save: bool,
     yes: bool,
     set: Vec<(String, String)>,
+    branch: Vec<String>,
+    guests: bool,
+    two_lines: bool,
+    sturdy: bool,
 }
 
 fn parse(list: &[String]) -> Result<Args, String> {
-    let mut a = Args { words: vec![], json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None, baud: 9600, save: false, yes: false, set: vec![] };
+    let mut a = Args { words: vec![], json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None, baud: 9600, save: false, yes: false, set: vec![], branch: vec![], guests: false, two_lines: false, sturdy: false };
     let mut i = 0;
     let mut plain = false;
     while i < list.len() {
@@ -157,6 +164,10 @@ fn parse(list: &[String]) -> Result<Args, String> {
             "-y" | "--yes" => a.yes = true,
             "--save" => a.save = true,
             "--baud" => a.baud = num(k, value()?)?,
+            "--guests" => a.guests = true,
+            "--two-lines" => a.two_lines = true,
+            "--sturdy" => a.sturdy = true,
+            "--branch" => a.branch.push(value()?),
             "--set" => {
                 let v = value()?;
                 let (n, x) = v.split_once('=').ok_or(format!("--set {v}: written like --set hostname=SW1"))?;
@@ -503,6 +514,92 @@ impl App<'_> {
                     self.say(&format!("{} is ready. {}", self.file.clone(), if w.is_empty() { "Next: nz add router R1" } else { "Next: nz show" }));
                 }
             }
+            ("plan", w) => {
+                if self.h.exists(&self.file) && !a.force {
+                    return Err(format!("{} already exists; --force replaces it, -f NAME uses another file", self.file));
+                }
+                let list = |l: Vec<&str>| -> Result<Vec<Value>, String> {
+                    l.iter()
+                        .map(|x| {
+                            let (n, p) = x.split_once('=').ok_or(format!("{x}: written like Sales=20"))?;
+                            let p: u32 = p.trim().parse().map_err(|_| format!("{x}: {p} is not a number of people"))?;
+                            Ok(json!({"name": n.trim(), "people": p}))
+                        })
+                        .collect()
+                };
+                let answers = json!({"groups": list(w.to_vec())?, "branches": list(a.branch.iter().map(String::as_str).collect())?, "guests": a.guests,
+                    "lines": if a.two_lines { 2 } else { 1 }, "sturdy": a.sturdy, "vendor": a.vendor.as_deref().unwrap_or("cisco")});
+                let mut e = Engine::default();
+                let mut r = e.call(&json!({"op": "plan", "answers": answers}));
+                if r["ok"] != true {
+                    return Err(r["error"].as_str().unwrap_or("").into());
+                }
+                result = r["result"]["plan"].take();
+                self.e = Some(e);
+                self.saved.clear();
+                self.save()?;
+                if !a.json {
+                    self.planned(&result);
+                }
+            }
+            ("check", []) => {
+                let found = self.call(json!({"op": "check"}))?;
+                let goals = self.call(json!({"op": "goals"}))?;
+                let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+                let bad = list(&found).iter().any(|x| x["level"] == "bad") || list(&goals).iter().any(|g| g["good"] == false);
+                if !a.json {
+                    for x in list(&found) {
+                        let mark = match x["level"].as_str() {
+                            Some("bad") => self.paint("31", "wrong  "),
+                            Some("warn") => self.paint("33", "look at"),
+                            _ => self.paint("36", "hint   "),
+                        };
+                        self.say(&format!("{mark}  {}: {}", x["device"].as_str().unwrap_or(""), said(x["key"].as_str().unwrap_or(""), &x["args"])));
+                    }
+                    for g in list(&goals) {
+                        let good = g["good"] == true;
+                        let what = if g["reach"] == true { "reaches" } else { "is kept away from" };
+                        let mark = if good { self.paint("32", "ok     ") } else { self.paint("31", "broken ") };
+                        self.say(&format!("{mark}  {} {what} {}", g["from"].as_str().unwrap_or(""), g["to"].as_str().unwrap_or("")));
+                    }
+                    if list(&found).is_empty() && list(&goals).is_empty() {
+                        self.say("nothing to complain about");
+                    }
+                }
+                result = json!({"found": found, "goals": goals});
+                if bad {
+                    if a.json {
+                        self.say(&json!({"ok": true, "result": result}).to_string());
+                    }
+                    return Ok(1);
+                }
+            }
+            ("whatif", w) if w.len() < 3 => {
+                let risks = match w {
+                    [d] => vec![json!({"off": d})],
+                    [x, y] => vec![json!({"cut": [x, y]})],
+                    _ => self.call(json!({"op": "risks"}))?.as_array().cloned().unwrap_or_default(),
+                };
+                let mut rows = vec![];
+                for r in risks {
+                    let r1 = self.call(json!({"op": "whatif", "risk": r}))?;
+                    let (lost, alone) = (&r1["lost"], r1["alone"].as_array().cloned().unwrap_or_default());
+                    let what = match r["off"].as_str() {
+                        Some(d) => format!("{d} fails"),
+                        None => format!("cable {} - {}", r["cut"][0].as_str().unwrap_or(""), r["cut"][1].as_str().unwrap_or("")),
+                    };
+                    let mut names: Vec<String> = lost.as_array().into_iter().flatten().map(|g| format!("{} {} {}", g["from"].as_str().unwrap_or(""), if g["reach"] == true { "-x->" } else { "gets to" }, g["to"].as_str().unwrap_or(""))).collect();
+                    if names.is_empty() && !alone.is_empty() {
+                        names.push(format!("{} cut off", alone.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
+                    }
+                    if !a.json {
+                        let mark = if names.is_empty() { self.paint("32", "keeps working") } else { self.paint("31", "stops        ") };
+                        self.say(&format!("{mark}  {what}{}{}", if names.is_empty() { "" } else { ": " }, names.join(", ")));
+                    }
+                    rows.push(json!({"risk": r, "lost": lost, "alone": alone}));
+                }
+                result = json!(rows);
+            }
             ("show", []) => {
                 result = self.call(json!({"op": "state"}))?;
                 if !a.json {
@@ -732,6 +829,30 @@ impl App<'_> {
     }
 
     // ---- output for people ----
+
+    /// Why the network looks the way it does.
+    fn planned(&mut self, p: &Value) {
+        let c = &p["count"];
+        let title = self.paint("1", &format!("{} devices, {} cables, {} networks for {} people", c["devices"], c["cables"], c["networks"], c["people"]));
+        self.say(&title);
+        for s in p["steps"].as_array().into_iter().flatten() {
+            self.say(&format!("\n- {}", said(s["key"].as_str().unwrap_or(""), &s["args"])));
+            let l: Vec<&str> = s["devices"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            if !l.is_empty() {
+                let t = self.paint("2", &format!("  {}", l.join(", ")));
+                self.say(&t);
+            }
+        }
+        self.say("");
+        let rows: Vec<Vec<String>> = p["networks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|n| vec![if n["guest"] == true { format!("{} guests", n["name"].as_str().unwrap_or("")).trim().into() } else { n["name"].as_str().unwrap_or("").into() }, n["network"].as_str().unwrap_or("").into(), n["vlan"].to_string(), n["device"].as_str().unwrap_or("").into()])
+            .collect();
+        self.table(&["FOR", "NETWORK", "VLAN", "GATEWAY"], &rows);
+        self.say("\nNext: nz check, nz whatif, nz gui");
+    }
 
     fn table(&mut self, head: &[&str], rows: &[Vec<String>]) {
         let mut wide: Vec<usize> = head.iter().map(|h| h.chars().count()).collect();
@@ -1145,4 +1266,46 @@ fn short(v: &Value) -> String {
 /// The lab file: one line per cable and per configuration line, so that Git shows what changed.
 fn layout(v: &Value) -> String {
     format!("{}\n", serde_json::to_string_pretty(v).unwrap_or_default())
+}
+
+/// Sentences behind the keys of `plan` and `check`. The app has them in many languages.
+fn said(key: &str, args: &Value) -> String {
+    let t = match key {
+        "small" => "One switch is enough for {people} people. The router does the rest: it joins the departments and leads to the internet.",
+        "core" => "{switches} switch(es) with {ports} ports for {people} people, and one strong switch in the middle that joins them. A fifth of the ports stays free.",
+        "double" => "Everything in the middle exists twice, and every switch has a cable to both. If one breaks, the traffic goes the other way by itself.",
+        "groups" => "Every department has a network of its own (VLAN). They do not disturb each other, and rules can be set for each.",
+        "addresses" => "Addresses can be read: in {example} the second number is the building, the third the department or floor. The gateway is always .1, here {gateway}.",
+        "guests" => "Guests get out to the internet and nowhere else. A rule at their gateway stops everything on its way to the company.",
+        "branches" => "Every branch has a router and a switch, and a line to the head office.",
+        "branches_two" => "Every branch has a router and a switch, and two lines to the head office, each to another router.",
+        "ospf" => "{count} devices tell each other the ways (OSPF). Nobody writes routes by hand, and when a cable breaks they find another way.",
+        "areas" => "With {count} branches each one gets an OSPF area. A fault in one branch does not bother the others.",
+        "line" => "One line to the internet. If it breaks, there is no internet until it is repaired; a second line would help.",
+        "lines" => "Two lines to the internet, best from two providers. When the first one fails, the second takes over.",
+        "lines_edges" => "Two lines to the internet at two routers. One line or one router may fail.",
+        "mixed" => "Several vendors work together here, because all of them speak the same standards.",
+        "world" => "The provider and the internet are played by a few devices, so that everything can be tested. Real networks also need address translation (NAT) there; it comes in a later version.",
+        "twice" => "{address} is also used by {other}",
+        "loose" => "has no cable",
+        "host_address" => "has no address",
+        "host_gateway" => "has no gateway, so it only reaches its own network",
+        "gateway_outside" => "the gateway {gateway} is not in its network {network}",
+        "gateway_nobody" => "nobody has the address of its gateway {gateway}",
+        "closed" => "{port} to {other} is shut down",
+        "no_vlan" => "{port} is in VLAN {vlan}, which does not exist here",
+        "half_trunk" => "{port} to {other} is a trunk at one end only",
+        "vlan_differs" => "{port} is in VLAN {vlan}, the other end at {other} in VLAN {there}",
+        "trunk_misses" => "the trunk {port} to {other} does not carry VLAN {vlans} at both ends",
+        "not_routing" => "has several gateways and does not route (ip routing is missing)",
+        "ospf_problem" => "{port}: {why}",
+        "empty_rules" => "{port} uses the access list {list}, which is empty: everything passes",
+        "unsaved" => "the configuration is not saved; it is gone when the power goes",
+        k => k,
+    };
+    let mut t = t.to_string();
+    for (k, v) in args.as_object().into_iter().flatten() {
+        t = t.replace(&format!("{{{k}}}"), &v.as_str().map(String::from).unwrap_or_else(|| v.to_string()));
+    }
+    t
 }

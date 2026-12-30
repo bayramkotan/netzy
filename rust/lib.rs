@@ -13,6 +13,7 @@
 //! [`Engine::call`] takes every operation as JSON, the same in Rust, Python and JavaScript.
 //! The state is in [`Lab`], without anything vendor specific; the modules `ios` and `vrp` are the Cisco and Huawei dialects on top of it.
 
+pub mod acl;
 mod api;
 mod aruba;
 mod convert;
@@ -31,6 +32,7 @@ mod show;
 mod tree;
 mod tree_show;
 pub mod proto;
+pub mod plan;
 pub mod recipe;
 mod proto_cli;
 pub mod sim;

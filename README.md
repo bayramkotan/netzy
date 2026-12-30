@@ -23,6 +23,7 @@ nz trace PC1 PC2            one packet, step by step
 nz R1 "show ip route"       a command on a device
 nz console R1               sit down at the device: Tab, ? and history work
 nz gui                      the same lab in Netzy Lab, the graphical program (not public yet)
+nz plan Sales=20 IT=5 --guests       a whole network from a few answers, with the reasons
 nz recipes                  templates with values to fill in, for eight vendors
 nz push COM3 access-switch --vendor cisco    load one into a real switch over its console cable
 ```
@@ -57,6 +58,25 @@ nz ping PC1 R1
 ```
 
 The lab is one readable file, `lab.netzy.json`, that fits in Git. `nz load R1 router.cfg` types an existing configuration into a device and lists every line it could not use; `nz export` writes all configurations as files. `nz shell` keeps the lab open, `nz help` shows the rest.
+
+## A network from answers
+
+Say who works where. The network is designed, addressed, configured and explained, in the language of any of the eight vendors or a mix of them.
+
+```
+$ nz plan Sales=30 IT=8 --branch Izmir=12 --guests --two-lines --sturdy --vendor mixed
+8 devices, 23 cables, 6 networks for 50 people
+
+- Everything in the middle exists twice, and every switch has a cable to both. If one breaks, the traffic goes the other way by itself.
+  SW1, SW2, CORE1, CORE2
+...
+$ nz check                  mistakes in this lab, and whether everybody reaches whom they should
+$ nz whatif                 breaks every device and every cable once, on a copy, and says what stops
+stops          SW1 fails: SALES-1 -x-> INTERNET, ...
+keeps working  cable EDGE1:ge-0/0/0 - ISP1:GigabitEthernet0/0
+```
+
+`nz check` and `nz whatif` work in every lab, planned or not. The provider and the internet are played by a few routers with routes back; address translation (NAT) is not simulated yet, a real network needs it there.
 
 ## Templates for any vendor
 
@@ -102,6 +122,7 @@ This part was tested against the simulated devices on a serial line, not yet aga
 | Spanning tree | on from the start; a tree per VLAN on Cisco (PVST+, Rapid PVST+), one for all on the others (MSTP, RSTP), and all of them in one network. SR Linux has none, as on the device. Priorities, `root primary`, costs, port priorities, edge ports |
 | OSPF | areas and border routers, router IDs, costs, passive interfaces, designated routers, default route, redistribution; all vendors as neighbours. A missing neighbour is explained: `no neighbour R2: area 0 here, area 1 there` |
 | IPv4 | ARP and proxy ARP, longest match, static, default and floating static routes, subinterfaces (802.1Q), VLAN interfaces, loopbacks, secondary addresses, TTL |
+| Access lists | permit and deny by source, destination and protocol (ip, icmp, tcp, udp), in or out at interfaces with an address: Cisco, Arista and Aruba lists, Huawei and HPE `acl`, Junos firewall filters, SR Linux ACLs, RouterOS `/ip firewall filter` in the forward chain. A dropped packet names the rule. Ports and logging are not simulated |
 | ICMP | ping, traceroute, unreachable, time exceeded |
 | Command language | Cisco IOS: about 185 commands with abbreviations, `?`, Tab, `do`, `no`, `interface range`, output filters (`\| include`) and the messages of the device. `nz commands router` lists them, `--vendor` those of the others. Huawei VRP: about 170 commands with views, `display`, `undo`, `display this` and hybrid ports; `nz add router R1 --vendor huawei`, `nz commands router --vendor huawei`. Arista EOS (about 185) and HPE Comware (about 170) have their own forms: `ip address 10.0.0.1/24`, `port access vlan 10`; their tables look like those of Cisco and Huawei. Aruba AOS-CX (about 140) has its own commands and tables |
 | A draft first | Juniper Junos and Nokia SR Linux change a draft: `set`, `delete`, `edit`, `show \| compare`, `commit check`, `commit confirmed`, `rollback 1`; `enter candidate`, `diff`, `commit now`, `save startup`. A mistake stops the commit and says where it is. Configurations are read as `set` lines or as blocks |
@@ -157,7 +178,8 @@ Every operation is a JSON request, `{"op": "ping", "from": "PC1", "to": "PC2"}`,
 | `exec` `prompt` `help` `complete` `commands` | a device terminal: output, prompt, kind of error, log messages; several sessions per device |
 | `config` `configure` `convert` `compare` | read, write, translate and compare configurations |
 | `vendors` `recipes` `recipe` `fill` | templates with values |
-| `wish` | what a click asks for, written in Cisco's words, as the commands of a Juniper, Nokia, Aruba or MikroTik device |
+| `plan` `goals` `check` `risks` `whatif` | a network from answers; who should reach whom; mistakes with a repair; what fails when something breaks |
+| `wish` | configuration lines in Cisco's words, as the commands of a device of any vendor |
 | `ping` `traceroute` `events` `advance` | send packets and receive every step with time, device, port and frame, ready to animate |
 
 The state of a lab contains nothing vendor specific. Command languages sit on top of it.

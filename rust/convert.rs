@@ -111,6 +111,7 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
         }
     }
     crate::proto_cli::convert(&mut n, from, &mut notes);
+    crate::acl::convert(&mut n, from);
     if to.written() && n.kind.switches() {
         // A port in a VLAN that does not exist is asleep at Cisco; here the text would not be taken.
         for i in 0..n.ports {

@@ -73,6 +73,17 @@ static JUNOS: &[Cmd] = crate::commands! {
     "1" "sl" "protocols mstp interface WORD cost <1-200000000>" "s-cost"
     "1" "sl" "protocols mstp interface WORD priority <0-240>" "s-port"
     "" "" "protocols lldp interface WORD" "-"
+    "1" "" "interfaces IFACE unit <0-16385> family inet filter input WORD" "f-in"
+    "1" "" "interfaces IFACE unit <0-16385> family inet filter output WORD" "f-out"
+    "" "" "firewall family inet filter WORD term WORD" "f-term"
+    "" "" "firewall family inet filter WORD term WORD from source-address PREFIX" "f-src"
+    "" "" "firewall family inet filter WORD term WORD from destination-address PREFIX" "f-dst"
+    "1" "" "firewall family inet filter WORD term WORD from protocol icmp" "f-icmp"
+    "1" "" "firewall family inet filter WORD term WORD from protocol tcp" "f-tcp"
+    "1" "" "firewall family inet filter WORD term WORD from protocol udp" "f-udp"
+    "1" "" "firewall family inet filter WORD term WORD then accept" "f-accept"
+    "1" "" "firewall family inet filter WORD term WORD then discard" "f-drop"
+    "1" "" "firewall family inet filter WORD term WORD then reject" "f-drop"
     "" "rl" "policy-options policy-statement WORD" "-"
     "" "rl" "policy-options policy-statement WORD from protocol static" "p-static"
     "" "rl" "policy-options policy-statement WORD from protocol direct" "p-direct"
@@ -114,6 +125,28 @@ static SRL: &[Cmd] = crate::commands! {
     "" "" "interface IFACE subinterface <0-9999> ipv4 address PREFIX" "u-addr"
     "" "" "network-instance WORD" "ni"
     "1" "" "network-instance WORD type default" "ni"
+    "" "" "acl acl-filter WORD type ipv4" "-"
+    "" "" "acl acl-filter WORD type ipv4 entry <1-65535>" "f-term"
+    "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match ipv4 source-ip prefix PREFIX" "f-src"
+    "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match ipv4 destination-ip prefix PREFIX" "f-dst"
+    "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match ipv4 protocol icmp" "f-icmp"
+    "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match ipv4 protocol tcp" "f-tcp"
+    "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match ipv4 protocol udp" "f-udp"
+    "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> action accept" "f-accept"
+    "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> action drop" "f-drop"
+    "" "" "acl interface WORD" "-"
+    "" "" "acl interface WORD input acl-filter WORD type ipv4" "f-at-in"
+    "" "" "acl interface WORD output acl-filter WORD type ipv4" "f-at-out"
+    "" "rl" "routing-policy prefix-set WORD prefix PREFIX mask-length-range exact" "y-set"
+    "" "rl" "routing-policy policy WORD" "-"
+    "1" "rl" "routing-policy policy WORD default-action policy-result accept" "y-rest-accept"
+    "1" "rl" "routing-policy policy WORD default-action policy-result reject" "-"
+    "" "rl" "routing-policy policy WORD statement WORD" "-"
+    "1" "rl" "routing-policy policy WORD statement WORD match protocol static" "y-static"
+    "1" "rl" "routing-policy policy WORD statement WORD match protocol local" "y-local"
+    "1" "rl" "routing-policy policy WORD statement WORD match prefix-set WORD" "y-use"
+    "1" "rl" "routing-policy policy WORD statement WORD action policy-result accept" "y-accept"
+    "1" "rl" "routing-policy policy WORD statement WORD action policy-result reject" "y-reject"
     "1" "" "network-instance WORD type ip-vrf" "ni-vrf"
     "1" "sl" "network-instance WORD type mac-vrf" "ni-mac"
     "1" "" "network-instance WORD admin-state enable" "ni"
@@ -137,6 +170,7 @@ static SRL: &[Cmd] = crate::commands! {
     "1" "rl" "network-instance WORD protocols ospf instance WORD admin-state enable" "o-on"
     "1" "rl" "network-instance WORD protocols ospf instance WORD admin-state disable" "o"
     "1" "rl" "network-instance WORD protocols ospf instance WORD router-id A.B.C.D" "o-rid"
+    "1" "rl" "network-instance WORD protocols ospf instance WORD export-policy WORD" "o-export"
     "" "rl" "network-instance WORD protocols ospf instance WORD area A.B.C.D" "o"
     "" "rl" "network-instance WORD protocols ospf instance WORD area A.B.C.D interface WORD" "o-if"
     "1" "rl" "network-instance WORD protocols ospf instance WORD area A.B.C.D interface WORD admin-state enable" "o-if"
@@ -351,7 +385,7 @@ fn flatten(v: Vendor, text: &str) -> Vec<(usize, String)> {
 }
 
 /// Words that name one of several: `unit 0`, `area 0.0.0.0`.
-const KEYED: &[&str] = &["unit", "area", "route", "policy-statement", "term", "family", "qualified-next-hop", "subinterface", "network-instance", "group", "nexthop", "instance", "address", "interface"];
+const KEYED: &[&str] = &["unit", "area", "route", "policy-statement", "term", "family", "qualified-next-hop", "subinterface", "network-instance", "group", "nexthop", "instance", "address", "interface", "filter", "acl-filter", "entry", "prefix-set", "policy", "statement"];
 
 /// Statements as nested blocks. `end`: what closes a statement.
 fn blocks(lines: &[&str], pad: usize, end: &str, out: &mut Vec<String>) {
@@ -526,8 +560,81 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
         }
     }
     if v == Vendor::Juniper { junos(&mut n, &rows, f, &mut bad) } else { srl(&mut n, &rows, f, &mut bad) }
+    filters(&mut n, &rows, &mut bad);
     bad.sort();
     (n, bad)
+}
+
+/// Filters and where they are used.
+fn filters(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], bad: &mut Bad) {
+    use crate::acl::*;
+    #[derive(Default)]
+    struct Term {
+        src: Vec<Net>,
+        dst: Vec<Net>,
+        proto: Option<Proto>,
+        act: Option<bool>,
+        line: usize,
+    }
+    let nokia = n.vendor == Vendor::Nokia;
+    let mut all: Vec<((String, String), Term)> = vec![];
+    let mut uses: Vec<(usize, String, bool, String)> = vec![];
+    for (k, id, a) in rows.iter().filter(|r| r.1.starts_with("f-")) {
+        match *id {
+            "f-in" | "f-out" => uses.push((*k, format!("{}.{}", a[0], a[1]), *id == "f-in", a[2].clone())),
+            "f-at-in" | "f-at-out" => uses.push((*k, a[0].clone(), *id == "f-at-in", a[1].clone())),
+            _ => {
+                let key = (a[0].clone(), a[1].clone());
+                let i = all.iter().position(|t| t.0 == key).unwrap_or_else(|| {
+                    all.push((key, Term { line: *k, ..Default::default() }));
+                    all.len() - 1
+                });
+                let t = &mut all[i].1;
+                match *id {
+                    "f-src" => t.src.push(Net::new(net(&a[2]).network(), net(&a[2]).len)),
+                    "f-dst" => t.dst.push(Net::new(net(&a[2]).network(), net(&a[2]).len)),
+                    "f-icmp" => t.proto = Some(Proto::Icmp),
+                    "f-tcp" => t.proto = Some(Proto::Tcp),
+                    "f-udp" => t.proto = Some(Proto::Udp),
+                    "f-accept" => t.act = Some(true),
+                    "f-drop" => t.act = Some(false),
+                    _ => {}
+                }
+            }
+        }
+    }
+    if nokia {
+        // Entries are asked by number, whatever the order of the text.
+        all.sort_by_key(|t| (t.0 .0.clone(), t.0 .1.parse::<u32>().unwrap_or(0)));
+    }
+    for ((name, term), t) in all {
+        let list = n.acls.entry(name.clone()).or_default();
+        // Junos accepts what a term matches when nothing is said.
+        let Some(permit) = t.act.or((!nokia).then_some(true)) else {
+            bad.push((t.line, format!("entry {term} of {name} has no action")));
+            continue;
+        };
+        let base = term.parse::<u32>().ok().filter(|x| list.rules.last().is_none_or(|l| l.seq < *x)).unwrap_or_else(|| list.rules.last().map(|l| l.seq / 10 * 10 + 10).unwrap_or(10));
+        let one = |v: Vec<Net>| if v.is_empty() { vec![ANY] } else { v };
+        let mut seq = base;
+        for src in one(t.src) {
+            for dst in one(t.dst.clone()) {
+                list.rules.push(Rule { seq, permit, proto: t.proto.unwrap_or(Proto::Any), src, dst });
+                seq += 1;
+            }
+        }
+    }
+    for (k, at, inbound, name) in uses {
+        if !n.acls.contains_key(&name) {
+            bad.push((k, format!("filter {name} is not defined")));
+        }
+        let Some(i) = behind(n, &at).filter(|i| !n.is_switchport(*i)) else {
+            bad.push((k, format!("{at}: netzy filters only at interfaces with an address")));
+            continue;
+        };
+        let f = &mut n.ifaces[i];
+        *(if inbound { &mut f.acl_in } else { &mut f.acl_out }) = Some(name);
+    }
 }
 
 fn drop_it<T>(_: T, _: usize) {}
@@ -976,6 +1083,31 @@ fn srl(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], mut f: Facts
     }
     if on {
         ospf.id = ospf.id.or(rid);
+        for (k, _, a) in rows.iter().filter(|r| r.1 == "o-export" && r.2[0] == "default") {
+            let of = |r: &&(usize, &'static str, Vec<String>)| r.1.starts_with("y-") && r.2[0] == a[2];
+            if !rows.iter().any(|r| of(&r)) {
+                bad.push((*k, format!("policy {} is not defined", a[2])));
+            }
+            let mut steps: Vec<&String> = rows.iter().filter(of).filter_map(|r| r.2.get(1)).collect();
+            steps.sort_by_key(|x| x.parse::<u32>().unwrap_or(0));
+            steps.dedup();
+            let mut refused = false;
+            for st in steps {
+                let has = |id: &str| rows.iter().filter(of).any(|r| r.1 == id && r.2.get(1) == Some(st));
+                let sets: Vec<&String> = rows.iter().filter(of).filter(|r| r.1 == "y-use" && r.2[1] == *st).map(|r| &r.2[2]).collect();
+                let default = rows.iter().any(|r| r.1 == "y-set" && sets.contains(&&r.2[0]) && net(&r.2[1]).len == 0);
+                if has("y-reject") {
+                    refused |= default;
+                } else if has("y-accept") {
+                    let all = sets.is_empty() && has("y-static");
+                    ospf.statics |= all;
+                    ospf.connected |= has("y-local");
+                    if !refused && (default || all && n.routes.iter().any(|r| r.net.len == 0)) {
+                        ospf.default = Some(false);
+                    }
+                }
+            }
+        }
         n.ospf = Some(ospf);
         ospf_ifs(n, f, bad);
     }
@@ -1756,6 +1888,15 @@ pub(crate) fn between(v: Vendor, kind: Kind, old: &[String], goal: &[String], go
             put(&mut now, &t);
             out.push(format!("{h}{l}"));
         }
+    }
+    // Terms are asked in the order of the text, and new ones always come last: then the filter is written anew.
+    let terms = |t: &[String], name: &str| -> Vec<String> { t.iter().filter(|l| under(l, &format!("firewall family inet filter {name}"))).cloned().collect() };
+    let mut names: Vec<String> = goal.iter().filter_map(|l| l.strip_prefix("firewall family inet filter ")?.split(' ').next().map(String::from)).collect();
+    names.dedup();
+    for name in names.iter().filter(|n| terms(&now, n) != terms(&goal, n)) {
+        out.retain(|l| !l.contains(&format!("firewall family inet filter {name} ")));
+        out.push(format!("delete firewall family inet filter {name}"));
+        out.extend(terms(&goal, name).iter().map(|l| format!("{h}{l}")));
     }
     if out.is_empty() {
         return out;

@@ -356,6 +356,9 @@ impl Lab {
         match frame.payload {
             Payload::Arp(a) => self.arp_in(d, i, a),
             Payload::Ip(p) => {
+                if !self.passes(d, i, true, &p) {
+                    return;
+                }
                 let f = &self.devices[d].ifaces[i];
                 let all = p.dst == Ip::BROADCAST || f.ips.iter().any(|n| n.len < 31 && n.broadcast() == p.dst);
                 if all || self.owns(d, p.dst).is_some() {
@@ -417,6 +420,9 @@ impl Lab {
             Some(Route { net, code, sub, hop: Some((o, via)), .. }) => {
                 let next = via.map(|v| format!("next hop {v}")).unwrap_or("directly connected".into());
                 self.log(d, Some(o), "route", format!("{} matches {code}{}{sub} {net}, {next}", p.dst, if sub.is_empty() { "" } else { " " }), None);
+                if !self.passes(d, o, false, &p) {
+                    return;
+                }
                 self.send_via(d, o, via.unwrap_or(p.dst), p)
             }
             r => {
@@ -427,7 +433,7 @@ impl Lab {
         }
     }
 
-    fn complain(&mut self, d: usize, me: Option<Ip>, about: &Packet, l4: L4) {
+    pub(crate) fn complain(&mut self, d: usize, me: Option<Ip>, about: &Packet, l4: L4) {
         if about.is_error() {
             return; // never an error about an error
         }

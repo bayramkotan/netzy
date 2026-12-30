@@ -3,6 +3,7 @@
 use crate::convert::convert;
 use crate::ios::{At, Session};
 use crate::model::*;
+use crate::net::{len_of, Net};
 use crate::{dialect, ros, tree};
 
 pub struct Wish {
@@ -29,23 +30,58 @@ fn steps(dev: &Device, goal: &[String], gone: &[String]) -> Vec<String> {
 
 /// Whose simple mode speaks through Cisco's words.
 fn wished(v: Vendor) -> bool {
-    v.written() || v == Vendor::Aruba
+    v.written() || v == Vendor::Aruba || v.family() == Vendor::Huawei
 }
 
 impl Lab {
     /// Everything but the past: to try something out.
-    fn copy(&self) -> Lab {
+    pub(crate) fn copy(&self) -> Lab {
         let mut l = Lab::new("copy");
         l.devices = self.devices.clone();
         l.links = self.links.clone();
         l.now = self.now;
+        l.plan = self.plan.clone();
         l
     }
 
     pub fn wish(&self, d: usize, lines: &[String]) -> Result<Wish, String> {
         let dev = &self.devices[d];
-        if !wished(dev.vendor) || dev.kind == Kind::Host {
+        if dev.kind == Kind::Host {
             return Err(format!("{} takes its commands as they are", dev.name));
+        }
+        if !wished(dev.vendor) {
+            // Cisco and Arista are spoken to as they are; only tried out.
+            let mut lab = self.copy();
+            let mut s = Session { at: At::Config, ..Default::default() };
+            // Arista writes networks of routes with their length.
+            let short = |l: &String| -> String {
+                let w: Vec<&str> = l.split_whitespace().collect();
+                if dev.vendor == Vendor::Arista {
+                    if let Some(i) = w.windows(4).position(|x| x[0] == "ip" && x[1] == "ospf" && x[3] == "area") {
+                        return [&w[..i + 2], &w[i + 3..]].concat().join(" ");
+                    }
+                }
+                if dev.vendor == Vendor::Arista && l.contains("spanning-tree vlan 1-4094 ") {
+                    return l.replace("vlan 1-4094 ", "");
+                }
+                if dev.vendor == Vendor::Arista && w.contains(&"redistribute") {
+                    return l.replace(" subnets", "");
+                }
+                if dev.vendor == Vendor::Arista && w.first().is_some_and(|x| x.eq_ignore_ascii_case("encapsulation")) && w.get(2) != Some(&"vlan") {
+                    return format!("encapsulation dot1q vlan {}", w[2..].join(" "));
+                }
+                let k = if w.first() == Some(&"no") { 1 } else { 0 };
+                match (w.get(k..k + 2), w.get(k + 2).and_then(|x| x.parse().ok()), w.get(k + 3).and_then(|x| x.parse().ok()).and_then(len_of)) {
+                    (Some(["ip", "route"]), Some(ip), Some(len)) if dev.vendor == Vendor::Arista => format!("{} {} {}", w[..k + 2].join(" "), Net::new(ip, len), w[k + 4..].join(" ")).trim().to_string(),
+                    _ => l.clone(),
+                }
+            };
+            let lines: Vec<String> = lines.iter().map(short).collect();
+            let refused = lines.iter().map(|l| (l.clone(), lab.dev_exec(d, &mut s, l))).filter(|r| r.1.error.is_some()).map(|(l, r)| (l, r.out)).collect();
+            let mut commands = vec!["enable".to_string(), "configure terminal".into()];
+            commands.extend(lines.iter().cloned());
+            commands.push("end".into());
+            return Ok(Wish { commands, refused, notes: vec![] });
         }
         let (mut cisco, _) = convert(dev, Vendor::Cisco);
         if dev.kind == Kind::Switch {
@@ -118,6 +154,9 @@ impl Lab {
         if dev.vendor == Vendor::Aruba {
             let full = |x: &Device| crate::export::write(x, false).0;
             return Ok(Wish { commands: crate::aruba::between(&full(&a), &full(&b)), refused, notes });
+        }
+        if dev.vendor.family() == Vendor::Huawei {
+            return Ok(Wish { commands: crate::vrp::between(&dialect::config(&a, true), &dialect::config(&b, true)), refused, notes });
         }
         let (a, end) = (a.text, dialect::config(&convert(&b, Vendor::Arista).0, true));
         let b = b.text;

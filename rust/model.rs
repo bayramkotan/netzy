@@ -233,6 +233,9 @@ pub struct Iface {
     /// OSPF switched on for this interface alone.
     pub ospf_area: Option<u32>,
     pub ospf_passive: Option<bool>,
+    /// Names of the lists that packets are checked against, coming in and going out.
+    pub acl_in: Option<String>,
+    pub acl_out: Option<String>,
     pub count: Counters,
     /// The other end of the cable: device, port, one-way delay in microseconds.
     pub peer: Option<(usize, usize, u64)>,
@@ -277,6 +280,9 @@ pub struct Device {
     pub banner: String,
     pub stp: crate::proto::Stp,
     pub ospf: Option<crate::proto::Ospf>,
+    pub acls: BTreeMap<String, crate::acl::Acl>,
+    /// How many packets a rule decided about: list and number of the rule.
+    pub hits: BTreeMap<(String, u32), u64>,
     /// The configuration, statement by statement, where it is what the device keeps.
     pub text: Vec<String>,
     /// Changes that wait for a commit.
@@ -326,6 +332,8 @@ impl Device {
             banner: String::new(),
             stp: crate::proto::Stp::new(vendor),
             ospf: None,
+            acls: BTreeMap::new(),
+            hits: BTreeMap::new(),
             text: vec![],
             draft: None,
             past: vec![],
@@ -374,6 +382,7 @@ impl Device {
         self.banner.clear();
         self.stp = crate::proto::Stp::new(self.vendor);
         self.ospf = None;
+        self.acls.clear();
         self.forget();
     }
 
@@ -413,6 +422,7 @@ impl Device {
         self.arp.clear();
         self.macs.clear();
         self.waiting.clear();
+        self.hits.clear();
     }
 
     pub fn base_mac(&self) -> Mac {
@@ -438,6 +448,8 @@ impl Device {
             duplex: "auto".into(),
             stp_cost: None,
             stp_prio: None,
+            acl_in: None,
+            acl_out: None,
             edge: false,
             ospf_cost: None,
             ospf_prio: None,
@@ -469,6 +481,7 @@ impl Device {
             n.vlans.insert(1, "default".into());
         }
         n.routes.clear();
+        n.acls.clear();
         n.gateway = None;
         n.ip_routing = self.kind != Kind::Switch;
         n.banner.clear();
@@ -679,6 +692,8 @@ pub struct Lab {
     pub(crate) sim: crate::sim::Queue,
     /// Notes and coloured areas of a user interface: kept, not understood.
     pub drawings: Vec<serde_json::Value>,
+    /// What a planned network was planned from, see `plan`.
+    pub plan: serde_json::Value,
     pub(crate) memo: std::sync::Mutex<crate::proto::Memo>,
 }
 
@@ -696,6 +711,7 @@ impl Lab {
             next_id: 1,
             sim: Default::default(),
             drawings: vec![],
+            plan: serde_json::Value::Null,
             memo: Default::default(),
         }
     }
@@ -770,6 +786,8 @@ impl Lab {
             d.hostname = name.into();
         }
         let old = std::mem::replace(&mut d.name, name.into());
+        renamed(&mut self.plan, &old, name);
+        let d = &mut self.devices[i];
         if d.vendor.written() && d.kind != Kind::Host {
             let new = d.first_text().swap_remove(0);
             for t in d.text.iter_mut().chain(d.draft.iter_mut().flatten()) {
@@ -995,5 +1013,25 @@ impl Lab {
     pub fn owns(&self, d: usize, ip: Ip) -> Option<usize> {
         let dev = &self.devices[d];
         (0..dev.ifaces.len()).find(|&i| dev.ifaces[i].ips.iter().any(|n| n.ip == ip) && self.up(d, i))
+    }
+}
+
+/// The plan speaks of devices by name.
+fn renamed(v: &mut serde_json::Value, old: &str, new: &str) {
+    use serde_json::Value;
+    match v {
+        Value::Array(a) => a.iter_mut().for_each(|x| match x {
+            Value::String(s) if s == old => *s = new.into(),
+            x => renamed(x, old, new),
+        }),
+        Value::Object(m) => {
+            for (k, x) in m.iter_mut().filter(|x| x.0 != "answers" && x.0 != "args") {
+                match x {
+                    Value::String(s) if ["from", "to", "off", "device"].contains(&k.as_str()) && s == old => *s = new.into(),
+                    x => renamed(x, old, new),
+                }
+            }
+        }
+        _ => {}
     }
 }

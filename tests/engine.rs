@@ -265,13 +265,13 @@ fn ios_commands(vendor: &str) {
             let port = if vendor == "arista" { "et1" } else if vendor == "aruba" { "1/1/1" } else if kind == "l3switch" { "g1/0/1" } else { "g0/1" };
             let into_port = format!("int {port}");
             let line: Vec<&str> = c["command"].as_str().unwrap().split(' ').map(|w| match w {
-                "A.B.C.D" => "255.255.255.0", "WORD" => "abc", "LINE" => "show clock", "IFACE" => port, "VLANS" => "30", "PREFIX" => "10.1.0.0/16",
+                "A.B.C.D" => "255.255.255.0", "WORD" => "abc", "LINE" if c["mode"] == "access list" => if c["command"].as_str().unwrap().starts_with('<') { "permit ip any any" } else { "ip any any" }, "LINE" if c["command"].as_str().unwrap().starts_with("access-list") => "any", "LINE" => "show clock", "IFACE" => port, "VLANS" => "30", "PREFIX" => "10.1.0.0/16",
                 w if w.starts_with('<') => &w[1..w.find('-').unwrap()], w => w,
             }).collect();
             let line = line.join(" ");
             let into: &[&str] = match c["mode"].as_str().unwrap() {
                 "user" => &["exit"], "privileged" => &["enable"], "config" => &["enable", "conf t"],
-                "interface" => &["enable", "conf t", &into_port], "router" => &["enable", "conf t", "ip routing", "router ospf 1"], _ => &["enable", "conf t", "vlan 9"],
+                "interface" => &["enable", "conf t", &into_port], "router" => &["enable", "conf t", "ip routing", "router ospf 1"], "access list" if vendor == "aruba" => &["conf t", "access-list ip T"], "access list" if vendor == "arista" => &["enable", "conf t", "ip access-list T"], "access list" => &["enable", "conf t", "ip access-list extended T"], _ => &["enable", "conf t", "vlan 9"],
             };
             let id = format!("s{line}{}", c["mode"]);
             for l in into {
@@ -303,7 +303,7 @@ fn ios_commands(vendor: &str) {
 fn wrong_requests_are_answered() {
     let mut e = Engine::default();
     for q in [json!(null), json!({"op": "fly"}), json!({"op": "add", "kind": "toaster", "name": "T"}), json!({"op": "add", "kind": "host", "name": "a b"}),
-        json!({"op": "exec", "device": "R1", "command": "x"}), json!({"op": "load", "lab": {"netzy": 5}}), json!({"op": "load", "lab": 5}), json!({"op": "new", "template": "x"})] {
+        json!({"op": "exec", "device": "R1", "command": "x"}), json!({"op": "load", "lab": {"netzy": 6}}), json!({"op": "load", "lab": 5}), json!({"op": "new", "template": "x"})] {
         assert_eq!(e.call(&q)["ok"], false, "{q}");
     }
     assert!(e.call_text("{").contains("not JSON"));
@@ -392,12 +392,12 @@ fn vrp_commands(vendor: &str, kinds: [(&str, &str); 3]) {
         for c in list.as_array().unwrap() {
             let mode = c["mode"].as_str().unwrap();
             let line: Vec<&str> = c["command"].as_str().unwrap().split(' ').map(|w| match w {
-                "A.B.C.D" => "10.1.1.0", "MASK" => "24", "WORD" => "abc", "LINE" => "30", "IFACE" => port,
+                "A.B.C.D" => "10.1.1.0", "MASK" => "24", "WORD" => "abc", "LINE" if mode == "access list" => "permit ip", "LINE" => "30", "IFACE" => port,
                 w if w.starts_with('<') => &w[1..w.find('-').unwrap()], w => w,
             }).collect();
             let line = line.join(" ");
             let into: &[&str] = match mode {
-                "user" => &[], "system" => &["system-view"], "interface" => &["sys", if kind == "router" { &sub } else { &main }], "ospf" => &["sys", "ospf 1"], "ospf area" => &["sys", "ospf 1", "area 0"], _ => &["sys", "vlan 9"],
+                "user" => &[], "system" => &["system-view"], "interface" => &["sys", if kind == "router" { &sub } else { &main }], "ospf" => &["sys", "ospf 1"], "ospf area" => &["sys", "ospf 1", "area 0"], "access list" => &["sys", "acl 3000"], _ => &["sys", "vlan 9"],
             };
             let id = format!("s{line}{mode}");
             for l in into {

@@ -79,6 +79,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
     if d.gateway.is_some() || !d.routes.is_empty() {
         t.push("!".into());
     }
+    t.extend(crate::acl::ios_config(d));
     if !d.banner.is_empty() {
         if arista {
             t.push("banner motd".into());
@@ -141,6 +142,7 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
             p(format!("ip address {at}{}", if k > 0 { " secondary" } else { "" }));
         }
     }
+    crate::acl::ios_iface(d, i).into_iter().for_each(&mut p);
     crate::proto_cli::ios_iface(d, i).into_iter().for_each(&mut p);
     if f.speed != "auto" {
         p(format!("speed {}", f.speed));
@@ -759,6 +761,60 @@ static HELP: &[(&str, &str)] = &[
     ("<0-15>", "Steps of 4096 at the switch, of 16 at a port"),
     ("port-type", "What is connected here"),
     ("admin-edge", "Only a computer is connected here"),
+    ("access-list", "Which packets may pass"),
+    ("ip access-list", "Which packets may pass"),
+    ("extended", "Looks at source, destination and protocol"),
+    ("standard", "Looks at the source only"),
+    ("permit", "Let packets through"),
+    ("deny", "Stop packets"),
+    ("remark", "A note"),
+    ("<1-2147483647>", "Number of the rule, the lowest is asked first"),
+    ("access-group", "Check packets of this interface against a list"),
+    ("in", "Packets coming in"),
+    ("out", "Packets going out"),
+    ("access-lists", "Access lists and how often they matched"),
+    ("<1-199>", "1-99 looks at the source, 100-199 at everything"),
+    ("apply", "Use a list here"),
+    ("routed-in", "Packets coming in to be routed"),
+    ("routed-out", "Packets going out after routing"),
+    ("hitcounts", "How often the rules matched"),
+    ("<2000-3999>", "2000-2999 looks at the source, 3000-3999 at everything"),
+    ("<3000-3999>", "Number of an advanced list"),
+    ("<2000-2999>", "Number of a basic list"),
+    ("acl", "Access lists: which packets may pass"),
+    ("number", "By number"),
+    ("rule", "A rule: permit or deny, what, from where, to where"),
+    ("<0-4294967294>", "Number of the rule, the lowest is asked first"),
+    ("traffic-filter", "Check packets of this interface against a list"),
+    ("packet-filter", "Check packets of this interface against a list"),
+    ("inbound", "Packets coming in"),
+    ("outbound", "Packets going out"),
+    ("firewall", "Which packets may pass"),
+    ("filter", "A filter, or where it is used"),
+    ("input", "Packets coming in"),
+    ("output", "Packets going out"),
+    ("source-address", "Where the packet comes from"),
+    ("destination-address", "Where the packet goes"),
+    ("tcp", "TCP"),
+    ("udp", "UDP"),
+    ("icmp", "Ping and its messages"),
+    ("acl-filter", "A list of entries"),
+    ("entry", "A rule"),
+    ("match", "What it looks at"),
+    ("source-ip", "Where the packet comes from"),
+    ("destination-ip", "Where the packet goes"),
+    ("prefix", "A network"),
+    ("action", "What happens to the packet"),
+    ("drop", "Throw it away"),
+    ("routing-policy", "Which routes are told to others"),
+    ("prefix-set", "A group of networks"),
+    ("mask-length-range", "How long the mask may be"),
+    ("policy", "A policy"),
+    ("statement", "A step of the policy"),
+    ("default-action", "When no step fits"),
+    ("policy-result", "Take it or not"),
+    ("export-policy", "Policy that says what else is announced"),
+    ("local", "Networks connected here"),
 ];
 
 pub fn help_text(line: &str, word: &str) -> &'static str {

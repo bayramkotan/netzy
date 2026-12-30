@@ -17,6 +17,8 @@ pub enum At {
     Router(u16),
     /// An OSPF area, at Huawei.
     Area(u16, u32),
+    /// An access list by its name.
+    Acl(String),
     /// A section that is not simulated yet: its lines are reported, not applied.
     Skip(&'static str),
 }
@@ -134,9 +136,9 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "UP" "sl" "show spanning-tree" "sh-stp"
     "UP" "sl" "show spanning-tree vlan <1-4094>" "sh-stp"
 
-    "CIVR" "" "end" "end"
-    "CIVR" "" "exit" "up"
-    "CIVR" "" "do LINE" "do"
+    "CIVRL" "" "end" "end"
+    "CIVRL" "" "exit" "up"
+    "CIVRL" "" "do LINE" "do"
     "C" "" "hostname WORD" "host"
     "C" "" "no hostname" "no-host"
     "C" "" "interface IFACE" "int"
@@ -183,6 +185,31 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "C" "sl" "spanning-tree vlan VLANS root secondary" "p-stp-root2"
     "C" "rl" "router ospf <1-65535>" "p-ospf"
     "C" "rl" "no router ospf <1-65535>" "p-no-ospf"
+
+    "C" "" "ip access-list extended WORD" "acl-ext"
+    "C" "" "ip access-list standard WORD" "acl-std"
+    "C" "" "no ip access-list extended WORD" "acl-no"
+    "C" "" "no ip access-list standard WORD" "acl-no"
+    "C" "" "access-list <1-199> permit LINE" "acl-line-permit"
+    "C" "" "access-list <1-199> deny LINE" "acl-line-deny"
+    "C" "" "access-list <1-199> remark LINE" "nothing"
+    "C" "" "no access-list <1-199>" "acl-no"
+    "L" "" "permit LINE" "acl-permit"
+    "L" "" "deny LINE" "acl-deny"
+    "L" "" "remark LINE" "nothing"
+    "L" "" "<1-2147483647> LINE" "acl-seq"
+    "L" "" "no <1-2147483647>" "acl-no-seq"
+    "L" "" "no permit LINE" "acl-no-permit"
+    "L" "" "no deny LINE" "acl-no-deny"
+    "I" "" "ip access-group WORD in" "acl-in"
+    "I" "" "ip access-group WORD out" "acl-out"
+    "I" "" "no ip access-group WORD in" "acl-no-in"
+    "I" "" "no ip access-group WORD out" "acl-no-out"
+    "UP" "" "show access-lists" "acl-show"
+    "UP" "" "show access-lists WORD" "acl-show"
+    "UP" "" "show ip access-lists" "acl-show"
+    "UP" "" "show ip access-lists WORD" "acl-show"
+    "P" "" "clear access-list counters" "acl-clear"
 
     "R" "rl" "router-id A.B.C.D" "p-rid"
     "R" "rl" "no router-id" "p-no-rid"
@@ -318,6 +345,7 @@ pub fn prompt(d: &Device, s: &Session) -> String {
             At::If(v) => return format!("{h}(config-if-{})#", short(v)),
             At::Vlan(v) => return format!("{h}(config-vlan-{})#", v[0]),
             At::Router(_) => return format!("{h}(config-router-ospf)#"),
+            At::Acl(n) => return format!("{h}(config-{}acl-{n})#", if d.acls.get(n).is_some_and(|a| a.basic) { "std-" } else { "" }),
             _ => {}
         }
     }
@@ -327,6 +355,7 @@ pub fn prompt(d: &Device, s: &Session) -> String {
             At::If(v) => return format!("{h}(config-{})#", if v[0].starts_with("vlan") { "if-vlan" } else if v[0].starts_with("loop") { "loopback-if" } else if v[0].contains('.') { "subif" } else { "if" }),
             At::Vlan(v) => return format!("{h}(config-vlan-{})#", v[0]),
             At::Router(n) => return format!("{h}(config-ospf-{n})#"),
+            At::Acl(_) => return format!("{h}(config-acl-ip)#"),
             _ => {}
         }
     }
@@ -339,6 +368,7 @@ pub fn prompt(d: &Device, s: &Session) -> String {
         At::If(_) => format!("{h}(config-if)#"),
         At::Vlan(_) => format!("{h}(config-vlan)#"),
         At::Router(_) | At::Area(..) => format!("{h}(config-router)#"),
+        At::Acl(n) => format!("{h}(config-{}-nacl)#", if d.acls.get(n).is_some_and(|a| a.basic) { "std" } else { "ext" }),
         At::Skip(p) => format!("{h}({p})#"),
     }
 }
@@ -351,11 +381,15 @@ fn letter(at: &At) -> char {
         At::If(_) => 'I',
         At::Vlan(_) => 'V',
         At::Router(_) | At::Area(..) => 'R',
+        At::Acl(_) => 'L',
     }
 }
 
 /// What Arista EOS says differently, and what it does not have.
 static ARISTA: &[Cmd] = crate::commands! {
+    "C" "" "ip access-list WORD" "acl-ext"
+    "C" "" "no ip access-list WORD" "acl-no"
+    "P" "" "clear ip access-lists counters" "acl-clear"
     "UP" "" "show spanning-tree root" "later"
     "C" "" "configure" "nothing"
     "P" "" "configure" "conf"
@@ -404,6 +438,19 @@ static ARISTA: &[Cmd] = crate::commands! {
 };
 /// Aruba AOS-CX: every port and address is written its own way, OSPF is said at the interface.
 static ARUBA: &[Cmd] = crate::commands! {
+    "C" "" "access-list ip WORD" "acl-ext"
+    "C" "" "no access-list ip WORD" "acl-no"
+    "I" "" "apply access-list ip WORD in" "acl-in"
+    "I" "" "apply access-list ip WORD out" "acl-out"
+    "I" "" "apply access-list ip WORD routed-in" "acl-in"
+    "I" "" "apply access-list ip WORD routed-out" "acl-out"
+    "I" "" "no apply access-list ip WORD in" "acl-no-in"
+    "I" "" "no apply access-list ip WORD out" "acl-no-out"
+    "I" "" "no apply access-list ip WORD routed-in" "acl-no-in"
+    "I" "" "no apply access-list ip WORD routed-out" "acl-no-out"
+    "UP" "" "show access-list" "acl-show"
+    "UP" "" "show access-list ip WORD" "acl-show"
+    "P" "" "clear access-list hitcounts all" "acl-clear"
     "P" "" "configure" "conf"
     "UP" "" "no page" "nothing"
     "UP" "" "page" "nothing"
@@ -473,6 +520,7 @@ static ARUBA: &[Cmd] = crate::commands! {
     "I" "rl" "no ip ospf passive" "p-if-no-quiet"
 };
 static NOT_ARUBA: &[&str] = &[
+    "ip access-list", "access-list <1-199>", "ip access-group", "show access-lists", "show ip access-lists", "clear access-list",
     "show interfaces", "show ip arp", "show ip ospf neighbor", "show ip interface", "show mac", "show vlan", "show arp", "show cdp", "show ip route", "show spanning-tree", "show ip protocols", "reload", "clear mac", "terminal", "ip domain",
     "ip domain-lookup", "ip default-gateway", "ip route A.B.C.D", "ip routing", "spanning-tree", "encapsulation dot1Q", "switchport", "switchport mode", "ip address A.B.C.D", "network", "passive-interface IFACE", "redistribute static subnets", "redistribute connected subnets", "interface range", "copy running-config",
 ];
@@ -627,7 +675,7 @@ impl Lab {
         };
         let mode = letter(&s.at);
         let mut m = find(mode);
-        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_)) {
+        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Acl(_)) {
             // Global commands work inside a section and leave it.
             let global = find('C');
             if matches!(global, Match::Ok(..)) {
@@ -666,7 +714,7 @@ impl Lab {
             _ => {}
         }
         let later = LATER.iter().any(|(ms, w)| ms.contains(mode) && starts(w, first))
-            || matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_)) && LATER.iter().any(|(ms, w)| *ms == "C" && starts(w, first));
+            || matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Acl(_)) && LATER.iter().any(|(ms, w)| *ms == "C" && starts(w, first));
         let show = first.len() >= 2 && "show".starts_with(first);
         // Only when the words are right for a real device but unknown here.
         let ours = Table { cmds: available(dev.kind, mode, dev.vendor), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() };
@@ -699,7 +747,7 @@ impl Lab {
             return self.ios_help(d, &Session { at: At::Priv, ..Default::default() }, line);
         }
         let table = Table { cmds: available(dev.kind, letter(&s.at), dev.vendor), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() };
-        let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_) | At::Router(_)).then(|| line.trim_start().strip_prefix("do ")).flatten();
+        let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_) | At::Router(_) | At::Acl(_)).then(|| line.trim_start().strip_prefix("do ")).flatten();
         if let Some(rest) = doing {
             return self.ios_help(d, &Session { at: At::Priv, ..Default::default() }, rest);
         }
@@ -724,7 +772,7 @@ impl Lab {
         if let (Some(rest), false) = (line.strip_prefix("do "), matches!(s.at, At::User | At::Priv)) {
             return self.ios_complete(d, &Session { at: At::Priv, ..Default::default() }, rest).map(|x| format!("do {x}"));
         }
-        try_mode(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_)).then(|| try_mode('C')).flatten())
+        try_mode(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Acl(_)).then(|| try_mode('C')).flatten())
     }
 
     fn ios_run(&mut self, d: usize, s: &mut Session, id: &str, a: &[String]) -> Reply {
@@ -799,6 +847,7 @@ impl Lab {
                 }
             }
             _ if id.starts_with("ar-") && !matches!(id, "ar-native" | "ar-allow" | "ar-allow-all") => return self.aruba_show(d, id, a),
+            _ if id.starts_with("acl-") => return self.acl_run(d, s, id, a),
             _ if id.starts_with("p-") => return self.proto_run(d, s, id, a),
             _ if id.starts_with("sh-stp") || id.starts_with("sh-ospf") || id == "sh-protocols" => return self.ios_proto_show(d, id, a),
             _ if id.starts_with("sh-") => return self.ios_show(d, id, a),

@@ -65,6 +65,7 @@ pub(crate) fn write(n: &Device, compact: bool) -> (Vec<String>, Vec<String>) {
                 && f.access == 1
                 && !f.edge
                 && !n.ifaces.iter().any(|s| s.kind == PortKind::Sub { parent: i })
+                && (&f.acl_in, &f.acl_out) == (&None, &None)
                 && (f.stp_cost, f.stp_prio, f.ospf_cost, f.ospf_prio, f.ospf_area) == (None, None, None, None, None);
             Port { f, name: f.name.clone(), area: area_of(n, i), quiet: passive(n, i), touched: !compact || !(plain || matches!(f.kind, PortKind::Svi(1)) && f.ips.is_empty()) }
         })
@@ -226,6 +227,24 @@ fn mikrotik(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             }
         }
     }
+    for p in list.iter().filter(|p| !p.f.ips.is_empty()) {
+        for (way, a) in [("in", &p.f.acl_in), ("out", &p.f.acl_out)] {
+            let Some((name, a)) = a.as_ref().and_then(|a| d.acls.get_key_value(a)) else { continue };
+            for r in &a.rules {
+                let mut l = format!("/ip firewall filter add chain=forward {way}-interface={}", iface(p.f));
+                if r.src.len > 0 {
+                    l += &format!(" src-address={}", r.src);
+                }
+                if r.dst.len > 0 {
+                    l += &format!(" dst-address={}", r.dst);
+                }
+                if r.proto != crate::acl::Proto::Any {
+                    l += &format!(" protocol={}", r.proto.name());
+                }
+                t.push(format!("{l} action={} comment={name}", if r.permit { "accept" } else { "drop" }));
+            }
+        }
+    }
     if !d.banner.is_empty() {
         t.push(format!("/system note set show-at-login=yes note={}", quoted(&d.banner).replace('\n', "\\n")));
     }
@@ -379,6 +398,28 @@ fn juniper(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             }
         }
     }
+    for (name, a) in &d.acls {
+        for r in &a.rules {
+            let head = format!("set firewall family inet filter {name} term {}", r.seq);
+            if r.src.len > 0 {
+                t.push(format!("{head} from source-address {}", r.src));
+            }
+            if r.dst.len > 0 {
+                t.push(format!("{head} from destination-address {}", r.dst));
+            }
+            if r.proto != crate::acl::Proto::Any {
+                t.push(format!("{head} from protocol {}", r.proto.name()));
+            }
+            t.push(format!("{head} then {}", if r.permit { "accept" } else { "discard" }));
+        }
+    }
+    for p in list {
+        for (way, a) in [("input", &p.f.acl_in), ("output", &p.f.acl_out)] {
+            if let Some(a) = a.as_ref().filter(|a| d.acls.get(*a).is_some_and(|x| !x.rules.is_empty()) && !p.f.ips.is_empty()) {
+                t.push(format!("{} family inet filter {way} {a}", set(p.f)));
+            }
+        }
+    }
     if !d.banner.is_empty() {
         t.push(format!("set system login message {}", quoted(&d.banner).replace('\n', "\\n")));
     }
@@ -468,6 +509,17 @@ fn nokia(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
         routes.push(Static { net: Net::new(Ip::UNSPECIFIED, 0), via: Some(g), out: None, distance: d.vendor.static_distance(), name: String::new() });
     }
     for (k, r) in routes.iter().enumerate() {
+        // One entry for a network: ways that are equally good share it.
+        if let Some(first) = routes[..k].iter().position(|x| x.net == r.net && x.via.is_some()) {
+            match r.via {
+                Some(v) if routes[first].distance == r.distance => {
+                    let n = routes[..k].iter().filter(|x| x.net == r.net && x.via.is_some() && x.distance == r.distance).count() + 1;
+                    t.push(format!("{main} next-hop-groups group route{} nexthop {n} ip-address {v}", first + 1));
+                }
+                _ => notes.push(format!("route to {}: SR Linux keeps one static route for a network, the second one over {} was left out", r.net, r.via.map(|v| v.to_string()).unwrap_or_default())),
+            }
+            continue;
+        }
         let g = format!("route{}", k + 1);
         match (r.via, is_null(r)) {
             (_, true) => t.push(format!("{main} next-hop-groups group {g} blackhole")),
@@ -508,7 +560,47 @@ fn nokia(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             }
         }
         if o.statics || o.connected || o.default.is_some() {
-            notes.push("OSPF: announcing routes of another origin needs an export policy in SR Linux, it was left out".into());
+            // One policy says what else is told to the neighbours.
+            let y = "set / routing-policy policy ospf-out";
+            let default = d.routes.iter().any(|r| r.net.len == 0);
+            t.push(format!("{y} default-action policy-result reject"));
+            if o.default.is_some() || o.statics && default {
+                t.push("set / routing-policy prefix-set default-route prefix 0.0.0.0/0 mask-length-range exact".into());
+                t.push(format!("{y} statement 10 match prefix-set default-route"));
+                t.push(format!("{y} statement 10 action policy-result {}", if o.default.is_some() { "accept" } else { "reject" }));
+            }
+            for (on, n, word) in [(o.statics, 20, "static"), (o.connected, 30, "local")] {
+                if on {
+                    t.push(format!("{y} statement {n} match protocol {word}"));
+                    t.push(format!("{y} statement {n} action policy-result accept"));
+                }
+            }
+            t.push(format!("{head} export-policy ospf-out"));
+            if o.default == Some(true) {
+                notes.push("OSPF: SR Linux announces the default route only while the device has one itself".into());
+            }
+        }
+    }
+    for (name, a) in d.acls.iter().filter(|a| !a.1.rules.is_empty()) {
+        for r in &a.rules {
+            let head = format!("set / acl acl-filter {name} type ipv4 entry {}", r.seq.clamp(1, 65535));
+            if r.src.len > 0 {
+                t.push(format!("{head} match ipv4 source-ip prefix {}", r.src));
+            }
+            if r.dst.len > 0 {
+                t.push(format!("{head} match ipv4 destination-ip prefix {}", r.dst));
+            }
+            if r.proto != crate::acl::Proto::Any {
+                t.push(format!("{head} match ipv4 protocol {}", r.proto.name()));
+            }
+            t.push(format!("{head} action {}", if r.permit { "accept" } else { "drop" }));
+        }
+    }
+    for p in list.iter().filter(|p| !p.f.ips.is_empty()) {
+        for (way, a) in [("input", &p.f.acl_in), ("output", &p.f.acl_out)] {
+            if let Some(a) = a.as_ref().filter(|a| d.acls.get(*a).is_some_and(|x| !x.rules.is_empty())) {
+                t.push(format!("set / acl interface {} {way} acl-filter {a} type ipv4", unit(p.f)));
+            }
         }
     }
     if !d.banner.is_empty() {
@@ -523,6 +615,7 @@ fn aruba(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
     if !d.banner.is_empty() {
         t.extend(format!("banner motd ^\n{}\n^", d.banner).split('\n').map(String::from));
     }
+    t.extend(crate::acl::ios_config(d));
     if d.kind.switches() {
         for (v, n) in d.vlans.iter().filter(|v| *v.0 != 1) {
             t.push(format!("vlan {v}"));
@@ -601,6 +694,9 @@ fn aruba(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             own.push(format!("encapsulation dot1q {v}"));
         }
         own.extend(f.ips.iter().enumerate().map(|(k, n)| format!("ip address {n}{}", if k > 0 { " secondary" } else { "" })));
+        if let Some(i) = d.iface(&p.name) {
+            own.extend(crate::acl::ios_iface(d, i));
+        }
         if let Some(a) = p.area {
             own.push(format!("ip ospf {process} area {}", area_text(a)));
             if p.quiet && f.kind != PortKind::Loopback {

@@ -1,6 +1,6 @@
 {
   "name": "netzy-js",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "description": "A network engine: build a topology, type real device commands, and follow every packet. Library, command line and JSON interface. Node and browser.",
   "type": "module",
   "main": "js/index.js",

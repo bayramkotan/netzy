@@ -5,7 +5,7 @@ use crate::net::*;
 use crate::proto::{self, Role};
 use crate::sim::*;
 use crate::export;
-use crate::{console, recipe, convert, dialect, host, vrp};
+use crate::{console, plan, recipe, convert, dialect, host, vrp};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -68,7 +68,7 @@ impl Engine {
     /// Reads a saved lab. The second part lists configuration lines that did not work.
     pub fn load(v: &Value) -> Result<(Engine, Vec<Value>), String> {
         match v["netzy"].as_u64() {
-            Some(1..=4) => {}
+            Some(1..=5) => {}
             Some(_) => return Err("this lab was written by a newer netzy".into()),
             None => return Err("this is not a netzy lab".into()),
         }
@@ -104,6 +104,7 @@ impl Engine {
             let (a, b) = (e.lab.endpoint(text(x, "a")?)?, e.lab.endpoint(text(x, "b")?)?);
             e.lab.link(a, b, delay(x)?)?;
         }
+        e.lab.plan = v["plan"].clone();
         e.lab.drawings = v["drawings"].as_array().cloned().unwrap_or_default();
         Ok((e, notes))
     }
@@ -155,6 +156,8 @@ impl Engine {
             .iter()
             .filter(|d| d.kind != Kind::Host)
             .map(|d| match d.vendor {
+                // Older versions do not know access lists and would let everybody through.
+                _ if !d.acls.is_empty() => 5,
                 Vendor::Cisco => 1,
                 Vendor::Huawei => 2,
                 Vendor::Arista | Vendor::Comware => 3,
@@ -163,6 +166,9 @@ impl Engine {
             .max()
             .unwrap_or(1);
         let mut v = json!({"netzy": version, "name": l.name, "devices": devices, "links": links});
+        if !l.plan.is_null() {
+            v["plan"] = l.plan.clone();
+        }
         if !l.drawings.is_empty() {
             v["drawings"] = json!(l.drawings);
         }
@@ -182,7 +188,7 @@ impl Engine {
             .iter()
             .map(|k| json!({"a": l.label(k.a), "b": l.label(k.b), "latency_ms": k.us as f64 / 1000.0, "up": l.up(k.a.0, k.a.1)}))
             .collect();
-        json!({"name": l.name, "time_us": l.now, "devices": devices, "links": links, "drawings": l.drawings})
+        json!({"name": l.name, "time_us": l.now, "devices": devices, "links": links, "drawings": l.drawings, "plan": l.plan})
     }
 
     fn device(&self, d: usize) -> Value {
@@ -220,7 +226,7 @@ impl Engine {
                     "description": f.desc, "addresses": f.ips.iter().map(|n| n.to_string()).collect::<Vec<_>>(),
                     "packets_in": f.count.rx, "packets_out": f.count.tx,
                     "peer": f.peer.map(|(pd, pi, _)| l.label((pd, pi))),
-                    "kind": match f.kind { PortKind::Physical => "physical", PortKind::Sub { .. } => "sub", PortKind::Svi(_) => "vlan", PortKind::Loopback => "loopback" }, "svi": match f.kind { PortKind::Svi(v) => Some(v), _ => None },
+                    "acl_in": f.acl_in, "acl_out": f.acl_out, "kind": match f.kind { PortKind::Physical => "physical", PortKind::Sub { .. } => "sub", PortKind::Svi(_) => "vlan", PortKind::Loopback => "loopback" }, "svi": match f.kind { PortKind::Svi(v) => Some(v), _ => None },
                     "shutdown": f.shutdown, "speed": f.speed, "duplex": f.duplex,
                 });
                 if f.kind == PortKind::Physical && v.kind.switches() {
@@ -259,6 +265,8 @@ impl Engine {
             "routes": routes, "tree": tree, "ospf": ospf,
             "ip_routing": v.ip_routing, "banner": v.banner, "saved": v.startup.as_ref().is_some_and(|s| *s == dialect::config(v, true)), "startup": v.startup.is_some(),
             "statics": v.routes.iter().map(|r| json!({"network": r.net.to_string(), "via": r.via.map(|x| x.to_string()), "interface": r.out, "distance": r.distance, "name": r.name})).collect::<Vec<_>>(),
+            "acls": v.acls.iter().map(|(n, a)| json!({"name": n, "basic": a.basic, "rules": a.rules.iter().map(|r| json!({"seq": r.seq, "permit": r.permit, "protocol": r.proto.name(),
+                "from": r.src.to_string(), "to": r.dst.to_string(), "hits": v.hits.get(&(n.clone(), r.seq)).copied().unwrap_or(0)})).collect::<Vec<_>>()})).collect::<Vec<_>>(),
             "arp": v.arp.iter().map(|(ip, a)| json!({"address": ip.to_string(), "mac": a.mac.to_string(), "interface": v.ifaces[a.iface].name})).collect::<Vec<_>>(),
             "macs": v.macs.iter().map(|((n, m), a)| json!({"vlan": n, "mac": m.to_string(), "interface": v.ifaces[a.iface].name})).collect::<Vec<_>>(),
         })
@@ -410,6 +418,44 @@ impl Engine {
                 *self = e;
                 Ok(json!({"problems": notes}))
             }
+            // A network from answers. Without "try" it takes the place of the lab.
+            "plan" => {
+                let p = plan::plan(&plan::Answers::read(&q["answers"])?, &q["words"])?;
+                let e = Engine { lab: p.lab, sessions: BTreeMap::new() };
+                let mut r = json!({"plan": p.about, "notes": p.notes});
+                if q["try"].as_bool() == Some(true) {
+                    r["lab"] = e.state();
+                } else {
+                    *self = e;
+                }
+                Ok(r)
+            }
+            // Was it changed by hand since?
+            "touched" => Ok(json!(!self.lab.plan.is_null() && self.lab.plan["stamp"] != json!(plan::stamp(&self.lab)))),
+            "forget-plan" => {
+                self.lab.plan = Value::Null;
+                done
+            }
+            "goals" => {
+                let g = self.lab.goals();
+                let missed = self.lab.copy().missed(&g);
+                Ok(json!(g.iter().enumerate().map(|(k, g)| json!({"from": g.from, "to": g.to, "reach": g.reach, "good": !missed.contains(&k)})).collect::<Vec<_>>()))
+            }
+            "risks" => Ok(json!(self.lab.risks())),
+            "whatif" => {
+                let g = self.lab.goals();
+                // What fails anyway is not the fault of this.
+                let already = if q["all"].as_bool() == Some(true) { vec![] } else { self.lab.copy().missed(&g) };
+                let l = self.lab.what_if(&q["risk"], &g)?;
+                let lost: Vec<Value> = l.iter().filter(|k| !already.contains(k)).map(|k| json!({"goal": k, "from": g[*k].from, "to": g[*k].to, "reach": g[*k].reach})).collect();
+                // Computers with their only cable in the broken device.
+                let alone: Vec<&str> = match q["risk"]["off"].as_str().and_then(|n| self.lab.find(n).ok()) {
+                    Some(d) => self.lab.devices[d].ifaces.iter().filter_map(|f| f.peer).map(|p| &self.lab.devices[p.0]).filter(|p| p.kind == Kind::Host).map(|p| p.name.as_str()).collect(),
+                    None => vec![],
+                };
+                Ok(json!({"lost": lost, "alone": alone}))
+            }
+            "check" => Ok(json!(self.lab.at_rest(|l| l.review()))),
             "dump" => Ok(self.dump()),
             "state" => match q["device"].as_str() {
                 Some(n) => {
@@ -616,6 +662,7 @@ pub const OPS: &[(&str, &str)] = &[
     ("exec", "device command (text or list) session?"), ("prompt", "device session?"), ("help", "device line? session?"),
     ("complete", "device line session?"), ("commands", "kind vendor?"), ("vendor", "device to"), ("convert", "text from? to? kind? ports?"),
     ("vendors", ""), ("wish", "device text (in Cisco's words)"), ("recipes", ""), ("recipe", "name values? to? ports? count?"), ("fill", "text values?"), ("whose", "text"), ("compare", "old new"), ("config", "device compact? to? ports?"), ("configure", "device text replace?"),
+    ("plan", "answers words? try?"), ("touched", ""), ("forget-plan", ""), ("goals", ""), ("risks", ""), ("whatif", "risk all?"), ("check", ""),
     ("ping", "from to count? size? source? trace?"), ("traceroute", "from to size? source? trace?"),
     ("events", "since? limit?"), ("advance", "seconds"),
 ];
@@ -631,8 +678,8 @@ pub fn commands(kind: Kind, vendor: Vendor) -> Vec<Value> {
         return crate::tree::commands(vendor, kind).iter().map(|(m, c)| json!({"mode": m, "command": c})).collect();
     }
     let modes: &[(char, &str)] = match vendor.family() {
-        Vendor::Cisco => &[('U', "user"), ('P', "privileged"), ('C', "config"), ('I', "interface"), ('V', "vlan"), ('R', "router")],
-        _ => &[('U', "user"), ('S', "system"), ('I', "interface"), ('V', "vlan"), ('R', "ospf"), ('A', "ospf area")],
+        Vendor::Cisco => &[('U', "user"), ('P', "privileged"), ('C', "config"), ('I', "interface"), ('V', "vlan"), ('R', "router"), ('L', "access list")],
+        _ => &[('U', "user"), ('S', "system"), ('I', "interface"), ('V', "vlan"), ('R', "ospf"), ('A', "ospf area"), ('L', "access list")],
     };
     let mut out = vec![];
     for (k, (m, name)) in modes.iter().enumerate().filter(|x| match x.1 .0 {

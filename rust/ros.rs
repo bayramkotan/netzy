@@ -34,6 +34,7 @@ static MENUS: &[Menu] = &[
     m("interface vlan", "interface name vlan-id comment disabled", true),
     m("ip address", "address interface network comment disabled", true),
     m("ip route", "dst-address gateway distance blackhole comment disabled", true),
+    m("ip firewall filter", "chain in-interface out-interface src-address dst-address protocol action comment disabled", true),
     m("routing ospf instance", "name version router-id originate-default redistribute comment disabled", true),
     m("routing ospf area", "name area-id instance type comment disabled", true),
     m("routing ospf interface-template", "area interfaces networks cost priority passive type comment disabled", true),
@@ -41,7 +42,7 @@ static MENUS: &[Menu] = &[
 /// Menus that only show something.
 static VIEWS: &[&str] = &["interface", "interface bridge host", "ip arp", "ip neighbor", "routing ospf neighbor", "routing ospf interface", "system resource"];
 const LATER: &str = "caps-man certificate console disk dude file log mpls partitions port ppp queue radius snmp special-login tool user zerotier wifi container ipv6 \
-    routing/bgp routing/filter ip/firewall ip/dhcp-server ip/dhcp-client ip/pool ip/dns ip/service ip/settings ip/ssh interface/bonding interface/list interface/wireguard interface/eoip system/ntp system/clock system/package system/scheduler system/script system/user system/logging system/routerboard";
+    routing/bgp routing/filter ip/firewall/nat ip/firewall/mangle ip/firewall/address-list ip/firewall/raw ip/dhcp-server ip/dhcp-client ip/pool ip/dns ip/service ip/settings ip/ssh interface/bonding interface/list interface/wireguard interface/eoip system/ntp system/clock system/package system/scheduler system/script system/user system/logging system/routerboard";
 
 #[derive(Clone, PartialEq, Debug)]
 struct Item {
@@ -407,6 +408,46 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
             }
         }
     }
+    // ---- filter ----
+    let mut shared: BTreeMap<String, std::collections::BTreeSet<usize>> = BTreeMap::new();
+    let names: Vec<String> = n.ifaces.iter().filter(|f| !f.ips.is_empty()).map(|f| f.name.clone()).collect();
+    for (k, x) in of("ip firewall filter") {
+        use crate::acl::*;
+        let (from, to) = (x.get("in-interface"), x.get("out-interface"));
+        if x.get("chain") != "forward" {
+            bad.push((k, format!("chain {}: netzy filters what is routed, chain forward", x.get("chain"))));
+            continue;
+        }
+        if !from.is_empty() && !to.is_empty() {
+            bad.push((k, "netzy checks one interface in a rule, in-interface or out-interface".into()));
+            continue;
+        }
+        let part = |s: &str| if s.is_empty() { ANY } else { Net::parse(s).map(|n| Net::new(n.network(), n.len)).or(s.parse().ok().map(|i| Net::new(i, 32))).unwrap_or(ANY) };
+        let rule = Rule { seq: 0, permit: matches!(x.get("action"), "" | "accept"), proto: Proto::read(x.get("protocol")).unwrap_or(Proto::Any), src: part(x.get("src-address")), dst: part(x.get("dst-address")) };
+        // Without an interface it counts for all of them.
+        let on: Vec<&String> = names.iter().filter(|i| from.is_empty() && to.is_empty() || **i == from || **i == to).collect();
+        if on.is_empty() {
+            bad.push((k, format!("{from}{to} has no address")));
+        }
+        for i in on {
+            let i = n.iface(i).unwrap();
+            let f = &mut n.ifaces[i];
+            let label = x.get("comment");
+            let used = if to.is_empty() { &mut f.acl_in } else { &mut f.acl_out };
+            let name = used.get_or_insert_with(|| {
+                let good = !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
+                if good { label.to_string() } else { format!("{}-{}", if to.is_empty() { "IN" } else { "OUT" }, f.name) }
+            });
+            n.acls.entry(name.clone()).or_default();
+            shared.entry(name.clone()).or_default().insert(i);
+            let name = name.clone();
+            let list = n.acls.get_mut(&name).unwrap();
+            // The same list at a second interface is written a second time here.
+            if shared[&name].iter().next() == Some(&i) || !list.rules.iter().any(|r| Rule { seq: 0, ..r.clone() } == rule) {
+                list.add(None, rule.clone(), 10);
+            }
+        }
+    }
     // ---- OSPF ----
     if let Some((_, x)) = of("routing ospf instance").next().filter(|_| n.kind != Kind::Switch) {
         let mut o = crate::proto::Ospf::new(1);
@@ -470,8 +511,13 @@ fn value(path: &str, k: &str, v: &str) -> Result<String, String> {
             Some(n) if usable(n.ip) => Ok(if v.contains('/') { n.to_string() } else { format!("{}/32", n.ip) }),
             _ => Err("invalid value for argument address".into()),
         },
-        (_, "dst-address") => Net::parse(v).map(|n| Net::new(n.network(), n.len).to_string()).ok_or("invalid value for argument dst-address".into()),
+        ("ip route", "dst-address") => Net::parse(v).map(|n| Net::new(n.network(), n.len).to_string()).ok_or("invalid value for argument dst-address".into()),
         (_, "router-id" | "area-id") => v.parse::<Ip>().map(|i| i.to_string()).map_err(|_| format!("invalid value for argument {k}")),
+        (_, "src-address" | "dst-address") => Net::parse(v).map(|n| Net::new(n.network(), n.len).to_string()).or(v.parse::<Ip>().ok().map(|i| i.to_string())).ok_or(format!("invalid value for argument {k}")),
+        (_, "chain") if matches!(v, "forward" | "input" | "output") => ok(v),
+        (_, "action") if matches!(v, "accept" | "drop" | "reject") => ok(v),
+        (_, "protocol") if matches!(v, "icmp" | "tcp" | "udp") => ok(v),
+        (_, "chain" | "action" | "protocol") => fail(),
         (_, "distance") => v.parse::<u8>().ok().filter(|v| *v > 0).map(|v| v.to_string()).ok_or("value of distance out of range (1..255)".into()),
         (_, "cost") => v.parse::<u16>().ok().filter(|v| *v > 0).map(|v| v.to_string()).ok_or("value of cost out of range (1..65535)".into()),
         ("routing ospf interface-template", "priority") => v.parse::<u8>().map(|v| v.to_string()).map_err(|_| "value of priority out of range (0..255)".into()),
@@ -673,7 +719,7 @@ impl Lab {
         for (k, v) in &new {
             let known = |x: &str| dev.iface(x).is_some() || items(&dev.text).iter().any(|i| i.path == "interface bridge" && i.get("name") == x);
             let names: Vec<&str> = match (path, k.as_str()) {
-                ("interface bridge port" | "interface vlan" | "ip address", "interface") | ("interface bridge port" | "interface bridge vlan", "bridge") => vec![v],
+                ("interface bridge port" | "interface vlan" | "ip address", "interface") | ("ip firewall filter", "in-interface" | "out-interface") | ("interface bridge port" | "interface bridge vlan", "bridge") => vec![v],
                 ("interface bridge vlan", "tagged" | "untagged") => v.split(',').filter(|x| !x.is_empty()).collect(),
                 _ => vec![],
             };
@@ -688,6 +734,7 @@ impl Lab {
                     "interface bridge vlan" => &["bridge", "vlan-ids"],
                     "interface vlan" => &["interface", "vlan-id"],
                     "ip address" => &["address", "interface"],
+                    "ip firewall filter" => &["chain"],
                     "routing ospf area" => &["instance", "name"],
                     "routing ospf interface-template" => &["area"],
                     _ => &[],
@@ -739,7 +786,7 @@ impl Lab {
                     // Everything that mentions the old name follows, as on a device.
                     let mut all: Vec<Item> = items(&self.devices[d].text).into_iter().filter(|x| x.path != path).collect();
                     for x in all.iter_mut() {
-                        for (k, v) in x.kv.iter_mut().filter(|x| matches!(x.0.as_str(), "interface" | "bridge" | "tagged" | "untagged" | "interfaces" | "gateway" | "area" | "instance")) {
+                        for (k, v) in x.kv.iter_mut().filter(|x| matches!(x.0.as_str(), "interface" | "in-interface" | "out-interface" | "bridge" | "tagged" | "untagged" | "interfaces" | "gateway" | "area" | "instance")) {
                             for (a, b) in &moved {
                                 let _ = &k;
                                 *v = v.split(',').map(|p| if p == a { b.clone() } else { p.replace(&format!("%{a}"), &format!("%{b}")) }).collect::<Vec<_>>().join(",");
@@ -877,7 +924,7 @@ impl Lab {
                 t.push("Flags: D - DYNAMIC".into());
                 t.push(table(&["#", "", "MAC-ADDRESS", "VID", "ON-INTERFACE"], dev.macs.iter().filter(|(_, l)| self.now - l.at < MAC_AGE && up(l.iface)).enumerate().map(|(n, ((v, m), l))| vec![n.to_string(), "D".into(), m.to_string().to_uppercase(), v.to_string(), dev.ifaces[l.iface].name.clone()]).collect()));
             }
-            "routing ospf instance" | "routing ospf area" | "routing ospf interface-template" => {
+            "ip firewall filter" | "routing ospf instance" | "routing ospf area" | "routing ospf interface-template" => {
                 t.push("Flags: X - disabled".into());
                 t.extend(self.ros_items(d, path).iter().enumerate().map(|(n, x)| format!("{n:>2} {} {}", flag(x), x.kv.iter().filter(|x| x.0 != "disabled").map(|(k, v)| format!("{k}={}", quote(v))).collect::<Vec<_>>().join(" "))));
             }
@@ -966,11 +1013,14 @@ impl Lab {
                     match last.split_once('=') {
                         Some((k, _)) => {
                             let names: Vec<String> = match k {
-                                "interface" | "interfaces" | "tagged" | "untagged" => dev.ifaces.iter().map(|f| f.name.clone()).chain(items(&dev.text).iter().filter(|x| x.path == "interface bridge").map(|x| x.get("name").to_string())).collect(),
+                                "interface" | "in-interface" | "out-interface" | "interfaces" | "tagged" | "untagged" => dev.ifaces.iter().map(|f| f.name.clone()).chain(items(&dev.text).iter().filter(|x| x.path == "interface bridge").map(|x| x.get("name").to_string())).collect(),
                                 "bridge" => items(&dev.text).iter().filter(|x| x.path == "interface bridge").map(|x| x.get("name").to_string()).collect(),
                                 "area" => items(&dev.text).iter().filter(|x| x.path == "routing ospf area").map(|x| x.get("name").to_string()).collect(),
                                 "instance" => items(&dev.text).iter().filter(|x| x.path == "routing ospf instance").map(|x| x.get("name").to_string()).collect(),
                                 "disabled" | "vlan-filtering" | "edge" => vec!["yes".into(), "no".into()],
+                                "chain" => ["forward", "input", "output"].map(String::from).to_vec(),
+                                "action" => ["accept", "drop", "reject"].map(String::from).to_vec(),
+                                "protocol" => ["icmp", "tcp", "udp"].map(String::from).to_vec(),
                                 "protocol-mode" => ["none", "rstp", "stp", "mstp"].map(String::from).to_vec(),
                                 _ => vec![],
                             };
@@ -1067,6 +1117,7 @@ fn key(x: &Item) -> Vec<(String, String)> {
         "ip address" => &["address"],
         "ip route" => &["dst-address", "gateway"],
         "routing ospf interface-template" => &["interfaces", "networks"],
+        "ip firewall filter" => &["chain", "in-interface", "out-interface", "src-address", "dst-address", "protocol", "action", "comment"],
         _ => &["name"],
     };
     k.iter().map(|k| (k.to_string(), x.get(k).to_string())).filter(|x| !x.1.is_empty()).collect()
@@ -1083,6 +1134,14 @@ pub(crate) fn between(old: &[String], goal: &[String], gone: &[String]) -> Vec<S
     if now.iter().any(|x| x.path == "system note" && gone.contains(x)) && !want.iter().any(|x| x.path == "system note") {
         out.push("/system note set show-at-login=no note=\"\"".into());
     }
+    // Filter rules are asked one after the other: when the order changes, all of them are written anew.
+    let rules = |t: &[Item]| -> Vec<Item> { t.iter().filter(|x| x.path == "ip firewall filter").cloned().collect() };
+    let left: Vec<Item> = rules(&now).into_iter().filter(|x| !gone.contains(x) || want.contains(x)).chain(rules(&want).into_iter().filter(|x| !now.contains(x))).collect();
+    let anew = !rules(&want).is_empty() && left != rules(&want) && rules(&now).iter().all(|x| gone.contains(x) || want.contains(x));
+    if anew {
+        out.push("/ip firewall filter remove [find]".into());
+    }
+    let (now, gone): (Vec<Item>, Vec<Item>) = if anew { (now.into_iter().filter(|x| x.path != "ip firewall filter").collect(), gone.into_iter().filter(|x| x.path != "ip firewall filter").collect()) } else { (now, gone) };
     // Backwards: what stands on something else goes first.
     for x in now.iter().rev().filter(|x| gone.contains(x) && !want.contains(x)) {
         if twin(x, &want).is_none() && MENUS.iter().any(|m| m.path == x.path && m.list) {

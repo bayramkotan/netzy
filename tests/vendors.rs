@@ -167,7 +167,7 @@ fn routeros_works_at_once() {
     has(&fails(&mut e, "R", "/ip address add address=10.0.0.9/30 interface=ether99", "rejected"), &["input does not match any value of interface"]);
     has(&fails(&mut e, "R", "/ip adress print", "invalid"), &["bad command name"]);
     has(&fails(&mut e, "R", "/ip address add interface=ether2", "incomplete"), &["missing value"]);
-    fails(&mut e, "R", "/ip firewall filter print", "unsupported");
+    fails(&mut e, "R", "/ip firewall nat print", "unsupported");
     has(&fails(&mut e, "R", "/ip address remove 7", "rejected"), &["no such item"]);
     // Names of ports, switching off, and nothing has to be saved.
     ok(&mut e, "R", &["/interface ethernet set ether1 name=wan comment=\"to M\"", "/ip address print"]);
@@ -237,7 +237,7 @@ fn a_wish_becomes_commands_of_the_vendor() {
         ("router", "router ospf 1\nnetwork 10.1.0.0 0.0.0.255 area 0\ndefault-information originate always\nredistribute static subnets"),
         ("router", "interface PORT\nno ip address"),
     ];
-    for v in ["aruba", "juniper", "mikrotik", "nokia"] {
+    for v in ["aruba", "juniper", "mikrotik", "nokia", "huawei", "comware", "arista"] {
         for kind in ["l3switch", "router"] {
             let mut e = Engine::new("x");
             call(&mut e, json!({"op": "add", "kind": kind, "name": "D", "vendor": v}));
@@ -343,4 +343,84 @@ fn eight_vendors_in_one_network() {
         ping(&mut e, "PC1", "PC2");
     }
     assert_eq!(ping(&mut e, "PC1", "PC2"), 5, "the other way round");
+}
+
+/// A list at an interface stops what it says, in every language, and keeps doing so when the device is exchanged.
+#[test]
+fn access_lists_in_eight_languages() {
+    let all = ["cisco", "huawei", "arista", "aruba", "comware", "juniper", "mikrotik", "nokia"];
+    let own: &[(&str, &[&str], &str)] = &[
+        ("cisco", &["enable", "conf t", "ip access-list extended GUEST", "deny icmp 10.0.1.0 0.0.0.255 10.0.2.0 0.0.0.255", "permit ip any any", "interface PORT0", "ip access-group GUEST in"], "show access-lists"),
+        ("arista", &["enable", "conf t", "ip access-list GUEST", "deny icmp 10.0.1.0/24 10.0.2.0/24", "permit ip any any", "interface PORT0", "ip access-group GUEST in"], "show ip access-lists"),
+        ("aruba", &["conf t", "access-list ip GUEST", "10 deny icmp 10.0.1.0/24 10.0.2.0/24", "20 permit any any any", "interface PORT0", "apply access-list ip GUEST in"], "show access-list"),
+        ("huawei", &["system-view", "acl 3000", "rule 5 deny icmp source 10.0.1.0 0.0.0.255 destination 10.0.2.0 0.0.0.255", "quit", "interface PORT0", "traffic-filter inbound acl 3000"], "display acl 3000"),
+        ("comware", &["system-view", "acl advanced name GUEST", "rule deny icmp source 10.0.1.0 0.0.0.255 destination 10.0.2.0 0.0.0.255", "quit", "interface PORT0", "packet-filter name GUEST inbound"], "display acl name GUEST"),
+        ("juniper", &["configure", "set firewall family inet filter GUEST term no from source-address 10.0.1.0/24", "set firewall family inet filter GUEST term no from destination-address 10.0.2.0/24", "set firewall family inet filter GUEST term no from protocol icmp",
+            "set firewall family inet filter GUEST term no then discard", "set firewall family inet filter GUEST term rest then accept", "set interfaces PORT0 unit 0 family inet filter input GUEST", "commit and-quit"], "show configuration firewall"),
+        ("mikrotik", &["/ip firewall filter add chain=forward in-interface=PORT0 src-address=10.0.1.0/24 dst-address=10.0.2.0/24 protocol=icmp action=drop"], "/ip firewall filter print"),
+        ("nokia", &["enter candidate", "set / acl acl-filter GUEST type ipv4 entry 10 match ipv4 source-ip prefix 10.0.1.0/24", "set / acl acl-filter GUEST type ipv4 entry 10 match ipv4 destination-ip prefix 10.0.2.0/24", "set / acl acl-filter GUEST type ipv4 entry 10 match ipv4 protocol icmp",
+            "set / acl acl-filter GUEST type ipv4 entry 10 action drop", "set / acl interface PORT0.0 input acl-filter GUEST type ipv4", "commit now"], "info acl"),
+    ];
+    let build = |v: &str| -> (Engine, Vec<String>) {
+        let mut e = Engine::new("x");
+        call(&mut e, json!({"op": "add", "kind": "router", "name": "R"}));
+        ok(&mut e, "R", &["enable", "conf t"]);
+        for k in 1..=3 {
+            let (pc, port) = (format!("PC{k}"), format!("R:g0/{}", k - 1));
+            call(&mut e, json!({"op": "add", "kind": "host", "name": pc}));
+            call(&mut e, json!({"op": "link", "a": port, "b": pc}));
+            ok(&mut e, &pc, &[&format!("ip 10.0.{k}.5/24 10.0.{k}.1")]);
+            ok(&mut e, "R", &[&format!("int g0/{}", k - 1), &format!("ip address 10.0.{k}.1 255.255.255.0"), "no shutdown"]);
+        }
+        ok(&mut e, "R", &["end", "disable"]);
+        call(&mut e, json!({"op": "vendor", "device": "R", "to": v}));
+        let names = call(&mut e, json!({"op": "state", "device": "R"}))["interfaces"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap().to_string()).collect();
+        (e, names)
+    };
+    // 1 to 2 is closed, everything else is open.
+    let closed = |e: &mut Engine, what: &str| {
+        for (a, b, open) in [("PC1", "PC2", false), ("PC2", "PC1", false), ("PC1", "PC3", true), ("PC3", "PC2", true), ("PC1", "10.0.1.1", true)] {
+            ping(e, a, b);
+            ping(e, a, b);
+            assert_eq!(ping(e, a, b) == 5, open, "{what}: {a} to {b}\n{}", call(e, json!({"op": "config", "device": "R"})));
+        }
+    };
+    for (v, lines, show) in own {
+        let (mut e, names) = build(v);
+        assert_eq!(ping(&mut e, "PC1", "PC2") + ping(&mut e, "PC1", "PC2") + ping(&mut e, "PC1", "PC2") > 4, true, "{v}");
+        let lines: Vec<String> = lines.iter().map(|l| l.replace("PORT0", &names[0])).collect();
+        ok(&mut e, "R", &lines.iter().map(String::as_str).collect::<Vec<_>>());
+        closed(&mut e, v);
+        if *v == "cisco" {
+            ok(&mut e, "R", &["end"]);
+        }
+        let t = if *v == "arista" || *v == "aruba" { say(&mut e, "R", &format!("do {show}")) } else { say(&mut e, "R", show) };
+        assert!(t.contains("10.0.1.0"), "{v}: {t}");
+        let why = call(&mut e, json!({"op": "ping", "from": "PC1", "to": "PC2", "count": 1, "trace": true}))["events"].to_string();
+        assert!(why.contains("10.0.1.5 to 10.0.2.5 is not allowed: rule"), "{v}: {why}");
+        // One after the other through all vendors, and saved in between.
+        for to in all.iter().filter(|t| *t != v) {
+            call(&mut e, json!({"op": "vendor", "device": "R", "to": to}));
+            closed(&mut e, &format!("{v} as {to}"));
+            let a = e.dump();
+            let (f, notes) = Engine::load(&a).unwrap();
+            assert!(notes.is_empty(), "{to}: {notes:?}");
+            assert_eq!(a, f.dump(), "{to}");
+        }
+    }
+    // The simple mode's words: a rule in front of another one.
+    for v in ["aruba", "juniper", "mikrotik", "nokia", "huawei", "comware", "arista"] {
+        let (mut e, names) = build(v);
+        for text in [format!("ip access-list extended GUEST\n10 permit ip any any\ninterface {}\nip access-group GUEST in", names[0]), "ip access-list extended GUEST\n5 deny icmp 10.0.1.0 0.0.0.255 10.0.2.0 0.0.0.255".to_string()] {
+            let r = call(&mut e, json!({"op": "wish", "device": "R", "text": text}));
+            assert_eq!(r["refused"], json!([]), "{v}: {r}");
+            let c: Vec<String> = r["commands"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_string()).collect();
+            ok(&mut e, "R", &c.iter().map(String::as_str).collect::<Vec<_>>());
+        }
+        closed(&mut e, &format!("{v} by wish"));
+        let r = call(&mut e, json!({"op": "wish", "device": "R", "text": format!("interface {}\nno ip access-group GUEST in\nno ip access-list extended GUEST", names[0])}));
+        let c: Vec<String> = r["commands"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_string()).collect();
+        ok(&mut e, "R", &c.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(ping(&mut e, "PC1", "PC2"), 5, "{v}: open again: {c:?}");
+    }
 }
