@@ -165,7 +165,7 @@ fn devices_talk_and_the_talk_is_recorded() {
     let text = r["events"].to_string();
     assert!(text.contains("is the root of the tree") && text.contains("stays closed"), "{text}");
     assert_eq!(call(&mut e, json!({"op": "talk", "protocol": "dhcp"}))["events"], json!([]));
-    assert_eq!(e.call(&json!({"op": "talk", "protocol": "bgp"}))["ok"], false);
+    assert_eq!(e.call(&json!({"op": "talk", "protocol": "nonsense"}))["ok"], false);
 }
 
 #[test]

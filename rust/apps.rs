@@ -15,13 +15,15 @@ pub struct App {
     pub up: bool,
     /// Sequence, acknowledgment, flags. None over UDP.
     pub tcp: Option<(u32, u32, u8)>,
+    /// Another IP protocol than TCP and UDP, by its number.
+    pub raw: u8,
     pub text: String,
     pub data: Vec<u8>,
 }
 
 impl App {
     pub fn size(&self) -> u16 {
-        (20 + if self.tcp.is_some() { 20 } else { 8 } + self.data.len()) as u16
+        (20 + if self.raw > 0 { 0 } else if self.tcp.is_some() { 20 } else { 8 } + self.data.len()) as u16
     }
 }
 
@@ -47,12 +49,23 @@ pub const PROTOCOLS: &[Protocol] = &[
     p("icmp", "Internet Control Message Protocol", "core", 3, "IP", "", "RFC 792"),
     p("udp", "User Datagram Protocol", "core", 4, "IP", "", "RFC 768"),
     p("tcp", "Transmission Control Protocol", "core", 4, "IP", "", "RFC 9293"),
+    p("ipv6", "Internet Protocol Version 6", "core", 3, "Ethernet", "", "RFC 8200, RFC 4861"),
+    p("lacp", "Link Aggregation Control Protocol", "core", 2, "Ethernet", "", "IEEE 802.1AX"),
+    p("vrrp", "Virtual Router Redundancy Protocol", "core", 3, "IP", "", "RFC 3768, RFC 9568"),
+    p("bgp", "Border Gateway Protocol", "core", 7, "TCP", "179", "RFC 4271"),
     p("ospf", "Open Shortest Path First", "core", 3, "IP", "", "RFC 2328"),
     p("dhcp", "Dynamic Host Configuration Protocol", "core", 7, "UDP", "67, 68", "RFC 2131"),
     p("dns", "Domain Name System", "app", 7, "UDP", "53", "RFC 1034, RFC 1035"),
     p("http", "Hypertext Transfer Protocol", "app", 7, "TCP", "80", "RFC 9110, RFC 9112"),
     p("https", "HTTP over TLS", "app", 7, "TCP, TLS 1.3", "443", "RFC 9110, RFC 8446"),
     p("smtp", "Simple Mail Transfer Protocol", "app", 7, "TCP", "25", "RFC 5321"),
+    p("imap", "Internet Message Access Protocol", "app", 7, "TCP", "143", "RFC 9051"),
+    p("ftp", "File Transfer Protocol", "app", 7, "TCP", "21", "RFC 959"),
+    p("sip", "Session Initiation Protocol", "app", 7, "UDP", "5060", "RFC 3261, RFC 3550"),
+    p("wifi", "Wi-Fi Protected Access 2", "secure", 2, "IEEE 802.11", "", "IEEE 802.11i"),
+    p("radius", "Remote Authentication Dial-In User Service", "secure", 7, "UDP", "1812", "RFC 2865"),
+    p("ipsec", "Internet Protocol Security", "secure", 3, "IP", "500", "RFC 7296, RFC 4303"),
+    p("wireguard", "WireGuard", "secure", 3, "UDP", "51820", "wireguard.com/protocol"),
     p("ssh", "Secure Shell", "manage", 7, "TCP", "22", "RFC 4253"),
     p("ntp", "Network Time Protocol", "manage", 7, "UDP", "123", "RFC 5905"),
     p("snmp", "Simple Network Management Protocol", "manage", 7, "UDP", "161", "RFC 3416"),
@@ -62,13 +75,14 @@ pub const PROTOCOLS: &[Protocol] = &[
 
 /// Between two devices, from one who asks to one who plays the server.
 pub fn is_app(p: &str) -> bool {
-    ["tcp", "dns", "http", "https", "smtp", "ssh", "ntp", "snmp", "syslog", "tftp"].contains(&p)
+    ["tcp", "dns", "http", "https", "smtp", "ssh", "ntp", "snmp", "syslog", "tftp", "bgp", "imap", "ftp", "sip", "radius", "ipsec", "wireguard"].contains(&p)
 }
 
 pub const SYN: u8 = 2;
 pub const ACK: u8 = 16;
 pub const PSH: u8 = 24;
 pub const FIN: u8 = 17;
+pub const PAGE: &str = "<!doctype html><title>netzy</title><h1>It works</h1>\n";
 const NAME: &str = "www.netzy.test";
 
 pub fn flags(f: u8) -> String {
@@ -86,11 +100,12 @@ struct Conn {
     seen: Option<Ip>,
     sport: u16,
     dport: u16,
+    service: &'static str,
     start: [u32; 2],
     next: [u32; 2],
 }
 
-fn noise(seed: u32, n: usize) -> Vec<u8> {
+pub(crate) fn noise(seed: u32, n: usize) -> Vec<u8> {
     let mut x = seed as u64 | 0x9e37_79b9_0000_0001;
     (0..n)
         .map(|_| {
@@ -182,8 +197,9 @@ impl Lab {
     }
 
     fn message(&mut self, c: &mut Conn, up: bool, proto: &'static str, text: String, data: Vec<u8>, tcp: Option<(u32, u32, u8)>) -> bool {
+        let raw = if proto == "esp" { 50 } else { 0 };
         let (sport, dport) = if up { (c.sport, c.dport) } else { (c.dport, c.sport) };
-        let app = App { proto, sport, dport, client: c.sport, up, tcp, text, data };
+        let app = App { proto, sport, dport, client: c.sport, up, tcp, raw, text, data };
         let (from, src, to, dst) = if up { (c.a, c.src, c.b, c.dst) } else { (c.b, c.dst, c.a, c.seen.unwrap_or(c.src)) };
         let ttl = if self.devices[from].kind == Kind::Host { 64 } else { 255 };
         let size = app.size();
@@ -199,11 +215,29 @@ impl Lab {
             if let Some((d, who)) = self.sim.heard.take().filter(|h| h.0 == to) {
                 if up && d == c.b {
                     c.seen = Some(who);
+                    let first = tcp.is_none_or(|t| t.2 == SYN);
+                    if first && !self.offers(c.b, c.service) {
+                        self.refuse(c, &app, who);
+                        return false;
+                    }
                 }
                 return true;
             }
         }
         false
+    }
+
+    /// Nobody listens on that port: TCP says so with a reset, UDP with ICMP.
+    fn refuse(&mut self, c: &Conn, app: &App, who: Ip) {
+        let text = format!("refused: no {} here", c.service);
+        let ttl = 64;
+        let l4 = match app.tcp {
+            Some((seq, _, _)) => L4::App(Box::new(App { sport: c.dport, dport: c.sport, up: false, tcp: Some((0, seq.wrapping_add(1), 20)), text: "[RST, ACK] Seq=0 Ack=1".into(), data: vec![], ..app.clone() })),
+            None => L4::Unreachable { code: 3, id: c.sport, seq: 0, to: c.dst, probe: true },
+        };
+        self.log(c.b, None, "drop", text, None);
+        self.send_ip(c.b, Packet { src: c.dst, dst: who, ttl, size: if app.tcp.is_some() { 40 } else { 56 }, l4 });
+        self.settle();
     }
 
     fn piece(&mut self, c: &mut Conn, up: bool, flag: u8, proto: &'static str, text: &str, data: Vec<u8>) -> bool {
@@ -233,6 +267,10 @@ impl Lab {
     }
 
     fn lookup_name(&mut self, a: usize, b: usize, src: Ip, dst: Ip) -> bool {
+        // A server without DNS is reached by its address.
+        if !self.offers(b, "dns") {
+            return true;
+        }
         self.phase(a, "Finding the address of the name (DNS)");
         let mut c = conn(a, b, src, dst, 53124, 53);
         let ask = [&[0x3f, 0x9c, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0][..], &dns_name(NAME), &[0, 1, 0, 1]].concat();
@@ -277,7 +315,7 @@ impl Lab {
                     return false;
                 }
                 self.phase(a, "Asking for the page and getting it (HTTP)");
-                let page = "<!doctype html><title>netzy</title><h1>It works</h1>\n";
+                let page = PAGE;
                 let answer = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nServer: netzy\r\n\r\n{page}", page.len());
                 self.piece(c, true, PSH, "http", "GET / HTTP/1.1", t(&format!("GET / HTTP/1.1\r\nHost: {NAME}\r\nUser-Agent: netzy\r\nAccept: text/html\r\n\r\n")))
                     && self.piece(c, false, PSH, "http", "HTTP/1.1 200 OK (text/html)", t(&answer))
@@ -382,6 +420,164 @@ impl Lab {
                 let line = format!("<189>1 2026-01-01T00:00:00Z {} netzy - - - a cable was plugged in", self.devices[a].hostname);
                 self.message(&mut c, true, "syslog", "notice: a cable was plugged in".into(), t(&line), None)
             }
+            "imap" | "ftp" => {
+                let mail = proto == "imap";
+                let mut c = conn(a, b, src, dst, if mail { 49260 } else { 49270 }, if mail { 143 } else { 21 });
+                let c = &mut c;
+                if !self.open(c) {
+                    return false;
+                }
+                let talk: &[(&str, bool, &str)] = if mail {
+                    &[
+                        ("", false, "* OK IMAP4rev2 ready"), ("Signing in", true, "a1 LOGIN ada secret"), ("", false, "a1 OK LOGIN completed"),
+                        ("Reading the inbox", true, "a2 SELECT INBOX"), ("", false, "* 3 EXISTS\r\na2 OK [READ-WRITE] SELECT completed"),
+                        ("", true, "a3 FETCH 3 BODY[HEADER.FIELDS (SUBJECT)]"), ("", false, "* 3 FETCH (BODY[HEADER.FIELDS (SUBJECT)] {16}\r\nSubject: Hello\r\n)\r\na3 OK FETCH completed"),
+                        ("", true, "a4 LOGOUT"), ("", false, "* BYE\r\na4 OK LOGOUT completed"),
+                    ]
+                } else {
+                    &[("", false, "220 Files of netzy"), ("Signing in", true, "USER ada"), ("", false, "331 Password please"), ("", true, "PASS secret"), ("", false, "230 Signed in"), ("Fetching the file", true, "PASV")]
+                };
+                let word = if mail { "imap" } else { "ftp" };
+                let say = |l: &mut Lab, c: &mut Conn, up: bool, line: &str| l.piece(c, up, PSH, word, line.lines().next().unwrap_or(""), t(&format!("{line}\r\n")));
+                for (part, up, line) in talk {
+                    if !part.is_empty() {
+                        self.phase(a, part);
+                    }
+                    if !say(self, c, *up, line) {
+                        return false;
+                    }
+                }
+                if !mail {
+                    let o = dst.octets();
+                    // Port 195 * 256 + 80 = 50000 for the file itself.
+                    if !say(self, c, false, &format!("227 Entering Passive Mode ({},{},{},{},195,80)", o[0], o[1], o[2], o[3])) || !say(self, c, true, "RETR plan.txt") || !say(self, c, false, "150 Here it comes") {
+                        return false;
+                    }
+                    let mut data = conn(a, b, src, dst, 49271, 50000);
+                    if !(self.open(&mut data) && self.piece(&mut data, false, PSH, "ftp", "the file, 34 bytes", t("Order cables. Call the electrician.\n")[..34].to_vec()) && self.close(&mut data) && say(self, c, false, "226 Done") && say(self, c, true, "QUIT") && say(self, c, false, "221 Goodbye")) {
+                        return false;
+                    }
+                }
+                self.close(c)
+            }
+            "sip" => {
+                let mut c = conn(a, b, src, dst, 5060, 5060);
+                let head = |first: &str, seq: &str| {
+                    format!("{first}\r\nVia: SIP/2.0/UDP {src}:5060;branch=z9hG4bK1\r\nFrom: <sip:ada@{src}>;tag=1\r\nTo: <sip:alan@{dst}>\r\nCall-ID: 1@{src}\r\nCSeq: {seq}\r\n")
+                };
+                let sdp = |ip: Ip| format!("v=0\r\no=- 1 1 IN IP4 {ip}\r\ns=-\r\nc=IN IP4 {ip}\r\nt=0 0\r\nm=audio 16384 RTP/AVP 0\r\n");
+                let end = |h: String, body: String| format!("{h}{}Content-Length: {}\r\n\r\n{body}", if body.is_empty() { "" } else { "Content-Type: application/sdp\r\n" }, body.len()).into_bytes();
+                self.phase(a, "Ringing and picking up");
+                let invite = format!("INVITE sip:alan@{dst} SIP/2.0");
+                if !(self.message(&mut c, true, "sip", invite.clone(), end(head(&invite, "1 INVITE"), sdp(src)), None)
+                    && self.message(&mut c, false, "sip", "SIP/2.0 180 Ringing".into(), end(head("SIP/2.0 180 Ringing", "1 INVITE"), String::new()), None)
+                    && self.message(&mut c, false, "sip", "SIP/2.0 200 OK".into(), end(head("SIP/2.0 200 OK", "1 INVITE"), sdp(dst)), None)
+                    && self.message(&mut c, true, "sip", format!("ACK sip:alan@{dst} SIP/2.0"), end(head(&format!("ACK sip:alan@{dst} SIP/2.0"), "1 ACK"), String::new()), None))
+                {
+                    return false;
+                }
+                self.phase(a, "Talking: voice in small packets, fifty a second");
+                let mut v = conn(a, b, src, dst, 16384, 16384);
+                for n in 0..3u8 {
+                    for up in [true, false] {
+                        let rtp = [&[0x80, 0, 0, n + 1, 0, 0, n, 160u8.wrapping_mul(n), 0, 0, 0, 1 + !up as u8][..], &noise(60 + n as u32, 160)].concat();
+                        if !self.message(&mut v, up, "rtp", format!("voice, 20 ms, number {}", n + 1), rtp, None) {
+                            return false;
+                        }
+                    }
+                    self.advance(20_000);
+                }
+                self.phase(a, "Hanging up");
+                let bye = format!("BYE sip:alan@{dst} SIP/2.0");
+                self.message(&mut c, true, "sip", bye.clone(), end(head(&bye, "2 BYE"), String::new()), None) && self.message(&mut c, false, "sip", "SIP/2.0 200 OK".into(), end(head("SIP/2.0 200 OK", "2 BYE"), String::new()), None)
+            }
+            "bgp" => {
+                let mut c = conn(a, b, src, dst, 49280, 179);
+                let c = &mut c;
+                if !self.open(c) {
+                    return false;
+                }
+                let wrap = |kind: u8, b: &[u8]| [&[0xff; 16][..], &(19 + b.len() as u16).to_be_bytes(), &[kind], b].concat();
+                // Everybody its own number, from those that are free for private use.
+                let asn = |l: &Lab, d: usize| 64512 + l.devices[d].id;
+                let who = |l: &Lab, d: usize| l.devices[d].ifaces.iter().filter(|f| f.kind == PortKind::Loopback).chain(&l.devices[d].ifaces).find_map(|f| f.ips.first()).map(|n| n.ip).unwrap_or(dst);
+                self.phase(a, "Introducing themselves");
+                for (up, d) in [(true, a), (false, b)] {
+                    let n = asn(self, d);
+                    let open = [&[4][..], &n.to_be_bytes(), &[0, 180], &who(self, d).octets(), &[0]].concat();
+                    if !self.piece(c, up, PSH, "bgp", &format!("OPEN: I am AS {n}"), wrap(1, &open)) {
+                        return false;
+                    }
+                }
+                if !(self.piece(c, true, PSH, "bgp", "KEEPALIVE", wrap(4, &[])) && self.piece(c, false, PSH, "bgp", "KEEPALIVE", wrap(4, &[]))) {
+                    return false;
+                }
+                self.phase(a, "Telling which networks they reach");
+                for (up, d, me, you) in [(true, a, src, dst), (false, b, dst, src)] {
+                    let nets: Vec<Net> = self.devices[d].ifaces.iter().filter_map(|f| f.ips.first()).filter(|n| !n.contains(you)).map(|n| Net::new(n.network(), n.len)).take(6).collect();
+                    let attrs = [&[0x40, 1, 1, 0, 0x40, 2, 4, 2, 1][..], &asn(self, d).to_be_bytes(), &[0x40, 3, 4], &me.octets()].concat();
+                    let reach: Vec<u8> = nets.iter().flat_map(|n| [&[n.len][..], &n.ip.octets()[..(n.len as usize).div_ceil(8)]].concat()).collect();
+                    let list = nets.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
+                    let text = if nets.is_empty() { "UPDATE: nothing more to reach".into() } else { format!("UPDATE: I reach {list}") };
+                    if !self.piece(c, up, PSH, "bgp", &text, wrap(2, &[&[0, 0][..], &(attrs.len() as u16).to_be_bytes(), &attrs, &reach].concat())) {
+                        return false;
+                    }
+                }
+                self.piece(c, true, ACK, "tcp", "", vec![])
+            }
+            "radius" => {
+                self.phase(a, "Asking whether this person may come in");
+                let mut c = conn(a, b, src, dst, 50812, 1812);
+                let build = |code: u8, attrs: Vec<u8>| [&[code, 7][..], &(20 + attrs.len() as u16).to_be_bytes(), &noise(70 + code as u32, 16), &attrs].concat();
+                let ask = [&[1, 5][..], b"ada", &[2, 18], &noise(75, 16), &[4, 6], &src.octets()].concat();
+                let tell = [&[6, 6, 0, 0, 0, 1, 18, 9][..], b"Welcome"].concat();
+                self.message(&mut c, true, "radius", "Access-Request: may ada come in?".into(), build(1, ask), None) && self.message(&mut c, false, "radius", "Access-Accept: yes".into(), build(2, tell), None)
+            }
+            "ipsec" => {
+                self.phase(a, "Agreeing on a secret and proving who they are");
+                let mut c = conn(a, b, src, dst, 500, 500);
+                let ike = |next: u8, exch: u8, flag: u8, id: u32, answered: bool, body: &[u8]| {
+                    [&noise(80, 8)[..], &if answered { noise(81, 8) } else { vec![0; 8] }, &[next, 0x20, exch, flag], &id.to_be_bytes(), &(28 + body.len() as u32).to_be_bytes(), body].concat()
+                };
+                let load = |next: u8, b: &[u8]| [&[next, 0][..], &(4 + b.len() as u16).to_be_bytes(), b].concat();
+                let sa = [&[0, 0, 0, 36, 1, 1, 0, 3, 3, 0, 0, 12, 1, 0, 0, 20, 0x80, 14, 1, 0, 3, 0, 0, 8, 2, 0, 0, 5, 0, 0, 0, 8, 4, 0, 0, 31][..]].concat();
+                let init = |seed: u32| [load(34, &sa), load(40, &[&[0, 31, 0, 0][..], &noise(seed, 32)].concat()), load(0, &noise(seed + 1, 32))].concat();
+                let auth = |next: u8, seed: u32| load(next, &noise(seed, 180));
+                if !(self.message(&mut c, true, "ike", "IKE_SA_INIT request: ciphers and key".into(), ike(33, 34, 8, 0, false, &init(82)), None)
+                    && self.message(&mut c, false, "ike", "IKE_SA_INIT response: agreed".into(), ike(33, 34, 0x20, 0, true, &init(84)), None)
+                    && self.message(&mut c, true, "ike", "IKE_AUTH request (encrypted)".into(), ike(46, 35, 8, 1, true, &auth(35, 86)), None)
+                    && self.message(&mut c, false, "ike", "IKE_AUTH response (encrypted)".into(), ike(46, 35, 0x20, 1, true, &auth(36, 87)), None))
+                {
+                    return false;
+                }
+                self.phase(a, "From here on everything travels encrypted");
+                for n in 1..=2u32 {
+                    for up in [true, false] {
+                        let esp = [&(if up { 0xc0de_0001u32 } else { 0xc0de_0002 }).to_be_bytes()[..], &n.to_be_bytes(), &noise(88 + n, 116)].concat();
+                        if !self.message(&mut c, up, "esp", format!("encrypted packet, number {n}"), esp, None) {
+                            return false;
+                        }
+                    }
+                }
+                true
+            }
+            "wireguard" => {
+                self.phase(a, "Agreeing on a secret and proving who they are");
+                let mut c = conn(a, b, src, dst, 51820, 51820);
+                if !(self.message(&mut c, true, "wireguard", "handshake initiation".into(), [&[1, 0, 0, 0, 1, 0, 0, 0][..], &noise(90, 140)].concat(), None) && self.message(&mut c, false, "wireguard", "handshake response".into(), [&[2, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0][..], &noise(91, 80)].concat(), None)) {
+                    return false;
+                }
+                self.phase(a, "From here on everything travels encrypted");
+                for n in 0..2u8 {
+                    for up in [true, false] {
+                        let m = [&[4, 0, 0, 0, if up { 2 } else { 1 }, 0, 0, 0, n, 0, 0, 0, 0, 0, 0, 0][..], &noise(92 + n as u32, 112)].concat();
+                        if !self.message(&mut c, up, "wireguard", format!("encrypted packet, number {}", n + 1), m, None) {
+                            return false;
+                        }
+                    }
+                }
+                true
+            }
             _ => {
                 self.phase(a, "Asking for a file (TFTP)");
                 let mut c = conn(a, b, src, dst, 50069, 69);
@@ -409,5 +605,8 @@ impl Lab {
 
 fn conn(a: usize, b: usize, src: Ip, dst: Ip, sport: u16, dport: u16) -> Conn {
     let start = [0x5a31_0000 + sport as u32 * 77, 0x83c4_0000 + sport as u32 * 131];
-    Conn { a, b, src, dst, seen: None, sport, dport, start, next: start }
+    let service = match dport {
+        21 => "ftp", 22 => "ssh", 25 => "smtp", 53 => "dns", 69 => "tftp", 80 => "http", 123 => "ntp", 143 => "imap", 161 => "snmp", 443 => "https", 514 => "syslog", 1812 => "radius", 5060 => "sip", _ => "",
+    };
+    Conn { a, b, src, dst, seen: None, sport, dport, service, start, next: start }
 }

@@ -85,6 +85,9 @@ impl Host for Js {
     fn read(&mut self, path: &str) -> Result<String, String> {
         result(ask(json!({"do": "read", "path": path})))
     }
+    fn read_bytes(&mut self, path: &str) -> Result<Vec<u8>, String> {
+        crate::record::bytes(&result(ask(json!({"do": "read", "path": path, "raw": true})))?).ok_or(format!("{path} cannot be read"))
+    }
     fn write(&mut self, path: &str, text: &str) -> Result<(), String> {
         result(ask(json!({"do": "write", "path": path, "text": text}))).map(|_| ())
     }

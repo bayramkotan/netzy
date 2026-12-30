@@ -9,6 +9,12 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
     if d.vendor == to || d.kind == Kind::Host {
         return (d.clone(), notes);
     }
+    if !d.role.is_empty() {
+        return (d.clone(), vec![format!("{} speaks only the language of Cisco here and stays as it is", d.name)]);
+    }
+    if !d.inspect.is_empty() {
+        notes.push("ip inspect was left out: only Cisco has it here; answers from outside need a rule of their own".into());
+    }
     let from = d.vendor;
     let (cisco, huawei) = (to.family() == Vendor::Cisco, to.family() == Vendor::Huawei);
     let mut n = d.clone();

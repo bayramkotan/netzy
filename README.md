@@ -21,12 +21,15 @@ nz new two-routers          a ready-made lab in this folder (nz templates lists 
 nz show                     devices, addresses, cables
 nz trace PC1 PC2            one packet, step by step
 nz live                     the network at work, slowly enough to read along (--step waits for Enter)
-nz protocols                sixteen protocols that can be watched
+nz new company              internet, firewall, server, printer, and phone and laptop on the Wi-Fi
+nz protocols                27 protocols that can be watched
 nz talk ospf                what the devices say to each other: ospf, stp or dhcp
 nz talk http PC1 PC2 --packets   a web page as a table of packets; --packet 6 opens one byte by byte
 nz set R1 "interface gi0/2" "shutdown"   configure a device: all of the lines or none
 nz undo                     take the last change back (nz redo does it again)
 nz capture a.pcap PC1 PC2   record it for Wireshark
+nz read a.pcap              open a recording of Wireshark; --packet 6 opens one byte by byte
+nz discover --draw          look into the real network, and make a lab of it
 nz R1 "show ip route"       a command on a device
 nz console R1               sit down at the device: Tab, ? and history work
 nz gui                      the same lab in Netzy Lab, the graphical program (not public yet)
@@ -105,12 +108,13 @@ The eight: Cisco IOS, Huawei VRP, Juniper Junos, Nokia SR Linux, Arista EOS, Aru
 
 ## A real device
 
-Over the console cable: USB-C, USB or RS-232. With the netzy of pip and cargo; the one of npm cannot open ports.
+Over the console cable (USB-C, USB or RS-232) or over SSH. With the netzy of pip and cargo; the one of npm reaches neither.
 
 ```
 nz ports                                     the cables on this computer
 nz terminal /dev/ttyUSB0                     sit down at the device; Ctrl+] leaves
 nz backup COM3 --vendor huawei               its configuration, into a file
+nz backup admin@10.0.0.1 --vendor cisco      the same over SSH; --old speaks with old devices too
 nz push COM3 access-switch --vendor cisco --set hostname=SW7
 ```
 
@@ -118,13 +122,32 @@ nz push COM3 access-switch --vendor cisco --set hostname=SW7
 
 On a device that is not empty, `push` for Junos, SR Linux and RouterOS also takes away what stands in the way of the new text, such as an old address or VLAN of the same port, and changes what is there already instead of adding it twice.
 
-This part was tested against the simulated devices on a serial line, not yet against hardware of every vendor. Read what it is about to type.
+SSH goes through the `ssh` program of the computer, with your keys, or with a password that is asked for and not stored. The key of a new device is taken when it is seen for the first time; if it changes later, the connection is refused.
+
+This part was tested against the simulated devices on a serial line and with a stand-in for `ssh`, not yet against hardware of every vendor. Read what it is about to type.
+
+## The real network
+
+```
+$ nz discover
+192.168.1.0/24: 3 found
+ADDRESS       NAME       LOOKS LIKE  VENDOR    MAC                OPEN
+192.168.1.1   gw.home    router      mikrotik  48:a9:8a:11:22:33  ssh, https
+192.168.1.2   core-sw    l3switch    cisco     70:6d:15:aa:bb:cc  ssh
+192.168.1.20             printer               3c:2a:f4:00:11:22  printer
+gw.home ether2 is wired to core-sw Gi1/0/1
+```
+
+It asks who is there, which of ten usual ports are open, and, where a device answers SNMP (version 2c, `--community WORD`), its name, vendor and neighbours (LLDP). It changes nothing, and it only takes private addresses, at most 4096 at once. Use it in networks that are yours or where you may. `--draw` makes a lab of what was found; cables no device told about are guessed. Configurations are not read by it; `nz backup` does that.
+
+`nz read FILE` opens recordings of Wireshark and tcpdump (pcap and pcapng, Ethernet) as a table, and `--packet N` one packet byte by byte with a sentence for every field.
 
 ## What is simulated
 
 | | |
 |---|---|
-| Devices | router, layer 2 switch, layer 3 switch, computer |
+| Devices | router, layer 2 switch, layer 3 switch, computer; server (services on and off, `nz SRV1 "service http off"`), laptop, phone, printer, access point with eight places on its Wi-Fi, firewall, and the internet |
+| Firewall | remembers what goes out and lets only the answers in (`ip inspect`, as on Cisco IOS): TCP, UDP and ICMP; `show ip inspect sessions` |
 | Ethernet | MAC learning and ageing, flooding, VLANs, access and trunk ports, native and allowed VLANs, trunk negotiation |
 | Spanning tree | on from the start; a tree per VLAN on Cisco (PVST+, Rapid PVST+), one for all on the others (MSTP, RSTP), and all of them in one network. SR Linux has none, as on the device. Priorities, `root primary`, costs, port priorities, edge ports |
 | OSPF | areas and border routers, router IDs, costs, passive interfaces, designated routers, default route, redistribution; all vendors as neighbours. A missing neighbour is explained: `no neighbour R2: area 0 here, area 1 there` |
@@ -132,14 +155,15 @@ This part was tested against the simulated devices on a serial line, not yet aga
 | Access lists | permit and deny by source, destination and protocol (ip, icmp, tcp, udp), in or out at interfaces with an address: Cisco, Arista and Aruba lists, Huawei and HPE `acl`, Junos firewall filters, SR Linux ACLs, RouterOS `/ip firewall filter` in the forward chain. A dropped packet names the rule. Ports and logging are not simulated |
 | DHCP | address pools with exclusions, gateway and name server, relays, and computers that ask (`ip dhcp`); in the words of every vendor. SR Linux has only the relay. Lease times are read and not simulated |
 | NAT | many computers behind the address of an interface (overload, masquerade): Cisco with inside, outside and route-maps for two lines, Arista, Huawei, HPE, Junos (as on SRX) and RouterOS. AOS-CX and SR Linux do not translate, and say so. Static translation and port forwarding are not simulated |
-| Programs | DNS, HTTP, HTTPS (TLS 1.3), SMTP, SSH, NTP, SNMP, syslog, TFTP and plain TCP from one device to another, as real packets that take the ways of the lab, with its lists and its translation. The device asked plays the server; no server is configured on it |
+| Programs | DNS, HTTP, HTTPS (TLS 1.3), SMTP, IMAP, FTP, SIP with voice, SSH, NTP, SNMP, syslog, TFTP, RADIUS and plain TCP from one device to another, as real packets that take the ways of the lab, with its lists and its translation. The device asked plays the server; a server that has the service switched off refuses |
+| To watch only | BGP, IPsec, WireGuard, IPv6, VRRP, LACP and the four messages of a Wi-Fi password: played as real packets between the devices of the lab. They cannot be configured yet, and change no route |
 | ICMP | ping, traceroute, unreachable, time exceeded |
 | Command language | Cisco IOS: about 185 commands with abbreviations, `?`, Tab, `do`, `no`, `interface range`, output filters (`\| include`) and the messages of the device. `nz commands router` lists them, `--vendor` those of the others. Huawei VRP: about 170 commands with views, `display`, `undo`, `display this` and hybrid ports; `nz add router R1 --vendor huawei`, `nz commands router --vendor huawei`. Arista EOS (about 185) and HPE Comware (about 170) have their own forms: `ip address 10.0.0.1/24`, `port access vlan 10`; their tables look like those of Cisco and Huawei. Aruba AOS-CX (about 140) has its own commands and tables |
 | A draft first | Juniper Junos and Nokia SR Linux change a draft: `set`, `delete`, `edit`, `show \| compare`, `commit check`, `commit confirmed`, `rollback 1`; `enter candidate`, `diff`, `commit now`, `save startup`. A mistake stops the commit and says where it is. Configurations are read as `set` lines or as blocks |
 | Menus | MikroTik RouterOS 7: `/ip address add`, `set [find interface=ether1]`, `remove`, `print`, `/export`. Bridges with VLAN filtering, VLAN interfaces, routes, OSPF; every change works at once and is kept |
 | Between vendors | `nz convert FILE` translates a configuration and lists every line it could not carry over. `nz vendor R1 huawei` exchanges a device in the lab; cables and configuration stay |
 
-A command that exists on real devices but not here says so (`% netzy does not simulate this command yet.`) instead of pretending. Spanning tree and OSPF are always in the state they settle in, and convergence takes no time. Their messages can be watched and recorded: `nz talk ospf` tells the way from the first hello to the full neighbour, with real hello, database, request, update and acknowledge packets, and `nz talk stp` the election of the root. A loop of switches without spanning tree ends as a reported broadcast storm. BGP, IS-IS, IPv6 and real devices over SSH are planned on the same engine.
+A command that exists on real devices but not here says so (`% netzy does not simulate this command yet.`) instead of pretending. Spanning tree and OSPF are always in the state they settle in, and convergence takes no time. Their messages can be watched and recorded: `nz talk ospf` tells the way from the first hello to the full neighbour, with real hello, database, request, update and acknowledge packets, and `nz talk stp` the election of the root. A loop of switches without spanning tree ends as a reported broadcast storm. Configurable BGP, IS-IS, IPv6, VRRP and LACP are planned on the same engine.
 
 ## Python
 
@@ -192,6 +216,8 @@ Every operation is a JSON request, `{"op": "ping", "from": "PC1", "to": "PC2"}`,
 | `wish` | configuration lines in Cisco's words, as the commands of a device of any vendor |
 | `offer` `share` | DHCP for a network and NAT for a device, as lines for `wish` |
 | `nz` `cli` | the command that does the same as a request; a line of the command line, run on the lab held by the program |
+| `pair` `traffic` | who can speak a protocol here, or which ready-made lab can; what goes on in the network by itself |
+| `record` `survey` | a recording of Wireshark; a lab from what `nz discover` found |
 | `protocols` `decode` | what can be watched; one frame of the record byte by byte, with its layers and fields |
 | `talk` `capture` | the messages of OSPF, spanning tree, DHCP and of programs, as steps like those of a ping; the frames of any of it as a pcap file in base64 |
 | `ping` `traceroute` `events` `advance` | send packets and receive every step with time, device, port and frame, ready to animate |

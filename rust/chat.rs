@@ -513,7 +513,7 @@ impl Lab {
 
 // ---- for Wireshark ----
 
-pub fn checksum(b: &[u8]) -> u16 {
+pub(crate) fn checksum(b: &[u8]) -> u16 {
     let mut s: u32 = b.chunks(2).map(|c| (c[0] as u32) << 8 | *c.get(1).unwrap_or(&0) as u32).sum();
     while s >> 16 != 0 {
         s = (s & 0xffff) + (s >> 16);
@@ -601,6 +601,7 @@ fn packet(p: &Packet) -> Vec<u8> {
         L4::Exceeded { id, seq, to, probe } => (1, icmp(11, 0, [0; 4], &about(*id, *seq, *to, *probe))),
         L4::Unreachable { code, id, seq, to, probe } => (1, icmp(3, *code, [0; 4], &about(*id, *seq, *to, *probe))),
         L4::App(a) => match a.tcp {
+            None if a.raw > 0 => (a.raw, a.data.clone()),
             None => (17, udp(p.src, p.dst, a.sport, a.dport, &a.data)),
             Some((seq, ack, flags)) => {
                 let mut t = [a.sport.to_be_bytes(), a.dport.to_be_bytes()].concat();
@@ -645,6 +646,19 @@ pub fn frame(f: &Frame) -> Vec<u8> {
         Payload::Say(s) if s.proto == "ospf" => {
             b.extend([8, 0]);
             b.extend(ip_header(s.src, s.dst, 1, 89, s.body.len()));
+            b.extend(&s.body);
+        }
+        Payload::Say(s) if s.proto == "vrrp" => {
+            b.extend([8, 0]);
+            b.extend(ip_header(s.src, s.dst, 255, 112, s.body.len()));
+            b.extend(&s.body);
+        }
+        Payload::Say(s) if matches!(s.proto, "ipv6" | "lacp" | "wifi") => {
+            b.extend(match s.proto {
+                "ipv6" => [0x86, 0xdd],
+                "lacp" => [0x88, 0x09],
+                _ => [0x88, 0x8e],
+            });
             b.extend(&s.body);
         }
         Payload::Say(s) => {

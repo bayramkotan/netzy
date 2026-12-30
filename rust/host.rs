@@ -13,6 +13,8 @@ pub static HOST_CMDS: &[(&str, &str)] = &[
     ("tracert ADDRESS", "show the routers on the way"),
     ("arp", "neighbours this host knows (arp -d forgets them)"),
     ("shutdown", "switch the network card off (no shutdown: on)"),
+    ("open NAME", "fetch the page of a web server, by address or name"),
+    ("service [NAME on|off]", "what a server offers"),
     ("exit", "leave this computer"),
 ];
 
@@ -41,6 +43,7 @@ pub fn host_config(d: &Device) -> Vec<String> {
     if f.shutdown {
         t.push("shutdown".into());
     }
+    t.extend(d.off.iter().map(|s| format!("service {s} off")));
     t
 }
 
@@ -118,6 +121,17 @@ impl Lab {
                 dev.arp.clear();
                 ok("")
             }
+            ["service" | "services"] if self.devices[d].role == "server" => ok(crate::gear::SERVICES.iter().map(|s| format!("{s:<10}{}", if self.offers(d, s) { "on" } else { "off" })).collect::<Vec<_>>().join("\n")),
+            ["service", name, way @ ("on" | "off")] if self.devices[d].role == "server" => {
+                let Some(s) = crate::gear::SERVICES.iter().find(|s| *s == name) else { return bad("invalid", format!("the services are {}", crate::gear::SERVICES.join(", "))) };
+                if *way == "on" { self.devices[d].off.remove(s); } else { self.devices[d].off.insert(s); }
+                ok("")
+            }
+            ["service" | "services", ..] => bad("rejected", "only a server offers services"),
+            ["open" | "curl" | "browse", to] => match self.browse(d, to) {
+                Ok(t) => ok(t),
+                Err(e) => bad("rejected", e),
+            },
             ["shutdown"] => {
                 self.devices[d].ifaces[0].shutdown = true;
                 ok("")
@@ -135,7 +149,7 @@ impl Lab {
                 ok(if rows.is_empty() { "no entries".into() } else { rows.join("\n") })
             }
             ["ping", to, rest @ ..] => {
-                let Ok(dst) = to.parse::<Ip>() else { return bad("invalid", format!("{to} is not an IP address (netzy has no DNS yet)")) };
+                let Some(dst) = self.named(to) else { return bad("invalid", format!("{to} is neither an IP address nor a device here")) };
                 let count = match rest {
                     [] => 4,
                     ["-n" | "-c", n] => match n.parse::<u16>() {
@@ -164,7 +178,7 @@ impl Lab {
                 ok(t)
             }
             ["tracert" | "traceroute" | "trace", to] => {
-                let Ok(dst) = to.parse::<Ip>() else { return bad("invalid", format!("{to} is not an IP address")) };
+                let Some(dst) = self.named(to) else { return bad("invalid", format!("{to} is neither an IP address nor a device here")) };
                 let hops = self.traceroute(d, ProbeSpec { size: 84, ..ProbeSpec::to(dst) }, 3, 30);
                 let mut t = format!("Route to {dst}, at most 30 hops:");
                 for (n, h) in hops.iter().enumerate() {

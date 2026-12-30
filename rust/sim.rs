@@ -198,7 +198,10 @@ impl Lab {
         }
         let hop = self.lookup(d, p.src, p.dst);
         match hop {
-            Some(Route { hop: Some((i, via)), .. }) => self.send_via(d, i, via.unwrap_or(p.dst), p),
+            Some(Route { hop: Some((i, via)), .. }) => {
+                self.remember_flow(d, i, false, &p);
+                self.send_via(d, i, via.unwrap_or(p.dst), p)
+            }
             Some(_) => self.log(d, None, "drop", format!("{} is routed to the null interface", p.dst), None),
             None => self.log(d, None, "drop", format!("no route to {}", p.dst), None),
         }
@@ -264,7 +267,7 @@ impl Lab {
         c.rx += 1;
         c.rx_bytes += frame.size();
         self.log(d, Some(i), "receive", frame.info(), Some(&frame));
-        if matches!(&frame.payload, Payload::Say(s) if s.proto == "stp") {
+        if matches!(&frame.payload, Payload::Say(s) if matches!(s.proto, "stp" | "lacp" | "wifi")) {
             // Meant for the next device, never passed on.
             return;
         }

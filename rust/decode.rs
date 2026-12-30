@@ -28,6 +28,17 @@ pub const ABOUT: &[(&str, &str)] = &[
     ("ask", "Is it a question or an answer?"),
     ("arp.tmac", "Empty in a question: this is what is asked for."),
     ("ip.version", "Which version is spoken."),
+    ("ip6.prefix", "The first half of the address. The computer adds the second half itself."),
+    ("lacp.system", "A device, as priority and network card, with its group and port."),
+    ("lacp.state", "What this side is ready for. Only when both collect and distribute does the cable carry traffic."),
+    ("wifi.nonce", "A random number, used once. The key is worked out of both numbers and the password."),
+    ("wifi.mic", "Proof that the sender knows the key, without saying it."),
+    ("vrrp.priority", "The highest number becomes the gateway."),
+    ("vrrp.ip", "The address both share. Computers know only this one."),
+    ("bgp.as", "The number of this network among all networks of the world."),
+    ("bgp.path", "The networks on the way. A path with the own number in it is thrown away, so nothing goes in circles."),
+    ("bgp.next", "The address to send to."),
+    ("bgp.nets", "A network that can be reached here."),
     ("ip.dscp", "Priority. 0 is ordinary traffic."),
     ("ip.id", "Marks the pieces of a packet that was cut."),
     ("ip.ttl", "Every router takes one away. At 0 the packet is thrown away, so nothing circles forever."),
@@ -45,6 +56,8 @@ pub const ABOUT: &[(&str, &str)] = &[
     ("tcp.flags", "SYN opens, ACK confirms, PSH hands over data, FIN closes, RST breaks off."),
     ("tcp.window", "How many bytes the other side may send without waiting."),
     ("answer", "This is what was asked for."),
+    ("dhcp.type", "Discover, offer, request, ack: the four steps to an address."),
+    ("dhcp.yours", "The address the computer gets."),
     ("dhcp.option", "Mask, gateway, DNS server, how long it is valid: everything travels as an option."),
     ("ospf.router", "The name of the router in OSPF, written like an address."),
     ("ospf.area", "The part of the network this is about. 0 is the backbone."),
@@ -109,8 +122,15 @@ impl Reader<'_> {
             self.f("length", "Length", at, 2, kind.to_string());
             return self.stp(body, (body + kind as usize).min(b.len()));
         }
-        self.f("type", "Type", at, 2, format!("0x{kind:04x} ({})", if kind == 0x806 { "ARP" } else { "IPv4" }));
-        if kind == 0x806 { self.arp(body) } else { self.ip(body) }
+        let what = match kind { 0x806 => "ARP", 0x800 => "IPv4", 0x86dd => "IPv6", 0x8809 => "Slow Protocols", _ => "802.1X Authentication" };
+        self.f("type", "Type", at, 2, format!("0x{kind:04x} ({what})"));
+        match kind {
+            0x806 => self.arp(body),
+            0x800 => self.ip(body),
+            0x86dd => self.ipv6(body),
+            0x8809 => self.lacp(body),
+            _ => self.wifi(body),
+        }
     }
 
     fn arp(&mut self, a: usize) {
@@ -147,7 +167,7 @@ impl Reader<'_> {
         self.f("length", "Total Length", a + 2, 2, format!("{total} bytes"));
         self.f("ip.id", "Identification, Flags", a + 4, 4, format!("0x{:04x}, 0x{:04x}", n16(&b[4..]), n16(&b[6..])));
         self.f("ip.ttl", "Time to Live", a + 8, 1, b[8].to_string());
-        self.f("ip.protocol", "Protocol", a + 9, 1, format!("{} ({})", b[9], match b[9] { 1 => "ICMP", 6 => "TCP", 17 => "UDP", _ => "OSPF" }));
+        self.f("ip.protocol", "Protocol", a + 9, 1, format!("{} ({})", b[9], match b[9] { 1 => "ICMP", 6 => "TCP", 17 => "UDP", 50 => "ESP", 112 => "VRRP", _ => "OSPF" }));
         self.f("checksum", "Header Checksum", a + 10, 2, format!("0x{:04x}", n16(&b[10..])));
         self.f("ip.src", "Source Address", a + 12, 4, ip(&b[12..]));
         self.f("ip.dst", "Destination Address", a + 16, 4, ip(&b[16..]));
@@ -156,6 +176,8 @@ impl Reader<'_> {
             1 => self.icmp(at, end),
             6 => self.tcp(at, end),
             17 => self.udp(at, end),
+            50 => self.esp(at, end),
+            112 => self.vrrp(at, end),
             _ => self.ospf(at, end),
         }
     }
@@ -195,6 +217,11 @@ impl Reader<'_> {
             (67 | 68, _) => self.dhcp(a, end),
             (53, _) | (_, 53) => self.dns(a, end),
             (123, _) => self.ntp(a, end),
+            (1812, _) | (_, 1812) => self.radius(a, end),
+            (500, _) => self.ike(a, end),
+            (51820, _) => self.wireguard(a, end),
+            (5060, _) => self.lines("SIP", a, end),
+            (16384, _) => self.rtp(a, end),
             (161, _) | (_, 161) => self.snmp(a, end),
             (_, 514) => self.syslog(a, end),
             (50069, _) | (_, 50069) => self.tftp(a, end),
@@ -224,12 +251,185 @@ impl Reader<'_> {
             (80, _) => self.lines("HTTP", a, end),
             (25, _) => self.lines("SMTP", a, end),
             (443, _) => self.tls(a, end),
+            (21, _) => self.lines("FTP", a, end),
+            (143, _) => self.lines("IMAP", a, end),
+            (179, _) => self.bgp(a, end),
             (22, b'S') => self.lines("SSH", a, end),
             (22, _) => self.ssh(a, end),
             _ => {
                 self.layer("Data", a, end - a);
                 let t = String::from_utf8_lossy(&self.b[a..end]).into_owned();
                 self.f("line", "Data", a, end - a, t);
+            }
+        }
+    }
+
+    fn ipv6(&mut self, a: usize) {
+        let six = |b: &[u8]| std::net::Ipv6Addr::from(<[u8; 16]>::try_from(&b[..16]).unwrap()).to_string();
+        let b = &self.b[a..];
+        let len = n16(&b[4..]) as usize;
+        self.layer("IPv6", a, 40);
+        self.f("ip.version", "Version, Traffic Class, Flow Label", a, 4, "6, 0, 0");
+        self.f("length", "Payload Length", a + 4, 2, format!("{len} bytes"));
+        self.f("ip.protocol", "Next Header", a + 6, 1, "58 (ICMPv6)");
+        self.f("ip.ttl", "Hop Limit", a + 7, 1, b[7].to_string());
+        self.f("ip.src", "Source Address", a + 8, 16, six(&b[8..]));
+        self.f("ip.dst", "Destination Address", a + 24, 16, six(&b[24..]));
+        let at = a + 40;
+        let b = &self.b[at..at + len];
+        self.layer("ICMPv6", at, len);
+        let what = match b[0] { 128 => "echo request", 129 => "echo reply", 133 => "router solicitation", 134 => "router advertisement", 135 => "neighbor solicitation", _ => "neighbor advertisement" };
+        self.f("step", "Type, Code", at, 2, format!("{}, 0 ({what})", b[0]));
+        self.f("checksum", "Checksum", at + 2, 2, format!("0x{:04x}", n16(&b[2..])));
+        match b[0] {
+            128 | 129 => {
+                self.f("id", "Identifier, Sequence", at + 4, 4, format!("{}, {}", n16(&b[4..]), n16(&b[6..])));
+                self.f("data", "Data", at + 8, len - 8, format!("{} bytes", len - 8));
+            }
+            133 => self.f("mac.src", "Source Link-Layer Address", at + 8, 8, mac(&b[10..])),
+            134 => {
+                self.f("ip.ttl", "Hop Limit for Everybody", at + 4, 1, b[4].to_string());
+                self.f("mac.src", "Source Link-Layer Address", at + 16, 8, mac(&b[18..]));
+                self.f("ip6.prefix", "Prefix Information", at + 24, 32, format!("{}/{}", six(&b[40..]), b[26]));
+            }
+            _ => {
+                self.f("arp.tmac", "Target Address", at + 8, 16, six(&b[8..]));
+                if len > 24 {
+                    self.f("mac.src", if b[0] == 135 { "Source Link-Layer Address" } else { "Target Link-Layer Address" }, at + 24, 8, mac(&b[26..]));
+                }
+            }
+        }
+    }
+
+    fn lacp(&mut self, a: usize) {
+        let b = &self.b[a..];
+        self.layer("LACP", a, 110);
+        self.f("ip.version", "Subtype, Version", a, 2, "1 (LACP), 1");
+        for (k, name, at) in [("lacp.system", "Actor", 2), ("lacp.system", "Partner", 22)] {
+            let x = &b[at + 2..];
+            self.f(k, name, a + at, 14, if n16(x) == 0 { "not known yet".to_string() } else { format!("{} / {}, key {}, port {}", n16(x), mac(&x[2..]), n16(&x[8..]), n16(&x[12..])) });
+            let bits = ["Activity", "Timeout", "Aggregation", "Synchronization", "Collecting", "Distributing", "Defaulted", "Expired"];
+            let on: Vec<&str> = bits.iter().enumerate().filter(|(n, _)| x[14] >> n & 1 == 1).map(|x| *x.1).collect();
+            self.f("lacp.state", if at == 2 { "Actor State" } else { "Partner State" }, a + at + 16, 1, if on.is_empty() { "0x00".into() } else { on.join(", ") });
+        }
+    }
+
+    fn wifi(&mut self, a: usize) {
+        let b = &self.b[a..];
+        let len = n16(&b[2..]) as usize + 4;
+        self.layer("EAPOL", a, len);
+        self.f("ip.version", "Version, Type", a, 2, "2, 3 (Key)");
+        self.f("length", "Length", a + 2, 2, format!("{} bytes", len - 4));
+        self.f("step", "Key Information", a + 5, 2, format!("0x{:04x}", n16(&b[5..])));
+        self.f("id", "Replay Counter", a + 9, 8, b[16].to_string());
+        let hex = |x: &[u8]| if x.iter().all(|x| *x == 0) { "0".to_string() } else { x[..8].iter().map(|x| format!("{x:02x}")).collect::<String>() + "..." };
+        self.f("wifi.nonce", "Key Nonce", a + 17, 32, hex(&b[17..49]));
+        self.f("wifi.mic", "Key MIC", a + 81, 16, hex(&b[81..97]));
+        let n = n16(&b[97..]) as usize;
+        if n > 0 {
+            self.f("data", "Key Data", a + 99, n, format!("{n} bytes"));
+        }
+    }
+
+    fn vrrp(&mut self, a: usize, end: usize) {
+        let b = &self.b[a..end];
+        self.layer("VRRP", a, end - a);
+        self.f("ip.version", "Version, Type", a, 1, "2, 1 (Advertisement)");
+        self.f("id", "Virtual Router ID", a + 1, 1, b[1].to_string());
+        self.f("vrrp.priority", "Priority", a + 2, 1, b[2].to_string());
+        self.f("timers", "Advertisement Interval", a + 5, 1, format!("{} s", b[5]));
+        self.f("checksum", "Checksum", a + 6, 2, format!("0x{:04x}", n16(&b[6..])));
+        self.f("vrrp.ip", "Virtual IP Address", a + 8, 4, ip(&b[8..]));
+    }
+
+    fn esp(&mut self, a: usize, end: usize) {
+        let b = &self.b[a..end];
+        self.layer("ESP", a, end - a);
+        self.f("id", "Security Parameters Index", a, 4, format!("0x{:08x}", n32(b)));
+        self.f("tcp.seq", "Sequence Number", a + 4, 4, n32(&b[4..]).to_string());
+        self.f("secret", "Encrypted Data", a + 8, end - a - 8, format!("{} bytes", end - a - 8));
+    }
+
+    fn ike(&mut self, a: usize, end: usize) {
+        let b = &self.b[a..end];
+        self.layer("IKEv2", a, end - a);
+        self.f("id", "Initiator SPI, Responder SPI", a, 16, format!("{:08x}..., {:08x}...", n32(b), n32(&b[8..])));
+        self.f("ip.version", "Version", a + 17, 1, "2.0");
+        self.f("step", "Exchange Type", a + 18, 1, if b[18] == 34 { "34 (IKE_SA_INIT)" } else { "35 (IKE_AUTH)" });
+        self.f("ask", "Flags", a + 19, 1, if b[19] & 0x20 == 0 { "request" } else { "response" });
+        self.f("id", "Message ID", a + 20, 4, n32(&b[20..]).to_string());
+        self.f("length", "Length", a + 24, 4, format!("{} bytes", n32(&b[24..])));
+        if b[18] == 35 {
+            return self.f("secret", "Encrypted Payload", a + 28, end - a - 28, format!("{} bytes", end - a - 28));
+        }
+        self.f("step", "Security Association", a + 28, 40, "AES-GCM-256, HMAC-SHA2-256, Curve25519");
+        self.f("data", "Key Exchange", a + 68, 40, "32 bytes");
+        self.f("wifi.nonce", "Nonce", a + 108, 36, "32 bytes");
+    }
+
+    fn wireguard(&mut self, a: usize, end: usize) {
+        let b = &self.b[a..end];
+        self.layer("WireGuard", a, end - a);
+        self.f("step", "Type", a, 4, match b[0] { 1 => "1 (Handshake Initiation)", 2 => "2 (Handshake Response)", _ => "4 (Transport Data)" });
+        self.f("id", if b[0] == 4 { "Receiver" } else { "Sender" }, a + 4, 4, b[4].to_string());
+        let at = if b[0] == 4 { 16 } else { 8 };
+        if b[0] == 4 {
+            self.f("tcp.seq", "Counter", a + 8, 8, b[8].to_string());
+        }
+        self.f("secret", "Encrypted", a + at, end - a - at, format!("{} bytes", end - a - at));
+    }
+
+    fn rtp(&mut self, a: usize, end: usize) {
+        let b = &self.b[a..end];
+        self.layer("RTP", a, end - a);
+        self.f("ip.version", "Version, Payload Type", a, 2, "2, 0 (PCMU)");
+        self.f("tcp.seq", "Sequence Number", a + 2, 2, n16(&b[2..]).to_string());
+        self.f("ntp.time", "Timestamp", a + 4, 4, n32(&b[4..]).to_string());
+        self.f("data", "Voice", a + 12, end - a - 12, format!("{} bytes", end - a - 12));
+    }
+
+    fn radius(&mut self, a: usize, end: usize) {
+        let b = &self.b[a..end];
+        self.layer("RADIUS", a, end - a);
+        self.f("ask", "Code", a, 1, if b[0] == 1 { "1 (Access-Request)" } else { "2 (Access-Accept)" });
+        self.f("id", "Identifier", a + 1, 1, b[1].to_string());
+        self.f("length", "Length", a + 2, 2, format!("{} bytes", n16(&b[2..])));
+        self.f("checksum", "Authenticator", a + 4, 16, "16 bytes");
+        let mut at = 20;
+        while at + 2 <= b.len() {
+            let (k, n) = (b[at], b[at + 1] as usize);
+            let v = &b[at + 2..at + n];
+            match k {
+                1 => self.f("line", "User-Name", a + at, n, String::from_utf8_lossy(v).into_owned()),
+                2 => self.f("secret", "User-Password", a + at, n, "16 bytes"),
+                4 => self.f("ip.src", "NAS-IP-Address", a + at, n, ip(v)),
+                6 => self.f("data", "Service-Type", a + at, n, "1 (Login)"),
+                _ => self.f("line", "Reply-Message", a + at, n, String::from_utf8_lossy(v).into_owned()),
+            }
+            at += n;
+        }
+    }
+
+    fn bgp(&mut self, a: usize, end: usize) {
+        let b = &self.b[a..end];
+        self.layer("BGP", a, end - a);
+        self.f("length", "Marker, Length", a, 18, format!("{} bytes", n16(&b[16..])));
+        self.f("step", "Type", a + 18, 1, ["", "1 (OPEN)", "2 (UPDATE)", "3 (NOTIFICATION)", "4 (KEEPALIVE)"][b[18] as usize % 5]);
+        if b[18] == 1 {
+            self.f("bgp.as", "My Autonomous System", a + 20, 2, n16(&b[20..]).to_string());
+            self.f("timers", "Hold Time", a + 22, 2, format!("{} s", n16(&b[22..])));
+            self.f("ospf.router", "BGP Identifier", a + 24, 4, ip(&b[24..]));
+        } else if b[18] == 2 {
+            let n = n16(&b[21..]) as usize;
+            self.f("bgp.path", "AS_PATH", a + 27, 7, n16(&b[32..]).to_string());
+            self.f("bgp.next", "NEXT_HOP", a + 34, 7, ip(&b[37..]));
+            let mut at = 23 + n;
+            while at < b.len() {
+                let k = (b[at] as usize).div_ceil(8);
+                let mut x = [0; 4];
+                x[..k].copy_from_slice(&b[at + 1..at + 1 + k]);
+                self.f("bgp.nets", "Network Layer Reachability", a + at, 1 + k, format!("{}/{}", ip(&x), b[at]));
+                at += 1 + k;
             }
         }
     }

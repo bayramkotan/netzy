@@ -234,6 +234,8 @@ pub struct Iface {
     pub ospf_area: Option<u32>,
     pub ospf_passive: Option<bool>,
     /// Names of the lists that packets are checked against, coming in and going out.
+    pub inspect_in: Option<String>,
+    pub inspect_out: Option<String>,
     pub acl_in: Option<String>,
     pub acl_out: Option<String>,
     /// Gives addresses to who asks here, where a vendor wants that said.
@@ -273,6 +275,13 @@ pub struct Device {
     pub id: u16,
     pub kind: Kind,
     pub vendor: Vendor,
+    /// What it is used for, see gear.rs. Empty: just what its kind says.
+    pub role: &'static str,
+    /// Services a server does not offer.
+    pub off: std::collections::BTreeSet<&'static str>,
+    /// Firewall: rules that remember what went out, and what they remember.
+    pub inspect: BTreeMap<String, std::collections::BTreeSet<&'static str>>,
+    pub flows: Vec<(&'static str, (Ip, Ip, u16))>,
     /// Port names that differ from the usual ones, for a configuration from a real device.
     pub names: Vec<String>,
     pub on: bool,
@@ -334,6 +343,10 @@ impl Device {
             id,
             kind,
             vendor,
+            role: "",
+            off: Default::default(),
+            inspect: BTreeMap::new(),
+            flows: vec![],
             names: vec![],
             on: true,
             hostname: name.into(),
@@ -406,6 +419,8 @@ impl Device {
         self.stp = crate::proto::Stp::new(self.vendor);
         self.ospf = None;
         self.acls.clear();
+        self.inspect.clear();
+        self.off.clear();
         self.no_services();
         self.leases.clear();
         self.forget();
@@ -457,6 +472,7 @@ impl Device {
     }
 
     pub fn forget(&mut self) {
+        self.flows.clear();
         self.nat_table.clear();
         self.arp.clear();
         self.macs.clear();
@@ -487,6 +503,8 @@ impl Device {
             duplex: "auto".into(),
             stp_cost: None,
             stp_prio: None,
+            inspect_in: None,
+            inspect_out: None,
             acl_in: None,
             acl_out: None,
             edge: false,
@@ -600,6 +618,12 @@ impl Device {
     /// Full name for what a person typed: `g0/1`, `Gi0/1`, `gigabitethernet 0/1.10`, `vlan10`, `lo0`.
     pub fn iface_name(&self, s: &str) -> Option<String> {
         let s = s.replace(' ', "");
+        // An access point: its radio has a digit in the name.
+        if self.role == "ap" {
+            if let Some(i) = self.iface(&s).or_else(|| self.iface(&s.to_lowercase().replacen("do", "Dot11Radio", 1))) {
+                return Some(self.ifaces[i].name.clone());
+            }
+        }
         if self.vendor.written() || self.vendor == Vendor::Aruba && s.starts_with(|c: char| c.is_ascii_digit()) {
             let known = |n: &str| self.iface(n).map(|i| self.ifaces[i].name.clone());
             // ge-0/0/0.0 is the port itself here.
@@ -641,7 +665,7 @@ impl Device {
 
     /// Short name as shown in tables: `Gi0/1`, `Vl10`, `Lo0`.
     pub fn short(name: &str) -> String {
-        for (l, s) in [("GigabitEthernet", "Gi"), ("ethernet-", "e"), ("Ten-GigabitEthernet", "XGE"), ("Ethernet", "Et"), ("Vlan-interface", "Vlan-int"), ("Vlanif", "Vlanif"), ("Vlan", "Vl"), ("Loopback", "Lo"), ("LoopBack", "Lo")] {
+        for (l, s) in [("GigabitEthernet", "Gi"), ("Dot11Radio", "Do"), ("ethernet-", "e"), ("Ten-GigabitEthernet", "XGE"), ("Ethernet", "Et"), ("Vlan-interface", "Vlan-int"), ("Vlanif", "Vlanif"), ("Vlan", "Vl"), ("Loopback", "Lo"), ("LoopBack", "Lo")] {
             if let Some(r) = name.strip_prefix(l) {
                 return format!("{s}{r}");
             }
@@ -887,6 +911,7 @@ impl Lab {
                 return Err(format!("{} already has a cable", self.label(e)));
             }
         }
+        self.fits(a, b)?;
         self.links.push(Link { a, b, us });
         self.rewire();
         Ok(())

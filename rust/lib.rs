@@ -16,6 +16,7 @@
 pub mod acl;
 pub mod apps;
 pub mod decode;
+pub mod gear;
 mod api;
 mod aruba;
 mod convert;
@@ -29,7 +30,10 @@ mod grammar;
 mod host;
 pub mod ios;
 pub mod model;
+pub mod near;
 pub mod net;
+pub mod record;
+mod survey;
 mod ros;
 mod show;
 mod tree;
@@ -49,6 +53,10 @@ mod wish;
 pub mod desk;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod scout;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ssh;
 #[cfg(unix)]
 mod tty;
 #[cfg(feature = "python")]

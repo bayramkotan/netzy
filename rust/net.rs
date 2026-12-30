@@ -201,7 +201,11 @@ impl Frame {
         let body = match &self.payload {
             Payload::Arp(_) => 28,
             Payload::Ip(p) => p.size as u64,
-            Payload::Say(s) => s.body.len() as u64 + if s.proto == "ospf" { 20 } else { 3 },
+            Payload::Say(s) => s.body.len() as u64 + match s.proto {
+                "ospf" | "vrrp" => 20,
+                "stp" => 3,
+                _ => 0,
+            },
         };
         (body + 14).max(60) + if self.vlan.is_some() { 4 } else { 0 }
     }

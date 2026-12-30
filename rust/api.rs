@@ -24,6 +24,8 @@ pub const TEMPLATES: &[(&str, &str, &str)] = &[
     ("backup-route", "three routers; a floating static route takes over when a cable fails", include_str!("templates/backup-route.json")),
     ("loop", "three switches in a ring; spanning tree closes one port and opens it when a cable fails", include_str!("templates/loop.json")),
     ("ospf", "four routers of two vendors find every network and the way around a broken cable by themselves", include_str!("templates/ospf.json")),
+    ("company", "a small company with internet, firewall, server, printer, and phone and laptop on the Wi-Fi", include_str!("templates/company.json")),
+    ("two-gateways", "two routers stand in for each other in front of one network; OSPF behind them", include_str!("templates/two-gateways.json")),
     ("two-vendors", "a Huawei layer 3 switch between a Cisco router and a Cisco switch", include_str!("templates/two-vendors.json")),
     ("four-vendors", "Cisco, Huawei, Arista and HPE routers in a ring find each other with OSPF", include_str!("templates/four-vendors.json")),
     ("eight-vendors", "Eight routers in a ring, each of another vendor: Cisco, Juniper, Huawei, Nokia, HPE, MikroTik, Arista and Aruba", include_str!("templates/eight-vendors.json")),
@@ -68,7 +70,7 @@ impl Engine {
     /// Reads a saved lab. The second part lists configuration lines that did not work.
     pub fn load(v: &Value) -> Result<(Engine, Vec<Value>), String> {
         match v["netzy"].as_u64() {
-            Some(1..=6) => {}
+            Some(1..=7) => {}
             Some(_) => return Err("this lab was written by a newer netzy".into()),
             None => return Err("this is not a netzy lab".into()),
         }
@@ -76,8 +78,10 @@ impl Engine {
         let mut notes = vec![];
         for x in v["devices"].as_array().unwrap_or(&vec![]) {
             let name = text(x, "name")?;
-            let kind = Kind::parse(text(x, "kind")?).ok_or_else(|| format!("{name}: unknown kind {}", x["kind"]))?;
+            let word = x["role"].as_str().unwrap_or(text(x, "kind")?);
+            let (kind, role) = crate::gear::read(word).ok_or_else(|| format!("{name}: unknown kind {word}"))?;
             let i = e.lab.add_device(name, kind, vendor(x)?, x["ports"].as_u64().map(|p| p as usize))?;
+            e.lab.take_role(i, role);
             if let Some(id) = x["id"].as_u64() {
                 let id = u16::try_from(id).ok().filter(|id| *id > 0).ok_or(format!("{name}: the id is not valid"))?;
                 if e.lab.devices[..i].iter().any(|d| d.id == id) {
@@ -119,6 +123,9 @@ impl Engine {
                 let mut m = Map::new();
                 m.insert("name".into(), json!(d.name));
                 m.insert("kind".into(), json!(d.kind.name()));
+                if !d.role.is_empty() {
+                    m.insert("role".into(), json!(d.role));
+                }
                 if d.vendor != Vendor::Cisco && d.kind != Kind::Host {
                     m.insert("vendor".into(), json!(d.vendor.name()));
                 }
@@ -169,6 +176,8 @@ impl Engine {
             })
             .max()
             .unwrap_or(1);
+        // Roles and firewalls came later.
+        let version = if l.devices.iter().any(|d| !d.role.is_empty() || !d.inspect.is_empty()) { 7 } else { version };
         let mut v = json!({"netzy": version, "name": l.name, "devices": devices, "links": links});
         if !l.plan.is_null() {
             v["plan"] = l.plan.clone();
@@ -263,7 +272,7 @@ impl Engine {
             vec![]
         };
         json!({
-            "name": v.name, "hostname": v.hostname, "kind": v.kind.name(), "vendor": (v.kind != Kind::Host).then(|| v.vendor.name()), "language": (v.kind != Kind::Host).then(|| v.vendor.language()), "power": v.on, "ports": v.ports,
+            "name": v.name, "hostname": v.hostname, "kind": v.kind.name(), "role": v.role, "services": (v.role == "server").then(|| crate::gear::SERVICES.iter().map(|s| json!({"name": s, "on": l.offers(d, s)})).collect::<Vec<_>>()), "guards": !v.inspect.is_empty(), "vendor": (v.kind != Kind::Host).then(|| v.vendor.name()), "language": (v.kind != Kind::Host).then(|| v.vendor.language()), "power": v.on, "ports": v.ports,
             "x": v.pos.map(|p| p.0), "y": v.pos.map(|p| p.1), "gateway": v.gateway.map(|g| g.to_string()),
             "interfaces": ifaces,
             "vlans": v.vlans.iter().map(|(n, x)| json!({"id": n, "name": x})).collect::<Vec<_>>(),
@@ -386,7 +395,7 @@ impl Engine {
     pub fn call(&mut self, q: &Value) -> Value {
         let r = self.answer(q);
         // Who asks for an address gets one as soon as somebody can give it.
-        let still = ["state", "events", "help", "complete", "prompt", "ping", "traceroute", "dump", "config", "talk", "capture", "advance", "nz", "decode", "protocols"];
+        let still = ["state", "events", "help", "complete", "prompt", "ping", "traceroute", "dump", "config", "talk", "capture", "advance", "nz", "decode", "protocols", "pair", "traffic", "record", "survey"];
         if r.is_ok() && !still.contains(&q["op"].as_str().unwrap_or("")) {
             self.lab.give_addresses();
         }
@@ -494,8 +503,7 @@ impl Engine {
                 None => Ok(self.state()),
             },
             "add" => {
-                let kind = Kind::parse(text(q, "kind")?).ok_or("the kind is router, switch, l3switch or host")?;
-                let i = self.lab.add_device(text(q, "name")?, kind, vendor(q)?, q["ports"].as_u64().map(|p| p as usize))?;
+                let i = self.lab.add_gear(text(q, "name")?, text(q, "kind")?, vendor(q)?, q["ports"].as_u64().map(|p| p as usize))?;
                 self.lab.devices[i].pos = q["x"].as_f64().zip(q["y"].as_f64());
                 Ok(self.device(i))
             }
@@ -540,7 +548,7 @@ impl Engine {
                 done
             }
             "link" => {
-                let (a, b, us) = (self.lab.endpoint(text(q, "a")?)?, self.lab.endpoint(text(q, "b")?)?, delay(q)?);
+                let (a, b, us) = (self.lab.socket(text(q, "a")?, text(q, "b")?)?, self.lab.socket(text(q, "b")?, text(q, "a")?)?, delay(q)?);
                 self.watch(|e| e.lab.link(a, b, us)).0?;
                 Ok(json!({"a": self.lab.label(a), "b": self.lab.label(b), "up": self.lab.up(a.0, a.1)}))
             }
@@ -559,6 +567,8 @@ impl Engine {
                     _ => Ok(self.exec(d, &id, text(q, "command")?)),
                 }
             }
+            "record" => crate::record::ask(q),
+            "survey" => Ok(crate::survey::draft(q["found"].as_array().ok_or("\"found\" is missing")?)?.dump()),
             "wish" => {
                 let d = dev(self)?;
                 let lines: Vec<String> = text(q, "text")?.lines().map(|l| l.trim_end().to_string()).collect();
@@ -684,8 +694,8 @@ impl Engine {
                     let (a, to) = match (only, q["to"].as_str()) {
                         (Some(a), Some(b)) => (a, b.to_string()),
                         (None, None) => {
-                            let g = self.lab.goals().into_iter().find(|g| g.reach).ok_or("two devices with addresses are needed for this")?;
-                            (self.lab.find(&g.from)?, g.to)
+                            let g = self.lab.pair(p).ok_or("two devices with addresses are needed for this")?;
+                            (self.lab.find(&g.0)?, g.1)
                         }
                         _ => return Err("say who asks whom: \"device\" and \"to\"".into()),
                     };
@@ -706,11 +716,18 @@ impl Engine {
                             let _ = self.lab.ask_address(d);
                         }
                     }
+                    "ipv6" => self.lab.talk_ipv6(only),
+                    "vrrp" => self.lab.talk_vrrp(only),
+                    "lacp" => self.lab.talk_lacp(only),
+                    "wifi" => self.lab.talk_wifi(only),
                     p => return Err(format!("there is no protocol {p} here; \"protocols\" lists them")),
                 }
                 Ok(json!({"events": self.events(since, KEEP_EVENTS), "since": since, "storm": self.lab.sim.storm}))
             }
             "protocols" => Ok(json!(crate::apps::PROTOCOLS.iter().map(|p| json!({"name": p.name, "title": p.title, "group": p.group, "layer": p.layer, "over": p.over, "port": p.port, "rfc": p.rfc, "two": crate::apps::is_app(p.name)})).collect::<Vec<_>>())),
+            // Who asks and who answers, and a network where the protocol can be seen when nobody here speaks it.
+            "traffic" => Ok(json!(self.lab.traffic().iter().map(|t| json!({"protocol": t.0, "from": t.1, "to": t.2})).collect::<Vec<_>>())),
+            "pair" => Ok(json!({"pair": self.lab.pair(text(q, "protocol")?), "sample": crate::near::sample(text(q, "protocol")?)})),
             // One frame of the record, byte by byte.
             "decode" => {
                 let n = q["seq"].as_u64().ok_or("\"seq\" is the number of an event")?;
@@ -773,7 +790,7 @@ pub const OPS: &[(&str, &str)] = &[
     ("plan", "answers words? try?"), ("touched", ""), ("forget-plan", ""), ("goals", ""), ("risks", ""), ("whatif", "risk all?"), ("check", ""),
     ("ping", "from to count? size? source? trace?"), ("traceroute", "from to size? source? trace? udp?"),
     ("offer", "device interface from? to? gateway? dns? (Cisco's words for wish)"), ("share", "device interfaces (Cisco's words for wish)"),
-    ("protocols", ""), ("decode", "seq"), ("talk", "protocol device? to? vlan? brief?"), ("capture", "since? until? device? interface?"),
+    ("protocols", ""), ("pair", "protocol"), ("traffic", ""), ("record", "base64 | packet"), ("survey", "found"), ("decode", "seq"), ("talk", "protocol device? to? vlan? brief?"), ("capture", "since? until? device? interface?"),
     ("events", "since? limit?"), ("advance", "seconds"),
 ];
 

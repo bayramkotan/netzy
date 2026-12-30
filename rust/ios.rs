@@ -209,6 +209,13 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "I" "" "ip access-group WORD out" "acl-out"
     "I" "" "no ip access-group WORD in" "acl-no-in"
     "I" "" "no ip access-group WORD out" "acl-no-out"
+    "C" "rl" "ip inspect name WORD WORD" "fw-name"
+    "C" "rl" "no ip inspect name WORD" "fw-no"
+    "I" "rl" "ip inspect WORD in" "fw-in"
+    "I" "rl" "ip inspect WORD out" "fw-out"
+    "I" "rl" "no ip inspect WORD in" "fw-no-in"
+    "I" "rl" "no ip inspect WORD out" "fw-no-out"
+    "UP" "rl" "show ip inspect sessions" "fw-show"
     "UP" "" "show access-lists" "acl-show"
     "UP" "" "show access-lists WORD" "acl-show"
     "UP" "" "show ip access-lists" "acl-show"
@@ -610,13 +617,13 @@ static NOT_ARUBA: &[&str] = &[
     "ip access-list", "access-list <1-199>", "ip access-group", "show access-lists", "show ip access-lists", "clear access-list",
     "show interfaces", "show ip arp", "show ip ospf neighbor", "show ip interface", "show mac", "show vlan", "show arp", "show cdp", "show ip route", "show spanning-tree", "show ip protocols", "reload", "clear mac", "terminal", "ip domain",
     "ip domain-lookup", "ip default-gateway", "ip route A.B.C.D", "ip routing", "spanning-tree", "encapsulation dot1Q", "switchport", "switchport mode", "ip address A.B.C.D", "network", "passive-interface IFACE", "redistribute static subnets", "redistribute connected subnets", "interface range", "copy running-config",
-    "route-map", "match", "ip dhcp", "service dhcp", "ip nat", "show ip dhcp", "show ip nat", "clear ip nat", "clear ip dhcp", "network A.B.C.D MASK", "domain-name", "lease",
+    "ip inspect", "show ip inspect", "route-map", "match", "ip dhcp", "service dhcp", "ip nat", "show ip dhcp", "show ip nat", "clear ip nat", "clear ip dhcp", "network A.B.C.D MASK", "domain-name", "lease",
 ];
 
 static NOT_ARISTA: &[&str] = &[
     "banner motd LINE", "ip domain-lookup", "ip domain lookup", "ip default-gateway", "ip route A.B.C.D", "spanning-tree mode", "spanning-tree extend", "spanning-tree vlan", "encapsulation dot1Q",
     "switchport mode dynamic", "switchport mode", "switchport nonegotiate", "switchport trunk encapsulation", "ip ospf <1-65535>", "show cdp", "redistribute static subnets", "redistribute connected subnets",
-    "route-map", "match", "ip dhcp", "service dhcp", "ip nat inside", "ip nat outside", "show ip dhcp", "show ip nat translations", "clear ip nat", "clear ip dhcp", "default-router", "dns-server", "network A.B.C.D MASK", "domain-name", "lease",
+    "ip inspect", "show ip inspect", "route-map", "match", "ip dhcp", "service dhcp", "ip nat inside", "ip nat outside", "show ip dhcp", "show ip nat translations", "clear ip nat", "clear ip dhcp", "default-router", "dns-server", "network A.B.C.D MASK", "domain-name", "lease",
 ];
 
 /// The table of a vendor: the common one without `not`, and what is its own.
@@ -944,6 +951,7 @@ impl Lab {
             }
             _ if id.starts_with("ar-") && !matches!(id, "ar-native" | "ar-allow" | "ar-allow-all") => return self.aruba_show(d, id, a),
             _ if id.starts_with("sv-") => return self.service_run(d, s, id, a),
+            _ if id.starts_with("fw-") => return self.guard_run(d, s, id, a),
             _ if id.starts_with("acl-") => return self.acl_run(d, s, id, a),
             _ if id.starts_with("p-") => return self.proto_run(d, s, id, a),
             _ if id.starts_with("sh-stp") || id.starts_with("sh-ospf") || id == "sh-protocols" => return self.ios_proto_show(d, id, a),

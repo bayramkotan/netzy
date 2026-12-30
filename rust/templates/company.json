@@ -1,0 +1,349 @@
+{
+ "netzy": 7,
+ "name": "company",
+ "devices": [
+  {
+   "name": "INTERNET",
+   "kind": "router",
+   "role": "internet",
+   "id": 1,
+   "ports": 4,
+   "x": 60.0,
+   "y": 40.0,
+   "config": [
+    "hostname INTERNET",
+    "!",
+    "ip dhcp pool LINE0",
+    " network 203.0.113.0 255.255.255.252",
+    " default-router 203.0.113.1",
+    " dns-server 8.8.8.8",
+    "!",
+    "ip dhcp pool LINE1",
+    " network 203.0.113.4 255.255.255.252",
+    " default-router 203.0.113.5",
+    " dns-server 8.8.8.8",
+    "!",
+    "ip dhcp pool LINE2",
+    " network 203.0.113.8 255.255.255.252",
+    " default-router 203.0.113.9",
+    " dns-server 8.8.8.8",
+    "!",
+    "ip dhcp pool LINE3",
+    " network 203.0.113.12 255.255.255.252",
+    " default-router 203.0.113.13",
+    " dns-server 8.8.8.8",
+    "!",
+    "interface GigabitEthernet0/0",
+    " ip address 203.0.113.1 255.255.255.252",
+    " no shutdown",
+    "!",
+    "interface GigabitEthernet0/1",
+    " ip address 203.0.113.5 255.255.255.252",
+    " no shutdown",
+    "!",
+    "interface GigabitEthernet0/2",
+    " ip address 203.0.113.9 255.255.255.252",
+    " no shutdown",
+    "!",
+    "interface GigabitEthernet0/3",
+    " ip address 203.0.113.13 255.255.255.252",
+    " no shutdown",
+    "!",
+    "interface Loopback0",
+    " ip address 8.8.8.8 255.255.255.255",
+    "!",
+    "interface Loopback1",
+    " ip address 1.1.1.1 255.255.255.255",
+    "!"
+   ],
+   "startup": [
+    "hostname INTERNET",
+    "!",
+    "ip dhcp pool LINE0",
+    " network 203.0.113.0 255.255.255.252",
+    " default-router 203.0.113.1",
+    " dns-server 8.8.8.8",
+    "!",
+    "ip dhcp pool LINE1",
+    " network 203.0.113.4 255.255.255.252",
+    " default-router 203.0.113.5",
+    " dns-server 8.8.8.8",
+    "!",
+    "ip dhcp pool LINE2",
+    " network 203.0.113.8 255.255.255.252",
+    " default-router 203.0.113.9",
+    " dns-server 8.8.8.8",
+    "!",
+    "ip dhcp pool LINE3",
+    " network 203.0.113.12 255.255.255.252",
+    " default-router 203.0.113.13",
+    " dns-server 8.8.8.8",
+    "!",
+    "interface GigabitEthernet0/0",
+    " ip address 203.0.113.1 255.255.255.252",
+    " no shutdown",
+    "!",
+    "interface GigabitEthernet0/1",
+    " ip address 203.0.113.5 255.255.255.252",
+    " no shutdown",
+    "!",
+    "interface GigabitEthernet0/2",
+    " ip address 203.0.113.9 255.255.255.252",
+    " no shutdown",
+    "!",
+    "interface GigabitEthernet0/3",
+    " ip address 203.0.113.13 255.255.255.252",
+    " no shutdown",
+    "!",
+    "interface Loopback0",
+    " ip address 8.8.8.8 255.255.255.255",
+    "!",
+    "interface Loopback1",
+    " ip address 1.1.1.1 255.255.255.255",
+    "!"
+   ]
+  },
+  {
+   "name": "FW1",
+   "kind": "router",
+   "role": "firewall",
+   "id": 2,
+   "ports": 4,
+   "x": 330.0,
+   "y": 40.0,
+   "config": [
+    "hostname FW1",
+    "!",
+    "ip dhcp excluded-address 192.168.10.1 192.168.10.20",
+    "ip dhcp pool OFFICE",
+    " network 192.168.10.0 255.255.255.0",
+    " default-router 192.168.10.1",
+    " dns-server 8.8.8.8",
+    "!",
+    "interface GigabitEthernet0/0",
+    " description outside",
+    " ip address 203.0.113.2 255.255.255.252",
+    " ip access-group OUTSIDE in",
+    " ip inspect GUARD out",
+    " ip nat outside",
+    " no shutdown",
+    "!",
+    "interface GigabitEthernet0/1",
+    " description inside",
+    " ip address 192.168.10.1 255.255.255.0",
+    " ip nat inside",
+    " no shutdown",
+    "!",
+    "interface GigabitEthernet0/2",
+    " no ip address",
+    " shutdown",
+    "!",
+    "interface GigabitEthernet0/3",
+    " no ip address",
+    " shutdown",
+    "!",
+    "ip route 0.0.0.0 0.0.0.0 203.0.113.1",
+    "!",
+    "ip inspect name GUARD icmp",
+    "ip inspect name GUARD tcp",
+    "ip inspect name GUARD udp",
+    "!",
+    "ip access-list standard INSIDE",
+    " permit 192.168.10.0 0.0.0.255",
+    "!",
+    "ip access-list extended OUTSIDE",
+    " deny ip any any",
+    "!",
+    "ip nat inside source list INSIDE interface GigabitEthernet0/0 overload",
+    "!"
+   ],
+   "startup": [
+    "hostname FW1",
+    "!",
+    "ip dhcp excluded-address 192.168.10.1 192.168.10.20",
+    "ip dhcp pool OFFICE",
+    " network 192.168.10.0 255.255.255.0",
+    " default-router 192.168.10.1",
+    " dns-server 8.8.8.8",
+    "!",
+    "interface GigabitEthernet0/0",
+    " description outside",
+    " ip address 203.0.113.2 255.255.255.252",
+    " ip access-group OUTSIDE in",
+    " ip inspect GUARD out",
+    " ip nat outside",
+    " no shutdown",
+    "!",
+    "interface GigabitEthernet0/1",
+    " description inside",
+    " ip address 192.168.10.1 255.255.255.0",
+    " ip nat inside",
+    " no shutdown",
+    "!",
+    "interface GigabitEthernet0/2",
+    " no ip address",
+    " shutdown",
+    "!",
+    "interface GigabitEthernet0/3",
+    " no ip address",
+    " shutdown",
+    "!",
+    "ip route 0.0.0.0 0.0.0.0 203.0.113.1",
+    "!",
+    "ip inspect name GUARD icmp",
+    "ip inspect name GUARD tcp",
+    "ip inspect name GUARD udp",
+    "!",
+    "ip access-list standard INSIDE",
+    " permit 192.168.10.0 0.0.0.255",
+    "!",
+    "ip access-list extended OUTSIDE",
+    " deny ip any any",
+    "!",
+    "ip nat inside source list INSIDE interface GigabitEthernet0/0 overload",
+    "!"
+   ]
+  },
+  {
+   "name": "SW1",
+   "kind": "switch",
+   "id": 3,
+   "ports": 12,
+   "x": 330.0,
+   "y": 170.0,
+   "config": [
+    "hostname SW1",
+    "!"
+   ],
+   "startup": [
+    "hostname SW1",
+    "!"
+   ]
+  },
+  {
+   "name": "SRV1",
+   "kind": "host",
+   "role": "server",
+   "id": 4,
+   "ports": 1,
+   "x": 60.0,
+   "y": 170.0,
+   "config": [
+    "ip 192.168.10.5/24 192.168.10.1"
+   ]
+  },
+  {
+   "name": "AP1",
+   "kind": "switch",
+   "role": "ap",
+   "id": 5,
+   "ports": 9,
+   "x": 600.0,
+   "y": 170.0,
+   "config": [
+    "hostname AP1",
+    "!"
+   ],
+   "startup": [
+    "hostname AP1",
+    "!"
+   ]
+  },
+  {
+   "name": "PC1",
+   "kind": "host",
+   "id": 6,
+   "ports": 1,
+   "x": 60.0,
+   "y": 310.0,
+   "config": [
+    "ip dhcp"
+   ]
+  },
+  {
+   "name": "PC2",
+   "kind": "host",
+   "id": 7,
+   "ports": 1,
+   "x": 210.0,
+   "y": 310.0,
+   "config": [
+    "ip dhcp"
+   ]
+  },
+  {
+   "name": "PRINTER1",
+   "kind": "host",
+   "role": "printer",
+   "id": 8,
+   "ports": 1,
+   "x": 360.0,
+   "y": 310.0,
+   "config": [
+    "ip 192.168.10.6/24 192.168.10.1"
+   ]
+  },
+  {
+   "name": "LAPTOP1",
+   "kind": "host",
+   "role": "laptop",
+   "id": 9,
+   "ports": 1,
+   "x": 520.0,
+   "y": 310.0,
+   "config": [
+    "ip dhcp"
+   ]
+  },
+  {
+   "name": "PHONE1",
+   "kind": "host",
+   "role": "phone",
+   "id": 10,
+   "ports": 1,
+   "x": 670.0,
+   "y": 310.0,
+   "config": [
+    "ip dhcp"
+   ]
+  }
+ ],
+ "links": [
+  {
+   "a": "INTERNET:GigabitEthernet0/0",
+   "b": "FW1:GigabitEthernet0/0"
+  },
+  {
+   "a": "FW1:GigabitEthernet0/1",
+   "b": "SW1:GigabitEthernet0/12"
+  },
+  {
+   "a": "SRV1:eth0",
+   "b": "SW1:GigabitEthernet0/1"
+  },
+  {
+   "a": "PC1:eth0",
+   "b": "SW1:GigabitEthernet0/2"
+  },
+  {
+   "a": "PC2:eth0",
+   "b": "SW1:GigabitEthernet0/3"
+  },
+  {
+   "a": "PRINTER1:eth0",
+   "b": "SW1:GigabitEthernet0/4"
+  },
+  {
+   "a": "AP1:GigabitEthernet0",
+   "b": "SW1:GigabitEthernet0/5"
+  },
+  {
+   "a": "LAPTOP1:eth0",
+   "b": "AP1:Dot11Radio0/1"
+  },
+  {
+   "a": "PHONE1:eth0",
+   "b": "AP1:Dot11Radio0/2"
+  }
+ ]
+}

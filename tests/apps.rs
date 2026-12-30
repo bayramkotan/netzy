@@ -14,13 +14,13 @@ fn sent(r: &Value) -> Vec<Value> {
 
 #[test]
 fn every_protocol_is_a_conversation_that_can_be_read() {
-    let mut e = Engine::template("two-routers").unwrap();
+    let mut e = Engine::template("two-gateways").unwrap();
     let list = ask(&mut e, json!({"op": "protocols"}));
     for p in list.as_array().unwrap().iter().filter(|p| p["two"] == true) {
-        let r = ask(&mut e, json!({"op": "talk", "protocol": p["name"], "device": "PC1", "to": "PC2"}));
+        let r = ask(&mut e, json!({"op": "talk", "protocol": p["name"], "device": "PC1", "to": "SRV1"}));
         assert_eq!(r["good"], true, "{}", p["name"]);
         let l = sent(&r);
-        assert!(l.iter().any(|x| x["device"] == "R1") && l.iter().any(|x| x["device"] == "PC2" || p["name"] == "syslog"), "{}: it crosses the network", p["name"]);
+        assert!(l.iter().any(|x| x["device"] == "R3") && l.iter().any(|x| x["device"] == "SRV1" || p["name"] == "syslog"), "{}: it crosses the network", p["name"]);
         for x in l {
             let d = ask(&mut e, json!({"op": "decode", "seq": x["seq"]}));
             let bytes = d["hex"].as_str().unwrap().len() / 2;
@@ -68,4 +68,69 @@ fn a_page_goes_through_translation_and_stops_at_a_rule() {
         let r = ask(&mut e, json!({"op": "talk", "protocol": "https", "device": g["from"], "to": g["to"]}));
         assert!(r["events"].as_array().unwrap().iter().any(|x| x["kind"] == "nat"), "{g}");
     }
+}
+
+#[test]
+fn neighbours_talk_and_every_byte_is_explained() {
+    for (p, t) in [("ipv6", "company"), ("wifi", "company"), ("lacp", "loop"), ("vrrp", "two-gateways"), ("dhcp", "company")] {
+        assert_eq!(netzy::near::sample(p), t);
+        let mut e = Engine::template(t).unwrap();
+        let l = sent(&ask(&mut e, json!({"op": "talk", "protocol": p})));
+        assert!(l.iter().filter(|x| x["frame"]["protocol"] == p).count() > 3, "{p}");
+        for x in l {
+            let d = ask(&mut e, json!({"op": "decode", "seq": x["seq"]}));
+            assert_eq!(x["frame"]["bytes"], d["hex"].as_str().unwrap().len() / 2, "{x}");
+            for l in d["layers"].as_array().unwrap() {
+                for f in l["fields"].as_array().unwrap() {
+                    assert!(netzy::decode::ABOUT.iter().any(|a| f["key"] == a.0), "{f}");
+                }
+            }
+        }
+    }
+    // Everything that can be watched has a pair or speaks by itself in its sample.
+    let mut e = Engine::default();
+    for p in ask(&mut e, json!({"op": "protocols"})).as_array().unwrap() {
+        let mut s = Engine::template(netzy::near::sample(p["name"].as_str().unwrap())).unwrap();
+        let who = ask(&mut s, json!({"op": "pair", "protocol": p["name"]}));
+        if p["two"] == true {
+            let r = ask(&mut s, json!({"op": "talk", "protocol": p["name"], "device": who["pair"][0], "to": who["pair"][1]}));
+            assert_eq!(r["good"], true, "{}: {who}", p["name"]);
+        }
+    }
+}
+
+#[test]
+fn the_firewall_lets_only_answers_in() {
+    let mut e = Engine::template("company").unwrap();
+    let ping = |e: &mut Engine, a: &str, b: &str| (0..4).any(|_| ask(e, json!({"op": "ping", "from": a, "to": b, "count": 2}))["received"].as_u64().unwrap() > 0);
+    assert!(ping(&mut e, "PHONE1", "8.8.8.8"));
+    assert!(ping(&mut e, "FW1", "8.8.8.8"));
+    assert!(!ping(&mut e, "INTERNET", "203.0.113.2"));
+    // What went out has no answer without the memory of the firewall.
+    ask(&mut e, json!({"op": "configure", "device": "FW1", "text": "no ip inspect name GUARD"}));
+    assert!(!ping(&mut e, "PC1", "8.8.8.8"));
+    let (again, notes) = Engine::load(&e.dump()).unwrap();
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(again.dump(), e.dump());
+}
+
+#[test]
+fn a_server_can_refuse_and_a_phone_has_no_socket() {
+    let mut e = Engine::template("company").unwrap();
+    let mut at = |d: &str, l: &str| ask(&mut e, json!({"op": "exec", "device": d, "command": l}));
+    assert!(at("PC1", "open SRV1")["output"].as_str().unwrap().contains("200 OK"));
+    at("SRV1", "service http off");
+    assert!(at("PC1", "open SRV1")["output"].as_str().unwrap().contains("refused"));
+    assert!(at("PC1", "service http off")["output"].as_str().unwrap().contains("only a server"));
+    let r = ask(&mut e, json!({"op": "talk", "protocol": "http", "device": "PC1", "to": "SRV1"}));
+    assert_eq!(r["good"], false);
+    ask(&mut e, json!({"op": "add", "kind": "phone", "name": "P2"}));
+    assert_eq!(e.call(&json!({"op": "link", "a": "P2", "b": "SW1"}))["ok"], false);
+    assert_eq!(ask(&mut e, json!({"op": "link", "a": "P2", "b": "AP1"}))["b"], "AP1:Dot11Radio0/3");
+    for k in ["firewall", "internet", "printer", "server", "laptop", "ap"] {
+        ask(&mut e, json!({"op": "add", "kind": k, "name": format!("X{k}")}));
+    }
+    let (again, notes) = Engine::load(&e.dump()).unwrap();
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(again.dump(), e.dump());
 }

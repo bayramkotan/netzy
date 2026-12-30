@@ -170,7 +170,10 @@ fn ios_rule(v: Vendor, basic: bool, r: &Rule) -> String {
 
 /// The lists in the language of Cisco, Arista and Aruba.
 pub fn ios_config(d: &Device) -> Vec<String> {
-    let mut t = vec![];
+    let mut t: Vec<String> = d.inspect.iter().flat_map(|(n, l)| l.iter().map(move |p| format!("ip inspect name {n} {p}"))).collect();
+    if !t.is_empty() {
+        t.push("!".into());
+    }
     for (name, a) in &d.acls {
         let pad = match d.vendor {
             Vendor::Arista => "   ",
@@ -206,6 +209,9 @@ pub fn ios_iface(d: &Device, i: usize) -> Vec<String> {
                 _ => format!("ip access-group {a} {way}"),
             });
         }
+    }
+    for (way, a) in [("in", &f.inspect_in), ("out", &f.inspect_out)] {
+        t.extend(a.iter().map(|a| format!("ip inspect {a} {way}")));
     }
     t
 }
@@ -490,6 +496,7 @@ impl Lab {
 
     /// Asks the list at an interface. False: the packet stays here.
     pub(crate) fn passes(&mut self, d: usize, i: usize, inbound: bool, p: &Packet) -> bool {
+        self.remember_flow(d, i, inbound, p);
         let f = &self.devices[d].ifaces[i];
         let Some(name) = (if inbound { &f.acl_in } else { &f.acl_out }).clone() else { return true };
         let dev = &self.devices[d];
@@ -498,6 +505,10 @@ impl Lab {
             return true;
         }
         let proto = p.l4();
+        if inbound && self.known_flow(d, p) {
+            self.log(d, Some(i), "guard", format!("{} to {} answers what went out: it may pass", p.src, p.dst), None);
+            return true;
+        }
         let (good, what) = match dev.verdict(&name, proto, p.src, p.dst).cloned() {
             Some(r) => {
                 *self.devices[d].hits.entry((name.clone(), r.seq)).or_default() += 1;

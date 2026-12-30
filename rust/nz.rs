@@ -51,7 +51,7 @@ pub fn words(q: &Value, lab: &Lab) -> Vec<String> {
         }
         "add" => {
             let at = if q["x"].is_number() { format!(" --at {},{}", number(&q["x"]), number(&q["y"])) } else { String::new() };
-            let vendor = if q["kind"] == "host" { String::new() } else { opt("vendor", "--vendor") };
+            let vendor = if q["kind"] != "router" && q["kind"] != "switch" && q["kind"] != "l3switch" { String::new() } else { opt("vendor", "--vendor") };
             one(format!("nz add {} {}{vendor}{}{at}", s("kind"), s("name"), opt("ports", "--ports")))
         }
         "remove" => one(format!("nz remove {}", s("device"))),

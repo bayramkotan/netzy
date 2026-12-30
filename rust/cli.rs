@@ -45,8 +45,19 @@ pub trait Host {
         Err(NO_PORT.into())
     }
     /// Keyboard and screen go to the device until Ctrl+].
-    fn terminal(&mut self, _port: &str, _baud: u32) -> Result<(), String> {
+    fn terminal(&mut self, _wire: Box<dyn Wire>) -> Result<(), String> {
         Err(NO_PORT.into())
+    }
+    /// A device over the network.
+    fn ssh(&mut self, _to: &str, _password: Option<&str>, _old: bool) -> Result<Box<dyn Wire>, String> {
+        Err(NO_NET.into())
+    }
+    fn read_bytes(&mut self, path: &str) -> Result<Vec<u8>, String> {
+        self.read(path).map(String::into_bytes)
+    }
+    /// Looks through the real network this computer is in.
+    fn discover(&mut self, _area: Option<&str>, _word: &str, _port: u16, _seen: &mut dyn FnMut(&Value)) -> Result<(String, Vec<Value>), String> {
+        Err(NO_NET.into())
     }
     /// A line that is not shown while it is typed.
     fn secret(&mut self) -> Option<String> {
@@ -67,6 +78,7 @@ pub trait Host {
 pub use crate::edit::Key as TerminalKey;
 
 const NO_PORT: &str = "this netzy cannot open serial ports; the one from pip or cargo can";
+const NO_NET: &str = "the real network is reached from a program on a computer: pip install netzy or cargo install netzy";
 const FILE: &str = "lab.netzy.json";
 
 /// name, arguments, explanation
@@ -77,7 +89,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("whatif", "[DEVICE | DEVICE DEVICE]", "what stops working when this device fails or this cable breaks; without a name: every one of them"),
     ("templates", "", "ready-made labs"),
     ("show", "[DEVICE]", "devices, addresses and cables; or everything about one device"),
-    ("add", "KIND NAME... [--vendor V]", "add devices: router, switch, l3switch or host; cisco, huawei, juniper, nokia ..."),
+    ("add", "KIND NAME... [--vendor V]", "add devices: router, switch, l3switch, host, server, laptop, phone, printer, firewall, ap or internet; cisco, huawei, juniper, nokia ..."),
     ("vendor", "DEVICE VENDOR", "exchange a device for one of another vendor, with its configuration"),
     ("convert", "FILE [--to V]", "translate a configuration to another vendor (- reads standard input)"),
     ("remove", "NAME...", "remove devices"),
@@ -101,6 +113,8 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("protocols", "", "everything that can be watched, with layer, port and standard"),
     ("talk", "PROTOCOL [DEVICE [TO]] [--all] [--packets | --packet N]", "a whole conversation, message by message: ospf, stp, dhcp, or dns, http, ssh ... from one device to another; --packet N opens one packet byte by byte"),
     ("capture", "FILE FROM TO | FILE PROTOCOL [DEVICE [TO]]", "record a ping or a talk for Wireshark (.pcap)"),
+    ("read", "FILE.pcap [--packet N]", "open a recording of Wireshark or tcpdump: who said what to whom, and every packet byte by byte"),
+    ("discover", "[RANGE] [--community WORD] [--draw]", "look what is in the real network this computer is in, for example 192.168.1.0/24; changes nothing; --draw makes a lab of it"),
     ("config", "DEVICE [--to V]", "print the configuration, also in the language of another vendor"),
     ("compare", "X [Y]", "what differs between two devices or files; with one device: what is not saved yet"),
     ("image", "FILE.svg", "draw the network into a picture"),
@@ -111,9 +125,9 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("recipes", "", "templates with values to fill in, for one device"),
     ("recipe", "NAME [--set K=VALUE] [--to V]", "write the configuration of a template; NAME can also be a file of yours with {{values}}"),
     ("ports", "", "the console cables on this computer (USB, USB-C, RS-232)"),
-    ("terminal", "PORT [--baud N]", "sit down at a real device over its console cable; Ctrl+] leaves"),
-    ("backup", "PORT --vendor V [FILE]", "read the configuration of a real device into a file"),
-    ("push", "PORT WHAT --vendor V [--save]", "WHAT is a file or a template: load a configuration into a real device: backup first, show what changes, ask, load, compare"),
+    ("terminal", "PORT [--baud N] | USER@ADDRESS [--old]", "sit down at a real device, over its console cable or over SSH; Ctrl+] leaves"),
+    ("backup", "PORT|USER@ADDRESS --vendor V [FILE]", "read the configuration of a real device into a file; --old speaks with old devices too"),
+    ("push", "PORT|USER@ADDRESS WHAT --vendor V [--save]", "WHAT is a file or a template: load a configuration into a real device: backup first, show what changes, ask, load, compare"),
     ("gui", "[FILE]", "open this lab in Netzy Lab, the graphical program; installs or updates it first when needed"),
     ("update", "[--check] [--json]", "bring every netzy on this computer and Netzy Lab to the newest version; --check only looks"),
     ("shell", "", "stay in the lab and leave out the nz"),
@@ -156,10 +170,14 @@ struct Args {
     udp: bool,
     packets: bool,
     packet: Option<u64>,
+    old: bool,
+    draw: bool,
+    community: Option<String>,
+    snmp: u16,
 }
 
 fn parse(list: &[String]) -> Result<Args, String> {
-    let mut a = Args { words: vec![], json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None, baud: 9600, save: false, yes: false, set: vec![], branch: vec![], guests: false, two_lines: false, sturdy: false, at: None, area: None, color: None, id: None, speed: None, step: false, udp: false, packets: false, packet: None };
+    let mut a = Args { words: vec![], json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None, baud: 9600, save: false, yes: false, set: vec![], branch: vec![], guests: false, two_lines: false, sturdy: false, at: None, area: None, color: None, id: None, speed: None, step: false, udp: false, packets: false, packet: None, old: false, draw: false, community: None, snmp: 161 };
     let mut i = 0;
     let mut plain = false;
     while i < list.len() {
@@ -201,6 +219,10 @@ fn parse(list: &[String]) -> Result<Args, String> {
             "--udp" => a.udp = true,
             "--packets" => a.packets = true,
             "--packet" => a.packet = Some(num(k, value()?)?),
+            "--old" => a.old = true,
+            "--draw" => a.draw = true,
+            "--community" => a.community = Some(value()?),
+            "--snmp-port" => a.snmp = num(k, value()?)?,
             "--speed" => a.speed = Some(value()?),
             "--color" => a.color = Some(num(k, value()?)?),
             "--id" => a.id = Some(num(k, value()?)?),
@@ -287,7 +309,7 @@ pub fn inside(e: &mut Engine, line: &str) -> Value {
     let line = line.trim();
     let line = line.strip_prefix("nz ").or(line.strip_prefix("netzy ")).unwrap_or(if line == "nz" { "" } else { line }).trim();
     let words = split(line);
-    let outside = ["gui", "update", "shell", "rpc", "terminal", "push", "backup", "ports", "undo", "redo", "live"];
+    let outside = ["gui", "update", "shell", "rpc", "terminal", "push", "backup", "ports", "read", "discover", "undo", "redo", "live"];
     let first = words.first().cloned().unwrap_or_default();
     if outside.contains(&first.as_str()) {
         return json!({"text": format!("nz {first} belongs into a terminal window of your computer"), "code": 1, "files": [], "open": null});
@@ -309,6 +331,11 @@ pub fn inside(e: &mut Engine, line: &str) -> Value {
         1
     });
     json!({"text": h.text.trim_end(), "code": code, "files": h.files, "open": null})
+}
+
+/// A line that the next one covers.
+fn eprint_over(t: &str) {
+    eprint!("\r{t:<20}\r{t}");
 }
 
 struct App<'h> {
@@ -486,11 +513,23 @@ impl App<'_> {
         self.h.line().is_some_and(|l| matches!(l.trim().to_lowercase().as_str(), "y" | "yes" | "e" | "evet"))
     }
 
+    /// The console cable, or SSH when it is written like admin@10.0.0.1.
+    fn reach(&mut self, port: &str, a: &Args) -> Result<Box<dyn Wire>, String> {
+        let Some((user, rest)) = port.split_once('@') else { return self.h.wire(port, a.baud) };
+        self.h.print(&format!("Password for {port} (empty: your SSH key): "));
+        let p = self.h.secret();
+        self.say("");
+        // RouterOS: no colours, a wide screen.
+        let mikrotik = a.vendor.as_deref().is_some_and(|v| matches!(Vendor::read(v), Ok(Vendor::Mikrotik)));
+        let to = if mikrotik && !user.contains('+') { format!("{user}+ct1000w@{rest}") } else { port.to_string() };
+        self.h.ssh(&to, p.as_deref().filter(|p| !p.is_empty()), a.old)
+    }
+
     fn push(&mut self, port: &str, what: &str, a: &Args) -> Out {
         let to = Vendor::read(a.vendor.as_deref().ok_or("whose device is it? --vendor cisco, huawei, juniper ...")?)?;
         // A mistake in the values shows before the cable is touched.
         self.wanted(what, a, to, &[])?;
-        let mut wire = self.h.wire(port, a.baud)?;
+        let mut wire = self.reach(port, a)?;
         let (before, host) = self.sit(&mut *wire, to, |t| Ok((t.backup()?, name_of(t.prompt()))))?;
         let file = self.free(&host);
         self.h.write(&file, &(before.clone() + "\n"))?;
@@ -637,13 +676,18 @@ impl App<'_> {
                 if !self.h.tty() {
                     return Err("this needs a keyboard and a screen".into());
                 }
-                self.say(&format!("{port} at {} baud. Press Enter to wake the device, Ctrl+] to leave.", a.baud));
-                self.h.terminal(port, a.baud)?;
+                if port.contains('@') {
+                    self.say("Ctrl+] leaves.");
+                } else {
+                    self.say(&format!("{port} at {} baud. Press Enter to wake the device, Ctrl+] to leave.", a.baud));
+                }
+                let w = self.reach(port, a)?;
+                self.h.terminal(w)?;
                 self.say("");
             }
             ("backup", [port, rest @ ..]) if rest.len() < 2 => {
                 let to = Vendor::read(a.vendor.as_deref().ok_or("whose device is it? --vendor cisco, huawei, juniper ...")?)?;
-                let mut wire = self.h.wire(port, a.baud)?;
+                let mut wire = self.reach(port, a)?;
                 let (config, host) = self.sit(&mut *wire, to, |t| Ok((t.backup()?, name_of(t.prompt()))))?;
                 let file = rest.first().map(|f| f.to_string()).unwrap_or_else(|| self.free(&host));
                 self.h.write(&file, &(config.clone() + "\n"))?;
@@ -1046,16 +1090,20 @@ impl App<'_> {
                     self.say(match *p {
                         "ospf" => "No device speaks OSPF here.",
                         "stp" => "No switch speaks spanning tree here.",
+                        "vrrp" => "No two routers have an address in the same network here; nz new two-gateways has.",
+                        "lacp" => "No two switches have a cable between them here; nz new loop has.",
+                        "wifi" => "Nobody uses the Wi-Fi of an access point here; nz new company has one.",
+                        "ipv6" => "No computer has a gateway here.",
                         "dhcp" => "No computer asks for its address here (ip dhcp).",
                         _ => "Nothing was sent.",
                     });
                     return Ok(1);
                 } else {
-                    self.events(&result, a.all || *p == "stp");
+                    self.events(&result, a.all || matches!(*p, "stp" | "lacp" | "wifi"));
                 }
             }
             ("capture", [file, what @ ..]) if (1..=3).contains(&what.len()) => {
-                let talks = ["ospf", "stp", "dhcp"].contains(&what[0]) || crate::apps::is_app(what[0]);
+                let talks = ["ospf", "stp", "dhcp", "ipv6", "vrrp", "lacp", "wifi"].contains(&what[0]) || crate::apps::is_app(what[0]);
                 let r = if talks { self.call(json!({"op": "talk", "protocol": what[0], "device": what.get(1), "to": what.get(2)}))? } else {
                     let [x, y] = what else { return Err("say from where to where: nz capture ping.pcap PC1 PC2".into()) };
                     self.call(json!({"op": "ping", "from": x, "to": y, "count": a.count.unwrap_or(5), "trace": true}))?
@@ -1067,6 +1115,78 @@ impl App<'_> {
                 }
                 self.h.bytes(file, &b)?;
                 self.say(&format!("{n} frames are in {file}; Wireshark opens it"));
+            }
+            ("read", [file]) => {
+                let b = self.h.read_bytes(file)?;
+                let t = |v: &Value| v.as_str().unwrap_or("").to_string();
+                let r = crate::record::ask(&json!({"base64": crate::chat::base64(&b)}))?;
+                if let Some(n) = a.packet {
+                    let d = crate::record::ask(&json!({"packet": n}))?;
+                    if a.json {
+                        self.json(&d);
+                    } else {
+                        self.say(&format!("{n}: {}", t(&r["rows"][n as usize - 1]["info"])));
+                        self.layers(&d);
+                    }
+                    return Ok(0);
+                }
+                if !a.json {
+                    let rows: Vec<Vec<String>> = r["rows"].as_array().into_iter().flatten().take(a.count.unwrap_or(u64::MAX) as usize).map(|p| vec![p["no"].to_string(), format!("{:.1}", p["ms"].as_f64().unwrap_or(0.0)), t(&p["from"]), t(&p["to"]), t(&p["protocol"]).to_uppercase(), p["bytes"].to_string(), t(&p["info"])]).collect();
+                    self.table(&["NO", "MS", "FROM", "TO", "PROTOCOL", "BYTES", "INFO"], &rows);
+                    if r["cut"] == true {
+                        self.h.error("only the first 20000 packets are shown");
+                    }
+                }
+                result = r;
+            }
+            ("discover", w) if w.len() < 2 => {
+                if a.draw && self.h.exists(&self.file) && !a.force {
+                    return Err(format!("{} already exists; --force replaces it, -f NAME uses another file", self.file));
+                }
+                let word = a.community.clone().unwrap_or("public".into());
+                let show = !a.json && self.h.tty();
+                let mut said = 0;
+                let mut line = String::new();
+                let (area, found) = {
+                    // The way through is shown at the end only where a line cannot be written over.
+                    let mut seen = |v: &Value| {
+                        let n = v["asked"].as_u64().unwrap_or(0);
+                        if show && n != said {
+                            said = n;
+                            line = format!("{n} of {}", v["total"]);
+                            eprint_over(&line);
+                        }
+                    };
+                    self.h.discover(w.first().copied(), &word, a.snmp, &mut seen)?
+                };
+                if show {
+                    eprint_over("");
+                }
+                let t = |v: &Value| v.as_str().unwrap_or("").to_string();
+                if !a.json {
+                    let rows: Vec<Vec<String>> = found.iter().map(|v| {
+                        let doors: Vec<String> = v["doors"].as_array().into_iter().flatten().map(|d| t(&d["name"])).collect();
+                        vec![t(&v["address"]), if v["me"] == true { "this computer".into() } else { t(&v["name"]) }, t(&v["kind"]), t(&v["vendor"]), t(&v["mac"]), doors.join(", ")]
+                    }).collect();
+                    self.say(&format!("{area}: {} found", found.len()));
+                    if !rows.is_empty() {
+                        self.table(&["ADDRESS", "NAME", "LOOKS LIKE", "VENDOR", "MAC", "OPEN"], &rows);
+                    }
+                    for v in &found {
+                        for n in v["neighbors"].as_array().into_iter().flatten() {
+                            self.say(&format!("{} {} is wired to {} {}", t(&v["name"]), t(&n["port"]), t(&n["name"]), t(&n["their_port"])));
+                        }
+                    }
+                }
+                if a.draw {
+                    self.e = Some(crate::survey::draft(&found)?);
+                    self.saved.clear();
+                    self.save()?;
+                    if !a.json {
+                        self.say(&format!("{} holds a lab of it. What no device told is guessed: look the cables over. Next: nz gui", self.file.clone()));
+                    }
+                }
+                result = json!({"area": area, "found": found});
             }
             ("config", [d]) => {
                 result = self.call(json!({"op": "config", "device": d, "compact": true, "to": a.to}))?;
@@ -1361,7 +1481,7 @@ impl App<'_> {
             let color = match k {
                 "drop" | "storm" | "conflict" => "31",
                 "route" | "nat" => "35",
-                "ospf" | "stp" | "dhcp" => "33",
+                "ospf" | "stp" | "dhcp" | "vrrp" | "wifi" | "guard" | "address" => "33",
                 "learn" | "arp" => "2",
                 "deliver" => "32",
                 "phase" => "1",
@@ -1394,6 +1514,12 @@ impl App<'_> {
         let e = (n as usize).checked_sub(1).and_then(|i| sent.get(i)).ok_or(format!("there are {} packets", sent.len()))?;
         let d = self.call(json!({"op": "decode", "seq": e["seq"]}))?;
         self.say(&format!("{n}: {} sends {}", t(&e["device"]), t(&e["frame"]["info"])));
+        self.layers(&d);
+        Ok(0)
+    }
+
+    fn layers(&mut self, d: &Value) {
+        let t = |v: &Value| v.as_str().unwrap_or("").to_string();
         for l in d["layers"].as_array().into_iter().flatten() {
             let head = self.paint("1", &format!("\n{} ({} bytes)", t(&l["name"]), l["len"]));
             self.say(&head);
@@ -1412,7 +1538,6 @@ impl App<'_> {
             let right: String = row.iter().map(|x| if (32..127).contains(x) { *x as char } else { '.' }).collect();
             self.say(&format!("{:04x}  {left:<48}  {right}", i * 16));
         }
-        Ok(0)
     }
 
     // ---- device sessions ----
@@ -1511,15 +1636,14 @@ impl App<'_> {
         };
         let s = self.call(json!({"op": "state"}))?;
         let devices = s["devices"].as_array().cloned().unwrap_or_default();
-        let goals = self.lab()?.lab.goals();
-        let mut talks: Vec<(String, String)> = goals.iter().filter(|g| g.reach).map(|g| (g.from.clone(), g.to.clone())).collect();
+        let mut talks = self.lab()?.lab.traffic();
         for (p, k) in [("ospf", "ospf"), ("stp", "tree")] {
             if devices.iter().any(|d| if k == "ospf" { !d[k].is_null() } else { d[k]["on"] == true }) {
-                talks.insert(0, (p.into(), String::new()));
+                talks.insert(0, (p.into(), String::new(), String::new()));
             }
         }
         if devices.iter().any(|d| d["kind"] == "host" && d["interfaces"][0]["dhcp"] == true) {
-            talks.insert(0, ("dhcp".into(), String::new()));
+            talks.insert(0, ("dhcp".into(), String::new(), String::new()));
         }
         if talks.is_empty() {
             return Err("nobody here has anything to say yet; computers need a cable and an address".into());
@@ -1527,9 +1651,21 @@ impl App<'_> {
         // Without an end only where somebody is watching.
         let end = a.count.unwrap_or(if self.h.tty() { u64::MAX } else { talks.len() as u64 });
         for n in 0..end {
-            let (x, y) = talks[n as usize % talks.len()].clone();
-            let r = if y.is_empty() { self.call(json!({"op": "talk", "protocol": x, "brief": true}))? } else { self.call(json!({"op": "ping", "from": x, "to": y, "count": 1, "trace": true}))? };
-            let title = if y.is_empty() { x.to_uppercase() } else { format!("{x} to {y}") };
+            let (p, x, y) = talks[n as usize % talks.len()].clone();
+            let mut r = if y.is_empty() { self.call(json!({"op": "talk", "protocol": p, "brief": true}))? } else if p != "icmp" { self.call(json!({"op": "talk", "protocol": p, "device": x, "to": y}))? } else { self.call(json!({"op": "ping", "from": x, "to": y, "count": 1, "trace": true}))? };
+            // The first packet often gets lost while addresses are asked for; what follows belongs to the same story.
+            for _ in 0..4 {
+                if y.is_empty() || p != "icmp" || r["received"] == 1 {
+                    break;
+                }
+                let next = self.call(json!({"op": "ping", "from": x, "to": y, "count": 1, "trace": true}))?;
+                r["received"] = next["received"].clone();
+                let more = next["events"].as_array().cloned().unwrap_or_default();
+                if let Some(l) = r["events"].as_array_mut() {
+                    l.extend(more);
+                }
+            }
+            let title = if y.is_empty() { p.to_uppercase() } else { format!("{}: {x} to {y}", if p == "icmp" { "PING".into() } else { p.to_uppercase() }) };
             let title = self.paint("1", &format!("\n{title}"));
             self.say(&title);
             let mut told = String::new();
@@ -1554,7 +1690,7 @@ impl App<'_> {
                 }
             }
             if !y.is_empty() {
-                let good = r["received"] == 1;
+                let good = r["received"] == 1 || r["good"] == true;
                 let t = if good { self.paint("32", "  answered") } else { self.paint("31", "  no answer") };
                 self.say(&t);
             }
@@ -1732,6 +1868,14 @@ fn why(p: &str) -> &'static str {
         "ospf" => "OSPF: every ten seconds routers say that they are alive. If one stays silent, the others look for another way.",
         "stp" => "STP: switches agree on one root and close spare cables, so that no packet runs in circles.",
         "dhcp" => "DHCP: a computer without an address asks for one; the server offers, the computer accepts, the server confirms.",
+        "ipv6" => "IPv6: every device makes its own address, and asks neighbours and routers instead of shouting to everybody.",
+        "vrrp" => "VRRP: two routers share one address. If one fails, the other is the gateway a few seconds later.",
+        "lacp" => "LACP: several cables between two switches become one, faster and with a spare.",
+        "wifi" => "WPA2: phone and access point prove to each other that they know the password.",
+        "tcp" => "TCP: a connection that numbers every byte and sends again what got lost.",
+        "dns" => "DNS: finds the address that belongs to a name.",
+        "udp" => "UDP: a small packet that finds out which routers are on the way.",
+        x if crate::apps::PROTOCOLS.iter().any(|p| p.name == x) => crate::apps::PROTOCOLS.iter().find(|p| p.name == x).unwrap().title,
         _ => "UDP: a small packet that finds out which routers are on the way.",
     }
 }

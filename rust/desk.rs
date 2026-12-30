@@ -99,7 +99,7 @@ struct Desk {
 }
 
 struct Watched {
-    wire: Serial,
+    wire: Box<dyn Wire>,
     stop: Arc<AtomicBool>,
 }
 impl Wire for Watched {
@@ -111,6 +111,7 @@ impl Wire for Watched {
     }
 }
 
+static SEARCH: Mutex<Option<Arc<crate::scout::Search>>> = Mutex::new(None);
 static DESK: Mutex<Option<Desk>> = Mutex::new(None);
 
 fn add(s: &Mutex<Shared>, b: &[u8]) {
@@ -198,12 +199,34 @@ fn answer(q: &Value) -> Result<Value, String> {
     let op = q["op"].as_str().unwrap_or("");
     match op {
         "ports" => return list().map(Value::from),
+        "discover" => {
+            let mut s = SEARCH.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(old) = s.take() {
+                old.stop.store(true, Ordering::Relaxed);
+            }
+            let word = q["community"].as_str().filter(|w| !w.is_empty()).unwrap_or("public");
+            let (new, area) = crate::scout::Search::start(q["area"].as_str().filter(|a| !a.is_empty()), word, 161)?;
+            *s = Some(new);
+            return Ok(json!({"area": area}));
+        }
+        "found" => return SEARCH.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| s.state()).ok_or("nobody is looking".into()),
+        "enough" => {
+            if let Some(s) = SEARCH.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                s.stop.store(true, Ordering::Relaxed);
+            }
+            return Ok(json!(null));
+        }
         "open" => {
             if let Some(d) = desk.take() {
                 d.stop.store(true, Ordering::Relaxed);
                 std::thread::sleep(Duration::from_millis(80)); // the port is free again
             }
-            let wire = Serial::open(q["port"].as_str().unwrap_or(""), q["baud"].as_u64().unwrap_or(9600) as u32)?;
+            let port = q["port"].as_str().unwrap_or("");
+            let wire: Box<dyn Wire> = if port.contains('@') {
+                Box::new(crate::ssh::Ssh::open(port, q["password"].as_str(), q["old"] == true, true)?)
+            } else {
+                Box::new(Serial::open(port, q["baud"].as_u64().unwrap_or(9600) as u32)?)
+            };
             let (say, hear) = channel();
             let (shared, stop) = (Arc::<Mutex<Shared>>::default(), Arc::<AtomicBool>::default());
             let (s, w) = (shared.clone(), Watched { wire, stop: stop.clone() });

@@ -98,8 +98,25 @@ impl Host for Native {
     fn wire(&mut self, port: &str, baud: u32) -> Result<Box<dyn Wire>, String> {
         Ok(Box::new(crate::desk::Serial::open(port, baud)?))
     }
-    fn terminal(&mut self, port: &str, baud: u32) -> Result<(), String> {
-        let mut w = self.wire(port, baud)?;
+    fn ssh(&mut self, to: &str, password: Option<&str>, old: bool) -> Result<Box<dyn Wire>, String> {
+        let alone = !self.tty();
+        Ok(Box::new(crate::ssh::Ssh::open(to, password, old, alone)?))
+    }
+    fn read_bytes(&mut self, path: &str) -> Result<Vec<u8>, String> {
+        std::fs::read(path).map_err(|e| format!("{path}: {e}"))
+    }
+    fn discover(&mut self, area: Option<&str>, word: &str, port: u16, seen: &mut dyn FnMut(&Value)) -> Result<(String, Vec<Value>), String> {
+        let (s, area) = crate::scout::Search::start(area, word, port)?;
+        loop {
+            let v = s.state();
+            seen(&v);
+            if v["done"] == true {
+                return Ok((area, v["found"].as_array().cloned().unwrap_or_default()));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+    }
+    fn terminal(&mut self, mut w: Box<dyn Wire>) -> Result<(), String> {
         terminal::enable_raw_mode().map_err(|e| e.to_string())?;
         let r = typing(&mut *w);
         let _ = terminal::disable_raw_mode();

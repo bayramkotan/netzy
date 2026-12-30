@@ -79,7 +79,7 @@ const attempt = (f) => {
 };
 
 const jobs = {
-  read: (q) => attempt(() => fs.readFileSync(q.path === '-' ? 0 : q.path, 'utf8')),
+  read: (q) => attempt(() => fs.readFileSync(q.path === '-' ? 0 : q.path, q.raw ? 'base64' : 'utf8')),
   write: (q) => attempt(() => {
     fs.mkdirSync(path.dirname(q.path), { recursive: true });
     fs.writeFileSync(q.path, q.base64 === undefined ? q.text : Buffer.from(q.base64, "base64"));
