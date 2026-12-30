@@ -1,6 +1,6 @@
 //! One serial port in the hands of a program with windows: the port lives in a thread, the program asks from time to time.
 use crate::console::{self, Ask, Talk, Wire};
-use crate::export::Target;
+use crate::model::Vendor;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -158,7 +158,7 @@ fn work(mut w: Watched, say: Receiver<Say>, shared: Arc<Mutex<Shared>>) {
 }
 
 fn job(w: &mut dyn Wire, q: &Value, seen: &mut dyn FnMut(&[u8])) -> Result<Value, String> {
-    let to = Target::parse(q["vendor"].as_str().unwrap_or(""))?;
+    let to = Vendor::read(q["vendor"].as_str().unwrap_or(""))?;
     // Every word is given once: a wrong password must not be tried until the account is locked.
     let mut left = [q["user"].as_str(), q["password"].as_str(), q["enable"].as_str().or(q["password"].as_str())].map(|x| x.map(String::from));
     let mut ask = |a: Ask| left[a as usize].take().filter(|x| !x.is_empty() || a != Ask::User);

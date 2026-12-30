@@ -1,5 +1,5 @@
 //! Templates with values to fill in. A template is written once, over the vendor-neutral device, and comes out in the language of any vendor.
-use crate::export::{export, Target};
+use crate::export::export;
 use crate::model::*;
 use crate::net::*;
 use serde_json::{json, Value};
@@ -344,7 +344,7 @@ pub struct Filled {
 }
 
 /// `values`: an object with the fields; a missing one takes its example. `names`: the real names of the ports, when they are known.
-pub fn fill(name: &str, values: &Value, to: Target, names: &[String], count: Option<usize>) -> Result<Filled, String> {
+pub fn fill(name: &str, values: &Value, to: Vendor, names: &[String], count: Option<usize>) -> Result<Filled, String> {
     let r = RECIPES.iter().find(|r| r.name == name).ok_or_else(|| format!("there is no template {name}"))?;
     if let Some(k) = values.as_object().and_then(|o| o.keys().find(|k| !r.fields.iter().any(|f| f.0 == *k))) {
         return Err(format!("{k}: {name} has no such value; it has {}", r.fields.iter().map(|f| f.0).collect::<Vec<_>>().join(", ")));

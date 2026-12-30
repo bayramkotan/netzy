@@ -211,18 +211,40 @@ pub fn vrp_ospf_config(d: &Device) -> Vec<String> {
 /// What another vendor makes of both protocols.
 pub fn convert(n: &mut Device, from: Vendor, notes: &mut Vec<String>) {
     let to = n.vendor;
+    // Nobody lives behind a loopback: quiet or not says nothing.
+    n.ifaces.iter_mut().filter(|f| f.kind == PortKind::Loopback).for_each(|f| f.ospf_passive = None);
+    if to == Vendor::Aruba && n.ospf.is_some() {
+        // No lines for whole networks: every interface says it itself.
+        let areas: Vec<(Option<u32>, bool)> = (0..n.ifaces.len()).map(|i| (area_of(n, i), passive(n, i))).collect();
+        for (f, (a, quiet)) in n.ifaces.iter_mut().zip(areas) {
+            f.ospf_area = a;
+            f.ospf_passive = (quiet && a.is_some() && f.kind != PortKind::Loopback).then_some(true);
+        }
+        if let Some(o) = &mut n.ospf {
+            o.nets.clear();
+            o.passive = false;
+        }
+    }
     if n.kind.switches() {
         let old = std::mem::replace(&mut n.stp, Stp::new(to));
-        n.stp.off = old.off;
+        let lost = to == Vendor::Nokia && old.off != Vlans::all();
+        n.stp.off = if to == Vendor::Nokia || from == Vendor::Nokia && old.off == Vlans::all() { Stp::new(to).off } else { old.off };
         n.stp.prio = old.prio;
         n.stp.mode = match (to, old.mode) {
             (Vendor::Cisco, "rstp") => "rapid-pvst",
             (Vendor::Cisco, _) => "pvst",
             (_, "rapid-pvst" | "rstp") => "rstp",
+            (Vendor::Mikrotik, "stp") => "stp",
+            // One tree for all, and the faster one: nobody chooses the slow one on a new switch.
+            (Vendor::Juniper | Vendor::Mikrotik, "pvst" | "stp") => "rstp",
             (Vendor::Huawei | Vendor::Comware, "stp") => "stp",
             _ => "mstp",
         };
         if to != Vendor::Cisco {
+            if lost {
+                notes.push("spanning tree was left out: SR Linux has none, a ring of cables would let frames go round for ever".into());
+                n.stp.prio.clear();
+            }
             if n.stp.off != Vlans::none() && n.stp.off != Vlans::all() {
                 notes.push(format!("spanning tree was off for VLAN {} only; {} has one switch for all VLANs, it stays on", n.stp.off, to.language()));
                 n.stp.off = Vlans::none();
@@ -291,12 +313,13 @@ impl Lab {
             }
             "p-stp-on" => vlans().iter().for_each(|v| self.devices[d].stp.off.set(v, false)),
             "p-stp-off" => vlans().iter().for_each(|v| self.devices[d].stp.off.set(v, true)),
-            "p-stp-prio" | "p-stp-root1" | "p-stp-root2" | "p-stp-no-prio" => {
+            "p-stp-prio" | "p-stp-prio16" | "p-stp-root1" | "p-stp-root2" | "p-stp-no-prio" => {
                 let every = if vendor == Vendor::Cisco { vlans() == Vlans::all() } else { true };
                 let list: Vec<u16> = if every { vec![0] } else { vlans().iter().collect() };
                 for v in list {
                     let p = match id {
                         "p-stp-no-prio" => None,
+                        "p-stp-prio16" => Some(num(0) as u16 * 4096),
                         "p-stp-root1" if vendor == Vendor::Arista => Some(8192),
                         "p-stp-root2" if vendor == Vendor::Arista => Some(16384),
                         "p-stp-root1" if !cisco => Some(0),
@@ -334,7 +357,7 @@ impl Lab {
                     };
                 }
             }
-            "p-edge" | "p-no-edge" | "p-stp-cost" | "p-no-stp-cost" | "p-port-prio" | "p-no-port-prio" => {
+            "p-edge" | "p-no-edge" | "p-stp-cost" | "p-no-stp-cost" | "p-port-prio" | "p-port-prio16" | "p-no-port-prio" => {
                 if id == "p-port-prio" && num(0) % 16 != 0 {
                     return say("Port Priority must be in increments of 16.", "The priority must be a multiple of 16.");
                 }
@@ -355,6 +378,7 @@ impl Lab {
                         "p-stp-cost" => f.stp_cost = Some(num(0)),
                         "p-no-stp-cost" => f.stp_cost = None,
                         "p-port-prio" => f.stp_prio = Some(num(0) as u16),
+                        "p-port-prio16" => f.stp_prio = Some(num(0) as u16 * 16),
                         _ => f.stp_prio = None,
                     }
                     None
@@ -404,12 +428,14 @@ impl Lab {
                     None
                 });
             }
-            "p-if-cost" | "p-if-no-cost" | "p-if-prio" | "p-if-no-prio" => {
+            "p-if-cost" | "p-if-no-cost" | "p-if-prio" | "p-if-no-prio" | "p-if-quiet" | "p-if-no-quiet" => {
                 return on_iface(self, d, s, |v, i| {
                     let f = &mut v.ifaces[i];
                     match id {
                         "p-if-cost" => f.ospf_cost = Some(num(0) as u16),
                         "p-if-no-cost" => f.ospf_cost = None,
+                        "p-if-quiet" => f.ospf_passive = Some(true),
+                        "p-if-no-quiet" => f.ospf_passive = None,
                         "p-if-prio" => f.ospf_prio = Some(num(0) as u8),
                         _ => f.ospf_prio = None,
                     }
@@ -469,11 +495,11 @@ impl Lab {
 
     // ---- what the devices print ----
 
-    fn state_word(&self, st: &OspfState, d: usize, n: &Neighbor) -> &'static str {
+    pub(crate) fn state_word(&self, st: &OspfState, d: usize, n: &Neighbor) -> &'static str {
         if n.state == "DROTHER" && st.roles.get(&(d, n.iface)) == Some(&"DROTHER") { "2WAY" } else { "FULL" }
     }
 
-    fn hints(&self, st: &OspfState, d: usize) -> Vec<String> {
+    pub(crate) fn hints(&self, st: &OspfState, d: usize) -> Vec<String> {
         st.problems.get(&d).into_iter().flatten().map(|(i, w)| format!("netzy: {}: {w}", self.devices[d].ifaces[*i].name)).collect()
     }
 

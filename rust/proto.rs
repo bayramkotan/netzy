@@ -17,7 +17,14 @@ pub struct Stp {
 
 impl Stp {
     pub fn new(v: Vendor) -> Stp {
-        Stp { mode: if v == Vendor::Cisco { "pvst" } else { "mstp" }, off: Vlans::none(), prio: BTreeMap::new() }
+        Stp {
+            mode: match v {
+                Vendor::Cisco => "pvst",
+                Vendor::Juniper | Vendor::Mikrotik => "rstp",
+                _ => "mstp",
+            },
+            // A new Aruba CX switch has it switched off, SR Linux has none.
+            off: if matches!(v, Vendor::Aruba | Vendor::Nokia) { Vlans::all() } else { Vlans::none() }, prio: BTreeMap::new() }
     }
     pub fn prio(&self, vlan: u16) -> u16 {
         self.prio.get(&vlan).or(self.prio.get(&0)).copied().unwrap_or(32768)
@@ -110,7 +117,7 @@ pub fn ospf_cost(d: &Device, i: usize) -> u32 {
         return c as u32;
     }
     match (f.kind, d.vendor, f.speed.as_str()) {
-        (PortKind::Loopback, Vendor::Huawei | Vendor::Comware, _) => 0,
+        (PortKind::Loopback, Vendor::Huawei | Vendor::Comware | Vendor::Juniper, _) => 0,
         (PortKind::Physical, _, "10") => 10,
         _ => 1,
     }
@@ -488,7 +495,11 @@ impl Lab {
         for &d in s.ids.keys() {
             let dev = &self.devices[d];
             let o = dev.ospf.as_ref().unwrap();
-            let cost = if dev.vendor.family() == Vendor::Cisco { 20 } else { 1 };
+            let cost = match dev.vendor {
+                Vendor::Cisco | Vendor::Arista | Vendor::Aruba => 20,
+                Vendor::Juniper => 0,
+                _ => 1,
+            };
             let works = |r: &Static| {
                 r.distance < 255
                     && match &r.out {
@@ -582,7 +593,10 @@ impl Lab {
                     });
                 }
             };
-            let (near, far) = if dev.vendor.family() == Vendor::Cisco { (110, 110) } else { (10, 150) };
+            let (near, far) = match dev.vendor {
+                Vendor::Cisco | Vendor::Arista | Vendor::Aruba | Vendor::Mikrotik => (110, 110),
+                _ => (10, 150),
+            };
             for (k, w) in &inner {
                 if let Key::Net(n) = k {
                     add(*n, w, w.cost, "", near);

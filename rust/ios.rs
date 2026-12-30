@@ -25,12 +25,14 @@ pub enum At {
 pub struct Session {
     pub at: At,
     pub history: Vec<String>,
+    /// The place in a tree of statements or menus.
+    pub path: Vec<String>,
     pub(crate) banner: Option<(char, String)>,
 }
 
 impl Default for Session {
     fn default() -> Session {
-        Session { at: At::User, history: vec![], banner: None }
+        Session { at: At::User, history: vec![], path: vec![], banner: None }
     }
 }
 
@@ -319,6 +321,15 @@ pub fn prompt(d: &Device, s: &Session) -> String {
             _ => {}
         }
     }
+    if d.vendor == Vendor::Aruba {
+        match &s.at {
+            At::User => return format!("{h}#"),
+            At::If(v) => return format!("{h}(config-{})#", if v[0].starts_with("vlan") { "if-vlan" } else if v[0].starts_with("loop") { "loopback-if" } else if v[0].contains('.') { "subif" } else { "if" }),
+            At::Vlan(v) => return format!("{h}(config-vlan-{})#", v[0]),
+            At::Router(n) => return format!("{h}(config-ospf-{n})#"),
+            _ => {}
+        }
+    }
     match &s.at {
         At::User => format!("{h}>"),
         At::Priv => format!("{h}#"),
@@ -391,6 +402,81 @@ static ARISTA: &[Cmd] = crate::commands! {
     "I" "rl" "no ip ospf area <0-4294967295>" "p-if-no-area1"
     "I" "rl" "no ip ospf area A.B.C.D" "p-if-no-area1"
 };
+/// Aruba AOS-CX: every port and address is written its own way, OSPF is said at the interface.
+static ARUBA: &[Cmd] = crate::commands! {
+    "P" "" "configure" "conf"
+    "UP" "" "no page" "nothing"
+    "UP" "" "page" "nothing"
+    "UP" "" "show interface brief" "ar-brief"
+    "UP" "" "show interface" "ar-int"
+    "UP" "" "show interface IFACE" "ar-int"
+    "P" "" "enable" "nothing"
+    "UP" "sl" "show vlan" "ar-vlan"
+    "UP" "sl" "show vlan <1-4094>" "ar-vlan"
+    "UP" "sl" "show mac-address-table" "ar-mac"
+    "UP" "" "show arp" "ar-arp"
+    "UP" "" "show lldp neighbor-info" "ar-lldp"
+    "UP" "rl" "show ip route" "ar-route"
+    "UP" "rl" "show ip ospf neighbors" "ar-ospf-nei"
+    "UP" "rl" "show ip ospf interface brief" "sh-ospf-brief"
+    "UP" "sl" "show spanning-tree" "ar-stp"
+    "P" "" "copy running-config startup-config" "save"
+    "P" "" "erase all zeroize" "erase"
+    "P" "" "boot system" "reload"
+    "P" "sl" "clear mac-address" "clear-mac"
+    "P" "" "clear arp" "clear-arp"
+    "C" "" "ip route PREFIX A.B.C.D" "route-via-p"
+    "C" "" "ip route PREFIX A.B.C.D distance <1-255>" "route-via-p"
+    "C" "" "ip route PREFIX IFACE" "route-out-p"
+    "C" "" "ip route PREFIX IFACE distance <1-255>" "route-out-p"
+    "C" "" "ip route PREFIX nullroute" "route-null-p"
+    "C" "" "ip route PREFIX nullroute distance <1-255>" "route-null-p"
+    "C" "" "no ip route PREFIX" "no-route-p"
+    "C" "" "no ip route PREFIX A.B.C.D" "no-route-via-p"
+    "C" "" "no ip route PREFIX A.B.C.D distance <1-255>" "no-route-via-p"
+    "C" "" "no ip route PREFIX IFACE" "no-route-out-p"
+    "C" "" "no ip route PREFIX nullroute" "no-route-null-p"
+    "C" "sl" "spanning-tree" "p-stp-on"
+    "C" "sl" "no spanning-tree" "p-stp-off"
+    "C" "sl" "spanning-tree mode mstp" "p-stp-mode-mstp"
+    "C" "sl" "spanning-tree mode rapid-pvst" "p-stp-mode-rstp"
+    "C" "sl" "spanning-tree priority <0-15>" "p-stp-prio16"
+    "C" "sl" "no spanning-tree priority" "p-stp-no-prio"
+    "R" "rl" "area <0-4294967295>" "nothing"
+    "R" "rl" "area A.B.C.D" "nothing"
+    "I" "" "ip address PREFIX" "addr-p"
+    "I" "" "ip address PREFIX secondary" "addr2-p"
+    "I" "" "no ip address PREFIX" "no-addr-p"
+    "I" "" "no ip address PREFIX secondary" "no-addr2-p"
+    "I" "r" "encapsulation dot1q <1-4094>" "dot1q"
+    "I" "r" "no encapsulation dot1q <1-4094>" "no-dot1q"
+    "I" "r" "routing" "nothing"
+    "I" "l" "routing" "sw-off"
+    "I" "sl" "no routing" "sw-on"
+    "I" "sl" "vlan access <1-4094>" "sw-vlan"
+    "I" "sl" "no vlan access" "no-sw-vlan"
+    "I" "sl" "no vlan access <1-4094>" "no-sw-vlan"
+    "I" "sl" "vlan trunk native <1-4094>" "ar-native"
+    "I" "sl" "no vlan trunk native" "no-sw-native"
+    "I" "sl" "vlan trunk allowed all" "ar-allow-all"
+    "I" "sl" "vlan trunk allowed VLANS" "ar-allow"
+    "I" "sl" "no vlan trunk allowed" "ar-allow-all"
+    "I" "sl" "no vlan trunk allowed VLANS" "allow-rem"
+    "I" "sl" "spanning-tree port-type admin-edge" "p-edge"
+    "I" "sl" "no spanning-tree port-type" "p-no-edge"
+    "I" "sl" "no spanning-tree port-type admin-edge" "p-no-edge"
+    "I" "sl" "spanning-tree port-priority <0-15>" "p-port-prio16"
+    "I" "sl" "no spanning-tree port-priority" "p-no-port-prio"
+    "I" "sl" "spanning-tree cost <1-200000000>" "p-stp-cost"
+    "I" "sl" "no spanning-tree cost" "p-no-stp-cost"
+    "I" "rl" "ip ospf passive" "p-if-quiet"
+    "I" "rl" "no ip ospf passive" "p-if-no-quiet"
+};
+static NOT_ARUBA: &[&str] = &[
+    "show interfaces", "show ip arp", "show ip ospf neighbor", "show ip interface", "show mac", "show vlan", "show arp", "show cdp", "show ip route", "show spanning-tree", "show ip protocols", "reload", "clear mac", "terminal", "ip domain",
+    "ip domain-lookup", "ip default-gateway", "ip route A.B.C.D", "ip routing", "spanning-tree", "encapsulation dot1Q", "switchport", "switchport mode", "ip address A.B.C.D", "network", "passive-interface IFACE", "redistribute static subnets", "redistribute connected subnets", "interface range", "copy running-config",
+];
+
 static NOT_ARISTA: &[&str] = &[
     "banner motd LINE", "ip domain-lookup", "ip domain lookup", "ip default-gateway", "ip route A.B.C.D", "spanning-tree mode", "spanning-tree extend", "spanning-tree vlan", "encapsulation dot1Q",
     "switchport mode dynamic", "switchport mode", "switchport nonegotiate", "switchport trunk encapsulation", "ip ospf <1-65535>", "show cdp", "redistribute static subnets", "redistribute connected subnets",
@@ -412,6 +498,9 @@ pub(crate) fn table_of(common: &'static [Cmd], own: &'static [Cmd], not: &[&str]
 }
 
 pub fn available(kind: Kind, mode: char, vendor: Vendor) -> Vec<&'static Cmd> {
+    if vendor == Vendor::Aruba {
+        return table_of(CMDS, ARUBA, NOT_ARUBA, "no ", kind, mode);
+    }
     if vendor == Vendor::Arista {
         return table_of(CMDS, ARISTA, NOT_ARISTA, "no ", kind, mode);
     }
@@ -490,6 +579,11 @@ impl Lab {
             }
             return ok("");
         }
+        // Who logs in to an Aruba switch as its manager may do everything at once.
+        let aruba = self.devices[d].vendor == Vendor::Aruba;
+        if aruba && s.at == At::User {
+            s.at = At::Priv;
+        }
         let body = line.trim_end();
         let bare = body.trim_start();
         if bare.is_empty() || bare.starts_with('!') {
@@ -503,6 +597,11 @@ impl Lab {
         }
         let (cmd, pipe) = split_pipe(body);
         let mut r = self.run_line(d, s, cmd);
+        if aruba && r.error == Some("invalid") && s.at != At::Priv && bare.starts_with("sh") {
+            // Show commands work everywhere.
+            let r = self.ios_exec(d, &mut Session { at: At::Priv, history: s.history.clone(), ..Default::default() }, line);
+            return r;
+        }
         if let (Some(how), None) = (pipe, r.error) {
             match filter(&r.out, how) {
                 Ok(t) => r.out = t,
@@ -513,6 +612,10 @@ impl Lab {
     }
 
     fn invalid(&self, d: usize, s: &Session, at: usize) -> Reply {
+        if self.devices[d].vendor == Vendor::Aruba {
+            let line = s.history.last().map(String::as_str).unwrap_or("");
+            return err("invalid", format!("Invalid input: {}", line.get(at..).and_then(|l| l.split_whitespace().next()).unwrap_or(line)));
+        }
         let pad = " ".repeat(prompt(&self.devices[d], s).chars().count() + at);
         err("invalid", format!("{pad}^\n% Invalid input detected at '^' marker."))
     }
@@ -583,7 +686,7 @@ impl Lab {
             }
         }
         let Match::Invalid(at) = m else { return ok("") };
-        if matches!(s.at, At::User | At::Priv) && at == line.len() - line.trim_start().len() && second.is_empty() {
+        if dev.vendor != Vendor::Aruba && matches!(s.at, At::User | At::Priv) && at == line.len() - line.trim_start().len() && second.is_empty() {
             return err("invalid", "% Unknown command or computer name, or unable to find computer address");
         }
         self.invalid(d, s, at)
@@ -592,6 +695,9 @@ impl Lab {
     /// `?`: one line per possibility, or the matching words when the last word is unfinished.
     pub fn ios_help(&self, d: usize, s: &Session, line: &str) -> String {
         let dev = &self.devices[d];
+        if dev.vendor == Vendor::Aruba && s.at == At::User {
+            return self.ios_help(d, &Session { at: At::Priv, ..Default::default() }, line);
+        }
         let table = Table { cmds: available(dev.kind, letter(&s.at), dev.vendor), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() };
         let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_) | At::Router(_)).then(|| line.trim_start().strip_prefix("do ")).flatten();
         if let Some(rest) = doing {
@@ -611,6 +717,9 @@ impl Lab {
 
     pub fn ios_complete(&self, d: usize, s: &Session, line: &str) -> Option<String> {
         let dev = &self.devices[d];
+        if dev.vendor == Vendor::Aruba && s.at == At::User {
+            return self.ios_complete(d, &Session { at: At::Priv, ..Default::default() }, line);
+        }
         let try_mode = |m| Table { cmds: available(dev.kind, m, dev.vendor), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() }.complete(line);
         if let (Some(rest), false) = (line.strip_prefix("do "), matches!(s.at, At::User | At::Priv)) {
             return self.ios_complete(d, &Session { at: At::Priv, ..Default::default() }, rest).map(|x| format!("do {x}"));
@@ -638,12 +747,15 @@ impl Lab {
             }
             "conf" => {
                 s.at = At::Config;
+                if self.devices[d].vendor == Vendor::Aruba {
+                    return ok("");
+                }
                 return ok("Enter configuration commands, one per line.  End with CNTL/Z.");
             }
             "end" => s.at = At::Priv,
             "up" => s.at = if s.at == At::Config { At::Priv } else { At::Config },
             "do" => {
-                let mut inner = Session { at: At::Priv, history: s.history.clone(), banner: None };
+                let mut inner = Session { at: At::Priv, history: s.history.clone(), ..Default::default() };
                 let mut r = self.run_line(d, &mut inner, &a[0]);
                 r.closed = false;
                 if inner.at == At::Config {
@@ -656,7 +768,7 @@ impl Lab {
             "ping" => return self.ios_ping(d, a),
             "trace" => return self.ios_trace(d, &a[0]),
             "save" => {
-                self.devices[d].startup = Some(show::config(&self.devices[d], true));
+                self.devices[d].startup = Some(crate::dialect::config(&self.devices[d], true));
                 return ok("Building configuration...\n[OK]");
             }
             "erase" => {
@@ -686,6 +798,7 @@ impl Lab {
                     None => rejected("startup-config is not present"),
                 }
             }
+            _ if id.starts_with("ar-") && !matches!(id, "ar-native" | "ar-allow" | "ar-allow-all") => return self.aruba_show(d, id, a),
             _ if id.starts_with("p-") => return self.proto_run(d, s, id, a),
             _ if id.starts_with("sh-stp") || id.starts_with("sh-ospf") || id == "sh-protocols" => return self.ios_proto_show(d, id, a),
             _ if id.starts_with("sh-") => return self.ios_show(d, id, a),
@@ -701,8 +814,8 @@ impl Lab {
             }
             "no-host" => self.devices[d].hostname = if self.devices[d].kind == Kind::Router { "Router".into() } else { "Switch".into() },
             "int" => {
-                if a[0] == "Null0" {
-                    return rejected("% netzy has no settings for Null0");
+                if a[0] == self.devices[d].vendor.null() {
+                    return rejected(format!("% netzy has no settings for {}", a[0]));
                 }
                 self.devices[d].ensure_iface(&a[0]);
                 s.at = At::If(vec![a[0].clone()]);
@@ -793,6 +906,7 @@ impl Lab {
                         && match id {
                             "no-route" => true,
                             "no-route-via" => r.via == Some(ip(2)),
+                            "no-route-null" => r.out.as_deref() == Some("nullroute"),
                             _ => r.out.as_deref() == Some(&a[2]),
                         })
                 });
@@ -841,6 +955,7 @@ impl Lab {
         }
         let (via, out, more) = match id {
             "route-out" => (None, Some(a[2].clone()), a.get(3)),
+            "route-null" => (None, Some("nullroute".into()), a.get(2)),
             "route-both" => (Some(ip(3)), Some(a[2].clone()), a.get(4)),
             _ => (Some(ip(2)), None, a.get(3)),
         };
@@ -863,7 +978,7 @@ impl Lab {
         let ip = |i: usize| a[i].parse::<Ip>().unwrap_or(Ip::UNSPECIFIED);
         let port = self.devices[d].is_switchport(i);
         let physical = self.devices[d].ifaces[i].kind == PortKind::Physical;
-        if (id.starts_with("sw-") || id.starts_with("no-sw") || id.starts_with("allow")) && !(port || id == "sw-on" && physical) {
+        if (id.starts_with("sw-") || id.starts_with("no-sw") || id.starts_with("allow") || id.starts_with("ar-")) && !(port || id == "sw-on" && physical) {
             return rejected(if physical { "Command rejected: this is a routed port." } else { "% Invalid command for this interface" });
         }
         let kind = self.devices[d].kind;
@@ -923,6 +1038,9 @@ impl Lab {
             "no-addr" => {
                 if a.is_empty() {
                     f.ips.clear();
+                    if dev.vendor == Vendor::Aruba {
+                        (f.access, f.native, f.allowed) = (1, 1, Vlans::all());
+                    }
                 } else if f.ips.first().map(|n| n.ip) != Some(ip(0)) {
                     return rejected("% Invalid address");
                 } else if f.ips.len() > 1 {
@@ -962,7 +1080,7 @@ impl Lab {
             }
             "sw-on" => {
                 if f.mode == Mode::Routed {
-                    f.mode = Mode::Auto;
+                    f.mode = if matches!(dev.vendor, Vendor::Arista | Vendor::Aruba) { Mode::Access } else { Mode::Auto };
                     f.ips.clear();
                 }
             }
@@ -985,6 +1103,9 @@ impl Lab {
             "sw-neg" => f.negotiate = true,
             "sw-vlan" => {
                 f.access = num(0);
+                if dev.vendor == Vendor::Aruba {
+                    (f.mode, f.native, f.allowed) = (Mode::Access, 1, Vlans::all());
+                }
                 if let std::collections::btree_map::Entry::Vacant(e) = dev.vlans.entry(num(0)) {
                     e.insert(format!("VLAN{:04}", num(0)));
                     note = format!("% Access VLAN does not exist. Creating vlan {}", num(0));
@@ -993,6 +1114,16 @@ impl Lab {
             "no-sw-vlan" => f.access = 1,
             "sw-native" => f.native = num(0),
             "no-sw-native" => f.native = 1,
+            "ar-native" => (f.mode, f.native) = (Mode::Trunk, num(0)),
+            "ar-allow" => {
+                // The first list replaces "all", the next ones add to it.
+                if f.mode != Mode::Trunk || f.allowed == Vlans::all() {
+                    f.allowed = Vlans::none();
+                }
+                f.mode = Mode::Trunk;
+                vlans().iter().for_each(|v| f.allowed.set(v, true));
+            }
+            "ar-allow-all" => (f.mode, f.allowed) = (Mode::Trunk, Vlans::all()),
             "allow" => f.allowed = vlans(),
             "allow-add" => vlans().iter().for_each(|v| f.allowed.set(v, true)),
             "allow-rem" => vlans().iter().for_each(|v| f.allowed.set(v, false)),

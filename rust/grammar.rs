@@ -137,6 +137,17 @@ impl<'a> Table<'a> {
         self.types.iter().filter(move |t| t.to_lowercase().starts_with(&low)).cloned()
     }
 
+    /// The words of a line written out in full, and the command when the line is complete.
+    #[allow(clippy::type_complexity)]
+    pub fn canon(&self, line: &str) -> Result<(Vec<String>, Option<(&'a Cmd, Vec<String>)>), Match> {
+        let toks = tokens(line);
+        let (alive, depth) = self.walk(line, &toks)?;
+        let Some(one) = alive.first() else { return Err(Match::Invalid(0)) };
+        let mut args = one.2.iter();
+        let words = one.1[..depth].iter().map(|s| if is_param(s) { args.next().cloned().unwrap_or_default() } else { s.to_string() }).collect();
+        Ok((words, alive.iter().find(|a| a.1.len() == depth).map(|a| (a.0, a.2.clone()))))
+    }
+
     pub fn find(&self, line: &str) -> Match {
         let toks = tokens(line);
         match self.walk(line, &toks) {

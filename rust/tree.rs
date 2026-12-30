@@ -1,0 +1,1782 @@
+//! Juniper Junos and Nokia SR Linux: the configuration is a tree of statements. Changes are made to a draft,
+//! and nothing happens until it is committed. The device (`Device`) is worked out anew from the text each time.
+use crate::grammar::*;
+use crate::ios::{At, Reply, Session};
+use crate::model::*;
+use crate::net::*;
+use std::collections::BTreeMap;
+
+fn ok(out: impl Into<String>) -> Reply {
+    Reply { out: out.into(), ..Default::default() }
+}
+fn err(kind: &'static str, out: impl Into<String>) -> Reply {
+    Reply { out: out.into(), error: Some(kind), closed: false }
+}
+
+// In these two tables `modes` is not a mode: it is how many words at the end are the value of a statement
+// that exists once. Empty: the statement can be there several times.
+static JUNOS: &[Cmd] = crate::commands! {
+    "1" "" "system host-name WORD" "host"
+    "1" "" "system login message LINE" "banner"
+    "1" "" "system root-authentication encrypted-password LINE" "-"
+    "" "" "system services ssh" "-"
+    "" "" "system services netconf ssh" "-"
+    "" "" "interfaces IFACE" "port"
+    "1" "" "interfaces IFACE description LINE" "desc"
+    "" "" "interfaces IFACE disable" "off"
+    "" "" "interfaces IFACE vlan-tagging" "tagging"
+    "" "" "interfaces IFACE flexible-vlan-tagging" "tagging"
+    "1" "sl" "interfaces IFACE native-vlan-id <1-4094>" "native"
+    "" "" "interfaces IFACE unit <0-16385>" "unit"
+    "1" "" "interfaces IFACE unit <0-16385> description LINE" "u-desc"
+    "" "" "interfaces IFACE unit <0-16385> disable" "u-off"
+    "1" "" "interfaces IFACE unit <0-16385> vlan-id <1-4094>" "u-vlan"
+    "" "" "interfaces IFACE unit <0-16385> family inet" "unit"
+    "" "" "interfaces IFACE unit <0-16385> family inet address PREFIX" "u-addr"
+    "" "sl" "interfaces IFACE unit <0-16385> family ethernet-switching" "u-sw"
+    "1" "sl" "interfaces IFACE unit <0-16385> family ethernet-switching interface-mode access" "u-access"
+    "1" "sl" "interfaces IFACE unit <0-16385> family ethernet-switching interface-mode trunk" "u-trunk"
+    "" "sl" "interfaces IFACE unit <0-16385> family ethernet-switching vlan members WORD" "u-member"
+    "" "sl" "vlans WORD" "vlan"
+    "1" "sl" "vlans WORD vlan-id <1-4094>" "v-id"
+    "1" "sl" "vlans WORD description LINE" "v-desc"
+    "1" "sl" "vlans WORD l3-interface WORD" "v-l3"
+    "1" "" "routing-options router-id A.B.C.D" "rid"
+    "" "" "routing-options static route PREFIX next-hop A.B.C.D" "r-via"
+    "" "" "routing-options static route PREFIX next-hop IFACE" "r-out"
+    "" "" "routing-options static route PREFIX discard" "r-null"
+    "" "" "routing-options static route PREFIX reject" "r-null"
+    "1" "" "routing-options static route PREFIX preference <0-255>" "r-pref"
+    "" "" "routing-options static route PREFIX qualified-next-hop A.B.C.D" "r-via"
+    "1" "" "routing-options static route PREFIX qualified-next-hop A.B.C.D preference <0-255>" "r-qpref"
+    "" "rl" "protocols ospf area A.B.C.D" "-"
+    "" "rl" "protocols ospf area <0-4294967295>" "-"
+    "" "rl" "protocols ospf area A.B.C.D interface WORD" "o-if"
+    "" "rl" "protocols ospf area A.B.C.D interface WORD passive" "o-quiet"
+    "" "rl" "protocols ospf area A.B.C.D interface WORD disable" "o-off"
+    "1" "rl" "protocols ospf area A.B.C.D interface WORD metric <1-65535>" "o-cost"
+    "1" "rl" "protocols ospf area A.B.C.D interface WORD priority <0-255>" "o-prio"
+    "1" "rl" "protocols ospf area A.B.C.D interface WORD interface-type p2p" "o-if"
+    "" "rl" "protocols ospf export WORD" "o-export"
+    "" "sl" "protocols rstp" "s-rstp"
+    "1" "sl" "protocols rstp bridge-priority WORD" "s-prio"
+    "" "sl" "protocols rstp interface WORD" "s-if"
+    "" "sl" "protocols rstp interface WORD edge" "s-edge"
+    "" "sl" "protocols rstp interface WORD disable" "s-if"
+    "1" "sl" "protocols rstp interface WORD mode point-to-point" "s-if"
+    "1" "sl" "protocols rstp interface WORD cost <1-200000000>" "s-cost"
+    "1" "sl" "protocols rstp interface WORD priority <0-240>" "s-port"
+    "" "sl" "protocols mstp" "s-mstp"
+    "1" "sl" "protocols mstp bridge-priority WORD" "s-prio"
+    "" "sl" "protocols mstp interface WORD" "s-if"
+    "" "sl" "protocols mstp interface WORD edge" "s-edge"
+    "1" "sl" "protocols mstp interface WORD cost <1-200000000>" "s-cost"
+    "1" "sl" "protocols mstp interface WORD priority <0-240>" "s-port"
+    "" "" "protocols lldp interface WORD" "-"
+    "" "rl" "policy-options policy-statement WORD" "-"
+    "" "rl" "policy-options policy-statement WORD from protocol static" "p-static"
+    "" "rl" "policy-options policy-statement WORD from protocol direct" "p-direct"
+    "" "rl" "policy-options policy-statement WORD from route-filter PREFIX exact" "p-filter"
+    "1" "rl" "policy-options policy-statement WORD then accept" "p-accept"
+    "1" "rl" "policy-options policy-statement WORD then reject" "p-reject"
+    "" "rl" "policy-options policy-statement WORD term WORD" "-"
+    "" "rl" "policy-options policy-statement WORD term WORD from protocol static" "pt-static"
+    "" "rl" "policy-options policy-statement WORD term WORD from protocol direct" "pt-direct"
+    "" "rl" "policy-options policy-statement WORD term WORD from route-filter PREFIX exact" "pt-filter"
+    "1" "rl" "policy-options policy-statement WORD term WORD then accept" "pt-accept"
+    "1" "rl" "policy-options policy-statement WORD term WORD then reject" "pt-reject"
+};
+const JUNOS_LATER: &str = "access access-profile apply-groups bridge-domains chassis class-of-service event-options firewall forwarding-options groups \
+    logical-systems poe routing-instances security services snmp switch-options virtual-chassis system interfaces protocols routing-options policy-options";
+
+static SRL: &[Cmd] = crate::commands! {
+    "1" "" "system name host-name WORD" "host"
+    "1" "" "system banner login-banner LINE" "banner"
+    "1" "" "system banner motd-banner LINE" "-"
+    "1" "" "system lldp admin-state enable" "-"
+    "" "" "interface IFACE" "port"
+    "1" "" "interface IFACE admin-state enable" "on"
+    "1" "" "interface IFACE admin-state disable" "off"
+    "1" "" "interface IFACE description LINE" "desc"
+    "1" "" "interface IFACE vlan-tagging true" "tagging"
+    "1" "" "interface IFACE vlan-tagging false" "no-tagging"
+    "" "" "interface IFACE subinterface <0-9999>" "unit"
+    "1" "" "interface IFACE subinterface <0-9999> description LINE" "u-desc"
+    "1" "sl" "interface IFACE subinterface <0-9999> type bridged" "u-sw"
+    "1" "" "interface IFACE subinterface <0-9999> type routed" "unit"
+    "1" "" "interface IFACE subinterface <0-9999> admin-state enable" "unit"
+    "1" "" "interface IFACE subinterface <0-9999> admin-state disable" "u-off"
+    "1" "" "interface IFACE subinterface <0-9999> vlan encap untagged" "u-plain"
+    "3" "" "interface IFACE subinterface <0-9999> vlan encap single-tagged vlan-id <1-4094>" "u-vlan"
+    "" "" "interface IFACE subinterface <0-9999> ipv4" "unit"
+    "1" "" "interface IFACE subinterface <0-9999> ipv4 admin-state enable" "unit"
+    "1" "" "interface IFACE subinterface <0-9999> ipv4 admin-state disable" "u-no-ip"
+    "" "" "interface IFACE subinterface <0-9999> ipv4 address PREFIX" "u-addr"
+    "" "" "network-instance WORD" "ni"
+    "1" "" "network-instance WORD type default" "ni"
+    "1" "" "network-instance WORD type ip-vrf" "ni-vrf"
+    "1" "sl" "network-instance WORD type mac-vrf" "ni-mac"
+    "1" "" "network-instance WORD admin-state enable" "ni"
+    "1" "" "network-instance WORD admin-state disable" "ni-off"
+    "1" "" "network-instance WORD description LINE" "ni-desc"
+    "" "" "network-instance WORD interface WORD" "ni-if"
+    "1" "rl" "network-instance WORD router-id A.B.C.D" "ni-rid"
+    "" "" "network-instance WORD static-routes route PREFIX" "-"
+    "1" "" "network-instance WORD static-routes route PREFIX admin-state enable" "-"
+    "1" "" "network-instance WORD static-routes route PREFIX admin-state disable" "r-off"
+    "1" "" "network-instance WORD static-routes route PREFIX next-hop-group WORD" "r-group"
+    "1" "" "network-instance WORD static-routes route PREFIX preference <0-255>" "r-pref"
+    "" "" "network-instance WORD next-hop-groups group WORD" "-"
+    "1" "" "network-instance WORD next-hop-groups group WORD admin-state enable" "-"
+    "" "" "network-instance WORD next-hop-groups group WORD blackhole" "g-null"
+    "1" "" "network-instance WORD next-hop-groups group WORD blackhole generate-icmp true" "g-null"
+    "" "" "network-instance WORD next-hop-groups group WORD nexthop <0-65535>" "-"
+    "1" "" "network-instance WORD next-hop-groups group WORD nexthop <0-65535> ip-address A.B.C.D" "g-via"
+    "" "rl" "network-instance WORD protocols ospf instance WORD" "o"
+    "1" "rl" "network-instance WORD protocols ospf instance WORD version ospf-v2" "o"
+    "1" "rl" "network-instance WORD protocols ospf instance WORD admin-state enable" "o-on"
+    "1" "rl" "network-instance WORD protocols ospf instance WORD admin-state disable" "o"
+    "1" "rl" "network-instance WORD protocols ospf instance WORD router-id A.B.C.D" "o-rid"
+    "" "rl" "network-instance WORD protocols ospf instance WORD area A.B.C.D" "o"
+    "" "rl" "network-instance WORD protocols ospf instance WORD area A.B.C.D interface WORD" "o-if"
+    "1" "rl" "network-instance WORD protocols ospf instance WORD area A.B.C.D interface WORD admin-state enable" "o-if"
+    "1" "rl" "network-instance WORD protocols ospf instance WORD area A.B.C.D interface WORD interface-type point-to-point" "o-if"
+    "1" "rl" "network-instance WORD protocols ospf instance WORD area A.B.C.D interface WORD interface-type broadcast" "o-if"
+    "1" "rl" "network-instance WORD protocols ospf instance WORD area A.B.C.D interface WORD passive true" "o-quiet"
+    "1" "rl" "network-instance WORD protocols ospf instance WORD area A.B.C.D interface WORD passive false" "o-if"
+    "1" "rl" "network-instance WORD protocols ospf instance WORD area A.B.C.D interface WORD metric <1-65535>" "o-cost"
+    "1" "rl" "network-instance WORD protocols ospf instance WORD area A.B.C.D interface WORD priority <0-255>" "o-prio"
+};
+const SRL_LATER: &str = "acl bfd oam platform qos routing-policy tunnel tunnel-interface system interface network-instance";
+
+/// Statements of a vendor for a kind of device.
+pub(crate) fn statements(v: Vendor, kind: Kind) -> Vec<&'static Cmd> {
+    let k = match kind {
+        Kind::Router => 'r',
+        Kind::Switch => 's',
+        _ => 'l',
+    };
+    (if v == Vendor::Juniper { JUNOS } else { SRL }).iter().filter(|c| c.only.is_empty() || c.only.contains(k)).collect()
+}
+
+/// What stands before a statement in the text: `set ` or `set / `.
+fn head(v: Vendor) -> &'static str {
+    if v == Vendor::Juniper { "set " } else { "set / " }
+}
+
+/// Names an interface can have in the text, whether it exists or not.
+fn port_like(v: Vendor, s: &str) -> Option<String> {
+    let s = s.to_lowercase();
+    let digits = |t: &str, n: usize| t.split('/').count() == n && t.split('/').all(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit()));
+    let base = s.split('.').next().unwrap_or("");
+    let good = if v == Vendor::Juniper {
+        matches!(base, "irb" | "lo0" | "me0" | "em0" | "fxp0" | "vme") || ["ge-", "xe-", "et-", "mge-"].iter().any(|p| base.strip_prefix(p).is_some_and(|r| digits(r, 3))) || base.strip_prefix("ae").is_some_and(|r| digits(r, 1))
+    } else {
+        matches!(base, "mgmt0" | "system0") || base.strip_prefix("ethernet-").is_some_and(|r| digits(r, 2)) || ["irb", "lo", "lag"].iter().any(|p| base.strip_prefix(p).is_some_and(|r| digits(r, 1)))
+    };
+    good.then_some(s)
+}
+
+fn grammar<'a>(v: Vendor, kind: Kind, iface: &'a dyn Fn(&str) -> Option<String>, d: Option<&Device>) -> Table<'a> {
+    let mut types: Vec<String> = d.iter().flat_map(|d| d.ifaces.iter().filter(|f| f.kind == PortKind::Physical).map(|f| f.name.clone())).collect();
+    types.extend((if v == Vendor::Juniper { &["irb", "lo0"] } else { &["irb0", "lo0"] }).map(String::from));
+    Table { cmds: statements(v, kind), iface, types }
+}
+
+/// A statement written out in full: every word, whether it is complete, and how many words are its value.
+struct Told {
+    words: Vec<String>,
+    full: bool,
+    value: usize,
+}
+
+/// An area is written as an address, and ge-0/0/1.5 is short for its unit 5. None: SR Linux knows no such short form.
+fn spell(v: Vendor, line: &str) -> Option<String> {
+    let mut parts: Vec<String> = line.split(' ').map(String::from).collect();
+    if parts[0].starts_with("prot") || parts[0].starts_with("net") {
+        for i in 1..parts.len() {
+            if let (true, Ok(n)) = ("area".starts_with(&parts[i - 1]) && parts[i - 1].len() > 1, parts[i].parse::<u32>()) {
+                parts[i] = Ip::from(n).to_string();
+            }
+        }
+    }
+    if parts[0].starts_with("int") && parts.len() > 1 {
+        if let Some((p, u)) = parts[1].split_once('.').filter(|x| x.1.parse::<u16>().is_ok()) {
+            if v == Vendor::Nokia {
+                return None;
+            }
+            parts[1] = format!("{p} unit {u}");
+        }
+    }
+    Some(parts.join(" "))
+}
+
+fn read(v: Vendor, kind: Kind, line: &str) -> Result<Told, Match> {
+    let iface = |s: &str| port_like(v, s);
+    let line = &spell(v, line).ok_or(Match::Invalid(10))?;
+    let (mut words, cmd) = grammar(v, kind, &iface, None).canon(line)?;
+    let line_end = cmd.as_ref().is_some_and(|c| c.0.pat.ends_with("LINE"));
+    if line_end {
+        let t = words.last_mut().unwrap();
+        *t = quote(&unquote(t));
+    }
+    Ok(Told { full: cmd.is_some(), value: cmd.and_then(|c| c.0.modes.parse().ok()).unwrap_or(0), words })
+}
+
+pub(crate) fn unquote(s: &str) -> String {
+    let t = s.trim();
+    match t.strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
+        Some(x) => {
+            let mut out = String::new();
+            let mut c = x.chars();
+            while let Some(a) = c.next() {
+                match a {
+                    '\\' => match c.next() {
+                        Some('n') => out.push('\n'),
+                        Some(b) => out.push(b),
+                        None => {}
+                    },
+                    _ => out.push(a),
+                }
+            }
+            out
+        }
+        None => t.to_string(),
+    }
+}
+fn quote(s: &str) -> String {
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:".contains(c)) {
+        return s.into();
+    }
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n"))
+}
+
+fn under(line: &str, path: &str) -> bool {
+    line == path || path.is_empty() || line.strip_prefix(path).is_some_and(|r| r.starts_with(' '))
+}
+
+/// `text` without its heads; statements only.
+fn put(list: &mut Vec<String>, t: &Told) {
+    let line = t.words.join(" ");
+    if t.value > 0 {
+        let stem = t.words[..t.words.len() - t.value].join(" ") + " ";
+        if let Some(i) = list.iter().position(|l| l.starts_with(&stem)) {
+            list[i] = line;
+            return;
+        }
+    }
+    if list.iter().any(|l| under(l, &line)) {
+        return;
+    }
+    // A statement that only opened what the new one fills.
+    list.retain(|l| !under(&line, l));
+    // Beside its brothers, so that the text stays in order.
+    let mut up = t.words.len() - 1;
+    let at = loop {
+        if up == 0 {
+            break list.len();
+        }
+        let stem = t.words[..up].join(" ");
+        if let Some(i) = list.iter().rposition(|l| under(l, &stem)) {
+            break i + 1;
+        }
+        up -= 1;
+    };
+    list.insert(at, line);
+}
+
+/// Takes away a statement and everything under it. False: there was none.
+fn drop(v: Vendor, kind: Kind, list: &mut Vec<String>, words: &[String]) -> bool {
+    let path = words.join(" ");
+    let n = list.len();
+    let first = list.iter().position(|l| under(l, &path));
+    list.retain(|l| !under(l, &path));
+    let Some(at) = first.filter(|_| n != list.len()) else { return false };
+    // What contained it stays, empty.
+    for k in (2..words.len()).rev() {
+        let stem = words[..k].join(" ");
+        if list.iter().any(|l| under(l, &stem)) {
+            break;
+        }
+        if read(v, kind, &stem).is_ok_and(|t| t.full && t.value == 0) {
+            list.insert(at.min(list.len()), stem);
+            break;
+        }
+    }
+    true
+}
+
+/// `vlan members [ 10 20 ]` is short for two statements.
+fn spread(line: &str) -> Vec<String> {
+    match line.split_once('[').and_then(|(a, r)| r.split_once(']').map(|(b, _)| (a, b))) {
+        Some((a, b)) if !a.contains('"') => b.split_whitespace().map(|x| format!("{}{x}", a)).collect(),
+        _ => vec![line.into()],
+    }
+}
+
+/// Lines as the text of the device has them, each one read and written out in full. What cannot be read stays as it is.
+pub(crate) fn tidy(v: Vendor, kind: Kind, lines: &[String]) -> Vec<String> {
+    let h = head(v);
+    let mut list = vec![];
+    for l in lines {
+        let l = l.strip_prefix(h).or(l.strip_prefix("set ")).unwrap_or(l);
+        match read(v, kind, l) {
+            Ok(t) if t.full => put(&mut list, &t),
+            _ => list.push(l.into()),
+        }
+    }
+    list.into_iter().map(|l| format!("{h}{l}")).collect()
+}
+
+/// `interfaces { ge-0/0/0 { disable; } }` as statements.
+fn flatten(v: Vendor, text: &str) -> Vec<(usize, String)> {
+    let mut path: Vec<String> = vec![];
+    let mut out = vec![];
+    for (n, l) in text.lines().enumerate() {
+        let t = l.trim();
+        let t = if v == Vendor::Juniper && !t.contains('"') { t.split("/*").next().unwrap_or("").split(" ## ").next().unwrap_or("").trim() } else { t };
+        if t.is_empty() || t.starts_with(['#', '[']) || t.starts_with("--{") {
+            continue;
+        }
+        if let Some(x) = t.strip_suffix('{') {
+            path.push(x.trim().into());
+        } else if t == "}" {
+            path.pop();
+        } else {
+            let t = t.strip_suffix(';').unwrap_or(t).trim();
+            out.push((n + 1, format!("{} {t}", path.join(" ")).trim().to_string()));
+        }
+    }
+    out
+}
+
+/// Words that name one of several: `unit 0`, `area 0.0.0.0`.
+const KEYED: &[&str] = &["unit", "area", "route", "policy-statement", "term", "family", "qualified-next-hop", "subinterface", "network-instance", "group", "nexthop", "instance", "address", "interface"];
+
+/// Statements as nested blocks. `end`: what closes a statement.
+fn blocks(lines: &[&str], pad: usize, end: &str, out: &mut Vec<String>) {
+    let ind = " ".repeat(pad);
+    let split = |l: &str| -> Vec<String> {
+        // A text in quotes is one word.
+        let mut w: Vec<String> = vec![];
+        let mut inside = false;
+        for x in l.split(' ') {
+            if inside {
+                let last = w.last_mut().unwrap();
+                *last += " ";
+                *last += x;
+            } else {
+                w.push(x.into());
+            }
+            if x.matches('"').count() - x.matches("\\\"").count() == 1 {
+                inside = !inside;
+            }
+        }
+        w
+    };
+    let rows: Vec<Vec<String>> = lines.iter().map(|l| split(l)).collect();
+    let mut done: Vec<String> = vec![];
+    for r in &rows {
+        let one = r[0].clone();
+        let keyed = KEYED.contains(&one.as_str()) && r.len() > 1;
+        let name = if keyed { r[..2].join(" ") } else { one };
+        let take = if keyed { 2 } else { 1 };
+        if done.contains(&name) {
+            continue;
+        }
+        let group: Vec<&Vec<String>> = rows.iter().filter(|x| x.len() >= take && x[..take] == r[..take]).collect();
+        let inner: Vec<String> = group.iter().filter(|x| x.len() > take).map(|x| x[take..].join(" ")).collect();
+        done.push(name.clone());
+        let leaf = !keyed && (group.iter().all(|x| x.len() == 2) || name == "route-filter");
+        if inner.is_empty() {
+            out.push(format!("{ind}{name}{end}"));
+        } else if leaf {
+            out.extend(inner.iter().map(|x| format!("{ind}{name} {x}{end}")));
+        } else {
+            out.push(format!("{ind}{name} {{"));
+            blocks(&inner.iter().map(String::as_str).collect::<Vec<_>>(), pad + 4, end, out);
+            out.push(format!("{ind}}}"));
+        }
+    }
+}
+
+// ---- from the text to the device ----
+
+#[derive(Default)]
+struct Unit {
+    ips: Vec<Net>,
+    vid: Option<u16>,
+    desc: String,
+    off: bool,
+    bridged: bool,
+    trunk: bool,
+    members: Vec<(usize, String)>,
+    no_ip: bool,
+}
+#[derive(Default)]
+struct Port {
+    line: usize,
+    desc: String,
+    /// The last word about on or off.
+    on: Option<bool>,
+    native: Option<u16>,
+    tagging: bool,
+    units: BTreeMap<u32, Unit>,
+}
+#[derive(Default)]
+struct OspfIf {
+    line: usize,
+    area: u32,
+    quiet: bool,
+    off: bool,
+    cost: Option<u16>,
+    prio: Option<u8>,
+}
+
+/// What the text says, before it is a device.
+#[derive(Default)]
+struct Facts {
+    ports: BTreeMap<String, Port>,
+    ospf: Vec<(String, OspfIf)>,
+}
+impl Facts {
+    fn unit(&mut self, p: &str, u: &str) -> &mut Unit {
+        self.ports.entry(p.into()).or_default().units.entry(u.parse().unwrap_or(0)).or_default()
+    }
+    fn ospf(&mut self, n: &str, area: &str, line: usize) -> &mut OspfIf {
+        let area = u32::from(area.parse::<Ip>().unwrap_or(Ip::UNSPECIFIED));
+        let i = self.ospf.iter().position(|x| x.0 == n && x.1.area == area).unwrap_or_else(|| {
+            self.ospf.push((n.into(), OspfIf { line, area, ..Default::default() }));
+            self.ospf.len() - 1
+        });
+        &mut self.ospf[i].1
+    }
+}
+
+type Bad = Vec<(usize, String)>;
+
+/// A VLAN name that nobody chose.
+fn neutral(name: &str, id: u16) -> String {
+    if name == format!("vlan{id}") || name == format!("vlan-{id}") || id == 1 { vlan_name(id) } else { name.into() }
+}
+
+fn net(s: &str) -> Net {
+    Net::parse(s).unwrap_or(Net::new(Ip::UNSPECIFIED, 0))
+}
+
+/// Gives an interface its addresses, or says why not.
+fn addresses(n: &mut Device, i: usize, list: &[Net], line: usize, bad: &mut Bad) {
+    for x in list {
+        if !usable(x.ip) || !x.is_host() || x.len == 0 {
+            bad.push((line, format!("{x} is not an address a device can have")));
+        } else if let Some(o) = n.ifaces.iter().find(|f| f.ips.iter().any(|y| y.overlaps(*x) && !(f.name == n.ifaces[i].name && y.network() == x.network() && y.ip != x.ip))) {
+            bad.push((line, format!("{x} overlaps with an address of {}", o.name)));
+        } else {
+            n.ifaces[i].ips.push(*x);
+        }
+    }
+}
+
+/// The device a text describes, and the statements that do not fit: number of the line, what is wrong.
+pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
+    let mut n = d.bare();
+    let mut bad: Bad = vec![];
+    let mut f = Facts::default();
+    let v = d.vendor;
+    let iface = |s: &str| port_like(v, s);
+    let table = grammar(v, d.kind, &iface, None);
+    let mut rows: Vec<(usize, &'static str, Vec<String>)> = vec![];
+    for (k, l) in text.iter().enumerate() {
+        match table.find(l.strip_prefix(head(v)).unwrap_or(l)) {
+            Match::Ok(id, a) => rows.push((k, id, a)),
+            _ => bad.push((k, "this statement is not simulated".into())),
+        }
+    }
+    for (k, id, a) in &rows {
+        let k = *k;
+        match *id {
+            "host" => n.hostname = a[0].clone(),
+            "banner" => n.banner = unquote(&a[0]),
+            "port" => drop_it(f.ports.entry(a[0].clone()).or_default(), k),
+            "desc" => f.ports.entry(a[0].clone()).or_default().desc = unquote(&a[1]),
+            "off" | "on" => f.ports.entry(a[0].clone()).or_default().on = Some(*id == "on"),
+            "tagging" => f.ports.entry(a[0].clone()).or_default().tagging = true,
+            "native" => f.ports.entry(a[0].clone()).or_default().native = a[1].parse().ok(),
+            "unit" => drop_it(f.unit(&a[0], &a[1]), k),
+            "u-desc" => f.unit(&a[0], &a[1]).desc = unquote(&a[2]),
+            "u-off" => f.unit(&a[0], &a[1]).off = true,
+            "u-no-ip" => f.unit(&a[0], &a[1]).no_ip = true,
+            "u-vlan" => f.unit(&a[0], &a[1]).vid = a[2].parse().ok(),
+            "u-plain" => f.unit(&a[0], &a[1]).vid = None,
+            "u-addr" => f.unit(&a[0], &a[1]).ips.push(net(&a[2])),
+            "u-sw" | "u-access" => f.unit(&a[0], &a[1]).bridged = true,
+            "u-trunk" => {
+                let u = f.unit(&a[0], &a[1]);
+                (u.bridged, u.trunk) = (true, true);
+            }
+            "u-member" => {
+                let u = f.unit(&a[0], &a[1]);
+                u.bridged = true;
+                u.members.push((k, a[2].clone()));
+            }
+            _ => {}
+        }
+        if let Some(p) = a.first().and_then(|x| f.ports.get_mut(x)).filter(|p| p.line == 0) {
+            p.line = k;
+        }
+    }
+    if v == Vendor::Juniper { junos(&mut n, &rows, f, &mut bad) } else { srl(&mut n, &rows, f, &mut bad) }
+    bad.sort();
+    (n, bad)
+}
+
+fn drop_it<T>(_: T, _: usize) {}
+
+/// The interface behind a name in the text: `ge-0/0/0.0` is the port itself.
+fn behind(n: &Device, name: &str) -> Option<usize> {
+    n.iface(name).or_else(|| n.iface(name.strip_suffix(".0")?))
+}
+
+fn physical(n: &mut Device, name: &str, p: &Port, bad: &mut Bad) -> Option<usize> {
+    let i = n.ifaces.iter().position(|f| f.kind == PortKind::Physical && f.name == name);
+    match i {
+        Some(i) => {
+            n.ifaces[i].desc = p.desc.clone();
+            if let Some(on) = p.on {
+                n.ifaces[i].shutdown = !on;
+            }
+        }
+        None if matches!(name, "me0" | "em0" | "fxp0" | "vme" | "mgmt0") => {}
+        None => bad.push((p.line, format!("{name}: this device has no such interface"))),
+    }
+    i
+}
+
+/// Routed units of a port: the port itself, or a subinterface for every VLAN tag.
+fn routed(n: &mut Device, i: usize, name: &str, p: &Port, bad: &mut Bad) {
+    for (u, x) in &p.units {
+        if x.bridged {
+            continue;
+        }
+        let at = match x.vid {
+            Some(vid) => {
+                if !p.tagging {
+                    bad.push((p.line, format!("{name}.{u}: a VLAN tag needs vlan-tagging on {name}")));
+                    continue;
+                }
+                let mut f = n.blank(format!("{name}.{u}"), PortKind::Sub { parent: i });
+                f.mac = n.ifaces[i].mac;
+                f.tag = Some((vid, false));
+                n.ifaces.push(f);
+                n.ifaces.len() - 1
+            }
+            None if *u == 0 => i,
+            None => {
+                bad.push((p.line, format!("{name}.{u}: only unit 0 works without a VLAN tag")));
+                continue;
+            }
+        };
+        if at != i || !x.desc.is_empty() {
+            n.ifaces[at].desc = x.desc.clone();
+        }
+        n.ifaces[at].shutdown |= x.off;
+        if !x.no_ip {
+            addresses(n, at, &x.ips, p.line, bad);
+        }
+    }
+}
+
+fn ospf_ifs(n: &mut Device, f: Facts, bad: &mut Bad) {
+    for (name, x) in f.ospf {
+        let Some(i) = behind(n, &name) else {
+            // Junos keeps silent about an interface that does not exist (yet).
+            if n.vendor == Vendor::Nokia {
+                bad.push((x.line, format!("OSPF: {name} is not an interface of this network instance")));
+            }
+            continue;
+        };
+        if x.off {
+            continue;
+        }
+        let g = &mut n.ifaces[i];
+        g.ospf_area = Some(x.area);
+        g.ospf_passive = x.quiet.then_some(true);
+        g.ospf_cost = x.cost;
+        g.ospf_prio = x.prio;
+    }
+}
+
+fn junos(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], mut f: Facts, bad: &mut Bad) {
+    // VLANs first: ports name them.
+    let mut vlans: BTreeMap<String, (Option<u16>, Option<String>)> = BTreeMap::new();
+    if n.kind.switches() {
+        vlans.insert("default".into(), (Some(1), None));
+    }
+    let mut stp: Option<&'static str> = None;
+    let (mut every, mut named, mut edge) = (false, vec![], vec![]);
+    let (mut exports, mut rid) = (vec![], None);
+    // Policy, term: protocols, filters, accepted.
+    let mut policy: Vec<((String, String), (Vec<&str>, Vec<Net>, Option<bool>))> = vec![];
+    let mut pref: BTreeMap<Net, u8> = BTreeMap::new();
+    let mut routes: Vec<(usize, Net, Option<Ip>, Option<String>, Option<u8>)> = vec![];
+    for (k, id, a) in rows {
+        let k = *k;
+        let mut term = |t: &str| -> usize {
+            let key = (a[0].clone(), t.to_string());
+            policy.iter().position(|x| x.0 == key).unwrap_or_else(|| {
+                policy.push((key, (vec![], vec![], None)));
+                policy.len() - 1
+            })
+        };
+        match *id {
+            "vlan" => drop_it(vlans.entry(a[0].clone()).or_default(), 0),
+            "v-id" => vlans.entry(a[0].clone()).or_default().0 = a[1].parse().ok(),
+            "v-l3" => vlans.entry(a[0].clone()).or_default().1 = Some(a[1].clone()),
+            "v-desc" => drop_it(vlans.entry(a[0].clone()).or_default(), 0),
+            "rid" => rid = a[0].parse().ok(),
+            "r-via" => routes.push((k, net(&a[0]), a[1].parse().ok(), None, None)),
+            "r-out" => routes.push((k, net(&a[0]), None, Some(a[1].clone()), None)),
+            "r-null" => routes.push((k, net(&a[0]), None, Some("discard".into()), None)),
+            "r-pref" => drop_it(pref.insert(net(&a[0]), a[1].parse().unwrap_or(5)), 0),
+            "r-qpref" => routes.push((k, net(&a[0]), a[1].parse().ok(), None, a[2].parse().ok())),
+            "o-if" => drop_it(f.ospf(&a[1], &a[0], k), 0),
+            "o-quiet" => f.ospf(&a[1], &a[0], k).quiet = true,
+            "o-off" => f.ospf(&a[1], &a[0], k).off = true,
+            "o-cost" => f.ospf(&a[1], &a[0], k).cost = a[2].parse().ok(),
+            "o-prio" => f.ospf(&a[1], &a[0], k).prio = a[2].parse().ok(),
+            "o-export" => exports.push((k, a[0].clone())),
+            "s-prio" => {
+                let p = match a[0].strip_suffix('k') {
+                    Some(x) => x.parse::<u32>().ok().map(|x| x * 1024),
+                    None => a[0].parse().ok(),
+                };
+                match p.filter(|p| p % 4096 == 0 && *p <= 61440) {
+                    Some(p) => drop_it(n.stp.prio.insert(0, p as u16), 0),
+                    None => bad.push((k, "bridge-priority is 0, 4k, 8k ... 60k".into())),
+                }
+            }
+            "s-if" | "s-edge" | "s-cost" | "s-port" => {
+                let name = a[0].strip_suffix(".0").unwrap_or(&a[0]).to_string();
+                if name == "all" {
+                    every = true;
+                } else {
+                    match n.ifaces.iter_mut().find(|f| f.name == name) {
+                        Some(g) => match *id {
+                            "s-cost" => g.stp_cost = a[1].parse().ok(),
+                            "s-port" => g.stp_prio = a[1].parse().ok(),
+                            _ => {}
+                        },
+                        None => bad.push((k, format!("{name}: this device has no such interface"))),
+                    }
+                }
+                if *id == "s-edge" {
+                    edge.push(name.clone());
+                }
+                named.push(name);
+            }
+            "p-static" | "p-direct" | "p-filter" | "p-accept" | "p-reject" | "pt-static" | "pt-direct" | "pt-filter" | "pt-accept" | "pt-reject" => {
+                let inside = id.starts_with("pt");
+                let i = term(if inside { &a[1] } else { "" });
+                let x = &mut policy[i].1;
+                match id.split_once('-').unwrap().1 {
+                    "filter" => x.1.push(net(&a[1 + inside as usize])),
+                    "accept" => x.2 = Some(true),
+                    "reject" => x.2 = Some(false),
+                    p => x.0.push(p),
+                }
+            }
+            _ => {}
+        }
+        if id.starts_with("s-") {
+            stp = Some(if stp == Some("mstp") || *id == "s-mstp" { "mstp" } else { "rstp" });
+        }
+    }
+    for (name, (id, _)) in &vlans {
+        if let Some(id) = id {
+            n.vlans.insert(*id, neutral(name, *id));
+        }
+    }
+    let member = |m: &str| -> Option<Vec<u16>> {
+        if m == "all" {
+            return Some(vec![]);
+        }
+        if let Some((id, _)) = vlans.get(m) {
+            return id.map(|x| vec![x]);
+        }
+        let v: Vec<u16> = Vlans::parse(m)?.iter().filter(|v| n.vlans.contains_key(v)).collect();
+        (!v.is_empty()).then_some(v)
+    };
+    let mut set: Vec<(usize, Mode, u16, u16, Vlans)> = vec![];
+    for (name, p) in &f.ports {
+        let Some(u) = p.units.values().find(|u| u.bridged) else { continue };
+        let Some(i) = n.iface(name) else { continue };
+        let mut allowed = Vlans::none();
+        let mut access = 1;
+        for (k, m) in &u.members {
+            match member(m) {
+                Some(v) if v.is_empty() => allowed = Vlans::all(),
+                Some(v) => v.iter().for_each(|v| {
+                    allowed.set(*v, true);
+                    access = *v;
+                }),
+                None => bad.push((*k, format!("{name}: VLAN {m} is not configured"))),
+            }
+        }
+        if u.trunk {
+            if let Some(x) = p.native {
+                allowed.set(x, true);
+            } else if allowed != Vlans::all() {
+                // Frames without a tag are not taken.
+            }
+            set.push((i, Mode::Trunk, 1, p.native.unwrap_or(1), allowed));
+        } else {
+            set.push((i, Mode::Access, access, 1, Vlans::all()));
+        }
+        if !u.ips.is_empty() {
+            bad.push((p.line, format!("{name}: a port has family inet or family ethernet-switching, not both")));
+        }
+    }
+    for (i, mode, access, native, allowed) in set {
+        let g = &mut n.ifaces[i];
+        (g.mode, g.access, g.native, g.allowed) = (mode, access, native, allowed);
+    }
+    let ports = std::mem::take(&mut f.ports);
+    for (name, p) in &ports {
+        match name.as_str() {
+            "irb" => {
+                for (u, x) in &p.units {
+                    let Some(id) = vlans.values().find(|v| v.1.as_deref() == Some(&format!("irb.{u}"))).and_then(|v| v.0) else { continue };
+                    let mut g = n.blank(format!("irb.{u}"), PortKind::Svi(id));
+                    (g.desc, g.shutdown) = (x.desc.clone(), x.off || p.on == Some(false));
+                    n.ifaces.push(g);
+                    addresses(n, n.ifaces.len() - 1, &x.ips, p.line, bad);
+                }
+            }
+            "lo0" => {
+                for (u, x) in &p.units {
+                    let mut g = n.blank(format!("lo0.{u}"), PortKind::Loopback);
+                    (g.desc, g.shutdown) = (x.desc.clone(), x.off || p.on == Some(false));
+                    n.ifaces.push(g);
+                    addresses(n, n.ifaces.len() - 1, &x.ips, p.line, bad);
+                }
+            }
+            _ => {
+                if let Some(i) = physical(n, name, p, bad) {
+                    routed(n, i, name, p, bad);
+                    n.ifaces[i].shutdown |= p.units.get(&0).is_some_and(|u| u.bridged && u.off);
+                }
+            }
+        }
+    }
+    if let Some(mode) = stp.filter(|_| every || !named.is_empty()) {
+        n.stp.off = Vlans::none();
+        n.stp.mode = mode;
+        n.ifaces.iter_mut().for_each(|g| g.edge = edge.iter().any(|e| *e == g.name || e == "all" && g.kind == PortKind::Physical));
+    }
+    // A qualified next hop appears twice, once with and once without its preference.
+    let own: Vec<(Net, Option<Ip>)> = routes.iter().filter(|r| r.4.is_some()).map(|r| (r.1, r.2)).collect();
+    for (k, to, via, out, q) in routes {
+        if q.is_none() && own.contains(&(to, via)) {
+            continue;
+        }
+        if to.network() != to.ip {
+            bad.push((k, format!("{to} is an address, not a network: {}/{}", to.network(), to.len)));
+            continue;
+        }
+        let out = out.map(|o| behind(n, &o).map(|i| n.ifaces[i].name.clone()).unwrap_or(o));
+        n.routes.push(Static { net: to, via, out, distance: q.or(pref.get(&to).copied()).unwrap_or(5), name: String::new() });
+    }
+    if !f.ospf.is_empty() {
+        let mut o = crate::proto::Ospf::new(1);
+        o.id = rid;
+        for (k, name) in exports {
+            let terms: Vec<_> = policy.iter().filter(|p| p.0 .0 == name).collect();
+            if terms.is_empty() {
+                bad.push((k, format!("policy {name} is not defined")));
+            }
+            let mut no_default = false;
+            for (_, (from, filter, accept)) in terms {
+                let default = filter.iter().any(|x| x.len == 0);
+                match accept {
+                    Some(false) => no_default |= default,
+                    Some(true) => {
+                        o.statics |= from.contains(&"static") && filter.is_empty();
+                        o.connected |= from.contains(&"direct");
+                        if !no_default && (default || from.contains(&"static") && filter.is_empty() && n.routes.iter().any(|r| r.net.len == 0)) {
+                            o.default = Some(false);
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+        n.ospf = Some(o);
+        ospf_ifs(n, f, bad);
+    }
+}
+
+#[derive(Default)]
+struct Instance {
+    kind: &'static str,
+    off: bool,
+    desc: String,
+    ifs: Vec<(usize, String)>,
+}
+
+fn srl(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], mut f: Facts, bad: &mut Bad) {
+    let mut inst: BTreeMap<String, Instance> = BTreeMap::new();
+    let mut groups: BTreeMap<String, Vec<Option<Ip>>> = BTreeMap::new();
+    let mut routes: Vec<(usize, Net, String)> = vec![];
+    let (mut pref, mut dead): (BTreeMap<Net, u8>, Vec<Net>) = Default::default();
+    let mut ospf = crate::proto::Ospf::new(1);
+    let mut on = false;
+    let mut rid = None;
+    for (k, id, a) in rows {
+        let k = *k;
+        let main = a.first().is_some_and(|x| x == "default");
+        if (id.starts_with("ni") || id.starts_with("r-") || id.starts_with("g-") || id.starts_with('o')) && !matches!(*id, "on" | "off") {
+            let x = inst.entry(a[0].clone()).or_default();
+            match *id {
+                "ni-mac" => x.kind = "mac",
+                "ni-vrf" => {
+                    x.kind = "vrf";
+                    bad.push((k, "of the routed instances only default is simulated".into()));
+                }
+                "ni-off" => x.off = true,
+                "ni-desc" => x.desc = unquote(&a[1]),
+                "ni-if" => x.ifs.push((k, a[1].clone())),
+                _ => {}
+            }
+        }
+        match *id {
+            _ if !main => {}
+            "ni-rid" => rid = a[1].parse().ok(),
+            "r-group" => routes.push((k, net(&a[1]), a[2].clone())),
+            "r-pref" => drop_it(pref.insert(net(&a[1]), a[2].parse().unwrap_or(5)), 0),
+            "r-off" => dead.push(net(&a[1])),
+            "g-null" => groups.entry(a[1].clone()).or_default().push(None),
+            "g-via" => groups.entry(a[1].clone()).or_default().push(a[3].parse().ok()),
+            "o-on" => on = true,
+            "o-rid" => ospf.id = a[2].parse().ok(),
+            "o-if" => drop_it(f.ospf(&a[3], &a[2], k), 0),
+            "o-quiet" => f.ospf(&a[3], &a[2], k).quiet = true,
+            "o-cost" => f.ospf(&a[3], &a[2], k).cost = a[4].parse().ok(),
+            "o-prio" => f.ospf(&a[3], &a[2], k).prio = a[4].parse().ok(),
+            _ => {}
+        }
+    }
+    let ports = std::mem::take(&mut f.ports);
+    let find = |u: &str| {
+        let (p, k) = u.rsplit_once('.')?;
+        let p = ports.get(p)?;
+        Some((p, p.units.get(&k.parse().ok()?)?))
+    };
+    // Every mac-vrf is a VLAN here. Its number: the tag its ports use, else the one in its name, else a free one.
+    let mut bridges: Vec<(u16, &String)> = vec![];
+    for (name, x) in inst.iter().filter(|x| x.1.kind == "mac" && !x.1.off) {
+        let mut tags: Vec<u16> = x.ifs.iter().filter_map(|(_, u)| find(u)?.1.vid).collect();
+        tags.dedup();
+        if tags.len() > 1 {
+            bad.push((x.ifs[0].0, format!("{name}: netzy needs the same VLAN tag on all ports of a mac-vrf")));
+        }
+        let own = crate::export::number(name).and_then(|x| u16::try_from(x).ok()).filter(|x| (1..4095).contains(x));
+        let taken = |v: u16| bridges.iter().any(|b| b.0 == v);
+        let id = tags.first().copied().or(own).filter(|v| !taken(*v)).or_else(|| (3000..4094).find(|v| !taken(*v))).unwrap_or(1);
+        n.vlans.insert(id, if x.desc.is_empty() { neutral(name, id) } else { x.desc.replace(' ', "-") });
+        bridges.push((id, name));
+    }
+    let home = |u: &str| inst.iter().find(|x| x.1.ifs.iter().any(|y| y.1 == u)).map(|x| x.0.as_str());
+    for (name, x) in &inst {
+        for (k, u) in &x.ifs {
+            if find(u).is_none() {
+                bad.push((*k, format!("{name}: {u} is not configured under interface")));
+            }
+        }
+    }
+    let main = |u: &str| home(u) == Some("default");
+    let mut later: Vec<(String, Port)> = vec![];
+    for (name, p) in &ports {
+        if name.starts_with("irb") {
+            for (u, x) in &p.units {
+                let full = format!("{name}.{u}");
+                let vlan = inst.iter().filter(|i| i.1.kind == "mac").find(|i| i.1.ifs.iter().any(|y| y.1 == full)).and_then(|i| bridges.iter().find(|b| b.1 == i.0)).map(|b| b.0);
+                let Some(id) = vlan else { continue };
+                let routes = inst.get("default").is_some_and(|i| i.ifs.iter().any(|y| y.1 == full));
+                let mut g = n.blank(full, PortKind::Svi(id));
+                (g.desc, g.shutdown) = (x.desc.clone(), x.off || p.on == Some(false));
+                n.ifaces.push(g);
+                if routes && !x.no_ip {
+                    addresses(n, n.ifaces.len() - 1, &x.ips, p.line, bad);
+                }
+            }
+            continue;
+        }
+        if name.starts_with("lo") || name == "system0" {
+            for (u, x) in p.units.iter().filter(|(u, _)| main(&format!("{name}.{u}"))) {
+                let mut g = n.blank(if *u == 0 { name.clone() } else { format!("{name}.{u}") }, PortKind::Loopback);
+                (g.desc, g.shutdown) = (x.desc.clone(), x.off || p.on == Some(false));
+                n.ifaces.push(g);
+                addresses(n, n.ifaces.len() - 1, &x.ips, p.line, bad);
+            }
+            continue;
+        }
+        let Some(i) = physical(n, name, p, bad) else { continue };
+        let units: Vec<(u16, Option<u16>)> = p
+            .units
+            .iter()
+            .filter(|(_, x)| x.bridged && !x.off)
+            .filter_map(|(u, x)| {
+                let b = home(&format!("{name}.{u}"))?;
+                Some((bridges.iter().find(|b2| b2.1 == b)?.0, x.vid))
+            })
+            .collect();
+        if p.units.values().any(|x| x.vid.is_some()) && !p.tagging {
+            bad.push((p.line, format!("{name}: a VLAN tag needs vlan-tagging true")));
+        }
+        if !units.is_empty() {
+            let plain: Vec<u16> = units.iter().filter(|x| x.1.is_none()).map(|x| x.0).collect();
+            if plain.len() > 1 {
+                bad.push((p.line, format!("{name}: only one subinterface can be untagged")));
+            }
+            let g = &mut n.ifaces[i];
+            if units.len() == 1 && plain.len() == 1 && !p.tagging {
+                (g.mode, g.access) = (Mode::Access, plain[0]);
+            } else {
+                g.mode = Mode::Trunk;
+                g.native = plain.first().copied().unwrap_or(1);
+                g.allowed = Vlans::none();
+                units.iter().for_each(|x| g.allowed.set(x.0, true));
+            }
+            continue;
+        }
+        // Addresses work only inside the network instance.
+        let mut q = Port { line: p.line, tagging: p.tagging, ..Default::default() };
+        for (u, x) in p.units.iter().filter(|(u, x)| !x.bridged && main(&format!("{name}.{u}"))) {
+            q.units.insert(*u, Unit { ips: x.ips.clone(), vid: x.vid, desc: x.desc.clone(), off: x.off, no_ip: x.no_ip, ..Default::default() });
+        }
+        later.push((name.clone(), q));
+    }
+    for (name, q) in later {
+        if let Some(i) = n.iface(&name) {
+            routed(n, i, &name, &q, bad);
+        }
+    }
+    for (k, to, g) in routes {
+        let Some(hops) = groups.get(&g) else {
+            bad.push((k, format!("next-hop-group {g} is not defined")));
+            continue;
+        };
+        if to.network() != to.ip {
+            bad.push((k, format!("{to} is an address, not a network: {}/{}", to.network(), to.len)));
+            continue;
+        }
+        for h in hops.iter().filter(|_| !dead.contains(&to)) {
+            n.routes.push(Static { net: to, via: *h, out: h.is_none().then(|| "blackhole".into()), distance: pref.get(&to).copied().unwrap_or(5), name: String::new() });
+        }
+    }
+    if on {
+        ospf.id = ospf.id.or(rid);
+        n.ospf = Some(ospf);
+        ospf_ifs(n, f, bad);
+    }
+}
+
+// ---- the command line ----
+
+// U operational mode, C configuration mode (candidate at Nokia).
+static JUNOS_CLI: &[Cmd] = crate::commands! {
+    "U" "" "configure" "conf"
+    "U" "" "configure exclusive" "conf"
+    "U" "" "configure private" "conf"
+    "U" "" "exit" "leave"
+    "U" "" "quit" "leave"
+    "U" "" "cli" "nothing"
+    "U" "" "set cli screen-length <0-1000>" "cli"
+    "U" "" "set cli screen-width <0-1000>" "cli"
+    "U" "" "ping A.B.C.D" "ping"
+    "U" "" "ping A.B.C.D count <1-1000>" "ping"
+    "U" "" "ping A.B.C.D rapid" "ping"
+    "U" "" "traceroute A.B.C.D" "trace"
+    "U" "" "request system reboot" "reboot"
+    "U" "" "request system zeroize" "zeroize"
+    "U" "" "clear arp" "clear-arp"
+    "U" "sl" "clear ethernet-switching table" "clear-mac"
+    "U" "" "clear interfaces statistics all" "clear-count"
+    "U" "" "show version" "sh-ver"
+    "U" "" "show system uptime" "sh-up"
+    "U" "" "show system commit" "sh-commit"
+    "U" "" "show cli history" "sh-hist"
+    "U" "" "show configuration" "sh-conf"
+    "U" "" "show configuration LINE" "sh-conf"
+    "U" "" "show interfaces terse" "sh-terse"
+    "U" "" "show interfaces descriptions" "sh-desc"
+    "U" "" "show interfaces" "sh-int"
+    "U" "" "show interfaces IFACE" "sh-int"
+    "U" "" "show arp" "sh-arp"
+    "U" "" "show arp no-resolve" "sh-arp"
+    "U" "" "show route" "sh-route"
+    "U" "" "show route A.B.C.D" "sh-route-to"
+    "U" "" "show route PREFIX" "sh-route-to"
+    "U" "" "show route protocol static" "sh-route-static"
+    "U" "" "show route protocol direct" "sh-route-direct"
+    "U" "" "show route protocol ospf" "sh-route-ospf"
+    "U" "" "show lldp neighbors" "sh-lldp"
+    "U" "sl" "show vlans" "sh-vlan"
+    "U" "sl" "show vlans WORD" "sh-vlan"
+    "U" "sl" "show ethernet-switching table" "sh-mac"
+    "U" "sl" "show ethernet-switching interface" "sh-eth"
+    "U" "sl" "show spanning-tree interface" "sh-stp-if"
+    "U" "sl" "show spanning-tree bridge" "sh-stp-br"
+    "U" "rl" "show ospf neighbor" "sh-ospf-nei"
+    "U" "rl" "show ospf interface" "sh-ospf-if"
+    "U" "rl" "show ospf overview" "sh-ospf"
+    "U" "rl" "show ospf database" "later"
+    "U" "" "show log messages" "later"
+    "U" "" "show chassis hardware" "later"
+    "U" "" "monitor interface traffic" "later"
+
+    "C" "" "set LINE" "set"
+    "C" "" "delete" "delete"
+    "C" "" "delete LINE" "delete"
+    "C" "" "edit LINE" "edit"
+    "C" "" "up" "up"
+    "C" "" "top" "top"
+    "C" "" "exit" "exit"
+    "C" "" "exit configuration-mode" "end"
+    "C" "" "quit" "exit"
+    "C" "" "quit configuration-mode" "end"
+    "C" "" "show" "show"
+    "C" "" "show LINE" "show"
+    "C" "" "commit" "commit"
+    "C" "" "commit check" "commit-check"
+    "C" "" "commit and-quit" "commit-quit"
+    "C" "" "commit confirmed" "commit-conf"
+    "C" "" "commit confirmed <1-65535>" "commit-conf"
+    "C" "" "commit comment LINE" "commit"
+    "C" "" "rollback" "rollback"
+    "C" "" "rollback <0-49>" "rollback"
+    "C" "" "run LINE" "run"
+    "C" "" "load factory-default" "factory"
+    "C" "" "load LINE" "later"
+    "C" "" "rename LINE" "later"
+    "C" "" "deactivate LINE" "later"
+    "C" "" "annotate LINE" "later"
+};
+
+static SRL_CLI: &[Cmd] = crate::commands! {
+    "UC" "" "enter candidate" "conf"
+    "UC" "" "enter candidate exclusive" "conf"
+    "UC" "" "enter candidate private" "conf"
+    "UC" "" "enter running" "end"
+    "UC" "" "environment cli-engine type basic" "cli"
+    "UC" "" "environment cli-engine type advanced" "cli"
+    "UC" "" "quit" "leave"
+    "UC" "" "exit" "up"
+    "UC" "" "back" "up"
+    "UC" "" "exit all" "top"
+    "UC" "" "pwc" "pwc"
+    "UC" "" "info" "info"
+    "UC" "" "info LINE" "info"
+    "UC" "" "ping A.B.C.D" "ping"
+    "UC" "" "ping A.B.C.D network-instance default" "ping"
+    "UC" "" "ping A.B.C.D network-instance default -c <1-1000>" "ping"
+    "UC" "" "ping A.B.C.D -c <1-1000>" "ping"
+    "UC" "" "traceroute A.B.C.D" "trace"
+    "UC" "" "traceroute A.B.C.D network-instance default" "trace"
+    "UC" "" "save startup" "save"
+    "UC" "" "tools system configuration confirmed-accept" "accept"
+    "UC" "" "tools system configuration confirmed-reject" "reject"
+    "UC" "" "tools platform chassis reboot" "reboot"
+    "UC" "" "history" "sh-hist"
+    "UC" "" "show version" "sh-ver"
+    "UC" "" "show interface" "sh-int"
+    "UC" "" "show interface brief" "sh-brief"
+    "UC" "" "show interface IFACE" "sh-int"
+    "UC" "" "show arpnd arp-entries" "sh-arp"
+    "UC" "" "show system lldp neighbor" "sh-lldp"
+    "UC" "" "show network-instance summary" "sh-ni"
+    "UC" "" "show network-instance interfaces" "sh-ni-if"
+    "UC" "" "show network-instance default route-table" "sh-route"
+    "UC" "" "show network-instance default route-table ipv4-unicast summary" "sh-route"
+    "UC" "rl" "show network-instance default protocols ospf neighbor" "sh-ospf-nei"
+    "UC" "rl" "show network-instance default protocols ospf interface" "sh-ospf-if"
+    "UC" "sl" "show network-instance WORD bridge-table mac-table all" "sh-mac"
+    "UC" "" "show system aaa" "later"
+    "UC" "" "bash" "later"
+
+    "C" "" "set LINE" "set"
+    "C" "" "delete LINE" "delete"
+    "C" "" "commit now" "commit-quit"
+    "C" "" "commit stay" "commit"
+    "C" "" "commit save" "commit-save"
+    "C" "" "commit validate" "commit-check"
+    "C" "" "commit confirmed" "commit-conf"
+    "C" "" "commit confirmed timeout <1-86400>" "commit-conf"
+    "C" "" "commit confirmed accept" "accept"
+    "C" "" "commit confirmed reject" "reject"
+    "C" "" "discard now" "discard-quit"
+    "C" "" "discard stay" "discard"
+    "C" "" "diff" "diff"
+    "C" "" "load factory" "factory"
+    "C" "" "load startup" "startup"
+};
+
+pub(crate) fn cli(v: Vendor, kind: Kind, mode: char) -> Vec<&'static Cmd> {
+    crate::ios::table_of(if v == Vendor::Juniper { JUNOS_CLI } else { SRL_CLI }, &[], &[], "", kind, mode)
+}
+
+const NOT_YET: &str = "netzy does not simulate this yet.";
+
+pub(crate) fn prompt(d: &Device, s: &Session) -> String {
+    let conf = s.at == At::Config;
+    if d.vendor == Vendor::Juniper {
+        return match conf {
+            true => format!("[edit{}{}]\nadmin@{}# ", if s.path.is_empty() { "" } else { " " }, s.path.join(" "), d.hostname),
+            false => format!("admin@{}> ", d.hostname),
+        };
+    }
+    let star = if conf && d.draft.as_ref().is_some_and(|x| *x != d.text) { "* " } else { "" };
+    format!("--{{ {star}{} }}--[ {} ]--\nA:{}# ", if conf { "candidate shared default" } else { "running" }, s.path.join(" "), d.hostname)
+}
+
+/// `| match x`, `| display set`, `| no-more`, `| compare`
+fn pipes(line: &str) -> (String, Vec<String>) {
+    let mut p = line.split('|').map(|x| x.trim().to_string());
+    let first = p.next().unwrap_or_default();
+    (if line.contains('"') { line.into() } else { first }, if line.contains('"') { vec![] } else { p.collect() })
+}
+
+impl Lab {
+    fn tree_find(&self, d: usize, mode: char, line: &str) -> Match {
+        let dev = &self.devices[d];
+        let iface = |s: &str| port_like(dev.vendor, s);
+        Table { cmds: cli(dev.vendor, dev.kind, mode), iface: &iface, types: vec![] }.find(line)
+    }
+
+    fn wrong(&self, d: usize, s: &Session, at: usize, what: &str) -> Reply {
+        let dev = &self.devices[d];
+        if dev.vendor == Vendor::Nokia {
+            return err("invalid", format!("Parsing error: Unknown token{}", if what.is_empty() { String::new() } else { format!(" '{what}'") }));
+        }
+        let pad = " ".repeat(prompt(dev, s).lines().last().unwrap_or("").chars().count() + at);
+        err("invalid", format!("{pad}^\n{}", if at == 0 { "unknown command." } else { "syntax error." }))
+    }
+
+    pub(crate) fn tree_exec(&mut self, d: usize, s: &mut Session, line: &str) -> Reply {
+        let body = line.trim();
+        if body.is_empty() || body.starts_with('#') {
+            return ok("");
+        }
+        if s.history.last().map(String::as_str) != Some(body) {
+            s.history.push(body.into());
+            if s.history.len() > 200 {
+                s.history.remove(0);
+            }
+        }
+        let (v, conf) = (self.devices[d].vendor, s.at == At::Config);
+        let (cmd, pipe) = pipes(body);
+        // At Nokia the path itself is a command, and "/" starts from the top.
+        if v == Vendor::Nokia {
+            if cmd == "/" {
+                s.path.clear();
+                return ok("");
+            }
+            let first = cmd.trim_start_matches('/').split_whitespace().next().unwrap_or("");
+            let known = !matches!(self.tree_find(d, if conf { 'C' } else { 'U' }, &cmd), Match::Invalid(_));
+            if !known && (cmd.starts_with('/') || statements(v, self.devices[d].kind).iter().any(|c| c.pat.starts_with(first)) || !s.path.is_empty()) {
+                return self.walk(d, s, &cmd);
+            }
+        }
+        match self.tree_find(d, if conf { 'C' } else { 'U' }, &cmd) {
+            Match::Ok(id, a) => {
+                let mut r = self.tree_run(d, s, id, &a, &pipe);
+                for p in &pipe {
+                    let (w, x) = p.split_once(' ').unwrap_or((p, ""));
+                    let x = x.trim_matches('"');
+                    let keep = |yes: bool| r.out.lines().filter(|l| x.split('|').any(|x| l.contains(x)) == yes).collect::<Vec<_>>().join("\n");
+                    r.out = match w {
+                        "match" | "grep" => keep(true),
+                        "except" => keep(false),
+                        "count" => format!("Count: {} lines", r.out.lines().count()),
+                        "last" => r.out.lines().rev().take(x.parse().unwrap_or(10)).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n"),
+                        "no-more" | "display" | "compare" | "as" => continue,
+                        _ => return self.wrong(d, s, body.find('|').unwrap_or(0) + 2, w),
+                    };
+                }
+                r
+            }
+            Match::Incomplete => err("incomplete", if v == Vendor::Juniper { "syntax error, expecting <command>." } else { "Parsing error: Incomplete command" }),
+            Match::Ambiguous => err("ambiguous", if v == Vendor::Juniper { format!("'{body}' is ambiguous.") } else { format!("Parsing error: Ambiguous token in '{body}'") }),
+            Match::Invalid(at) => {
+                let first = body.split_whitespace().next().unwrap_or("");
+                if v == Vendor::Juniper && ["show", "request", "clear", "monitor", "test", "restart", "file", "start", "op"].contains(&first) && at > 0 {
+                    return err("unsupported", NOT_YET);
+                }
+                let what = body[at.min(body.len())..].split_whitespace().next().unwrap_or("").to_string();
+                self.wrong(d, s, at, &what)
+            }
+        }
+    }
+
+    /// Nokia: `interface ethernet-1/1` goes there, `admin-state enable` sets it.
+    fn walk(&mut self, d: usize, s: &mut Session, cmd: &str) -> Reply {
+        let (top, rest) = match cmd.strip_prefix('/') {
+            Some(r) => (true, r.trim()),
+            None => (false, cmd),
+        };
+        let mut full = if top { vec![] } else { s.path.clone() };
+        full.push(rest.into());
+        let line = full.join(" ");
+        let (v, kind) = (self.devices[d].vendor, self.devices[d].kind);
+        match read(v, kind, &line) {
+            Ok(t) => {
+                let inner = statements(v, kind).iter().any(|c| c.pat.split(' ').count() > t.words.len()) && t.value == 0;
+                if s.at == At::Config && t.full {
+                    let mut draft = self.draft(d);
+                    put(&mut draft, &t);
+                    self.devices[d].draft = Some(draft.into_iter().map(|l| format!("{}{l}", head(v))).collect());
+                }
+                if s.at == At::Config && !inner && t.full {
+                    // One stands where the value belongs, but never higher than before.
+                    let mut k = t.words.len() - t.value.max(1);
+                    if t.value > 0 {
+                        k -= 1;
+                    }
+                    while k > 0 && read(v, kind, &t.words[..k].join(" ")).is_err() {
+                        k -= 1;
+                    }
+                    if top || k > s.path.len() {
+                        s.path = t.words[..k].to_vec();
+                    }
+                } else if inner {
+                    s.path = t.words;
+                } else if s.at != At::Config {
+                    return err("rejected", "Error: the running configuration cannot be changed here: enter candidate");
+                }
+                ok("")
+            }
+            Err(Match::Ambiguous) => err("ambiguous", format!("Parsing error: Ambiguous token in '{cmd}'")),
+            Err(_) => self.wrong(d, s, 0, rest.split_whitespace().next().unwrap_or("")),
+        }
+    }
+
+    /// The draft without the heads of its lines.
+    fn draft(&self, d: usize) -> Vec<String> {
+        let dev = &self.devices[d];
+        let h = head(dev.vendor);
+        dev.draft.as_ref().unwrap_or(&dev.text).iter().map(|l| l.strip_prefix(h).unwrap_or(l).to_string()).collect()
+    }
+
+    /// Changes the draft: `set` or `delete`, seen from `path`.
+    fn change(&mut self, d: usize, s: &Session, delete: bool, rest: &str) -> Reply {
+        let (v, kind) = (self.devices[d].vendor, self.devices[d].kind);
+        let (path, rest) = match rest.strip_prefix('/').filter(|_| v == Vendor::Nokia) {
+            Some(r) => (String::new(), r.trim()),
+            None => (s.path.join(" "), rest.trim()),
+        };
+        let mut draft = self.draft(d);
+        let mut out = String::new();
+        for one in spread(rest) {
+            let line = format!("{path} {one}").trim().to_string();
+            match read(v, kind, &line) {
+                Ok(t) if delete => {
+                    if !drop(v, kind, &mut draft, &t.words) {
+                        out = if v == Vendor::Juniper { "warning: statement not found".into() } else { format!("Error: Path '/{}' does not exist", t.words.join("/")) };
+                    }
+                }
+                Ok(t) if t.full => put(&mut draft, &t),
+                Ok(_) => return err("incomplete", if v == Vendor::Juniper { "syntax error, expecting <statement>." } else { "Parsing error: Missing value" }),
+                Err(Match::Ambiguous) => return err("ambiguous", if v == Vendor::Juniper { format!("'{one}' is ambiguous.") } else { "Parsing error: Ambiguous token".into() }),
+                Err(Match::Incomplete) => return err("incomplete", if v == Vendor::Juniper { "syntax error, expecting <statement>." } else { "Parsing error: Missing value" }),
+                Err(Match::Invalid(at)) => {
+                    let first = line.split_whitespace().next().unwrap_or("");
+                    let later = if v == Vendor::Juniper { JUNOS_LATER } else { SRL_LATER };
+                    let word = line[at.min(line.len())..].split_whitespace().next().unwrap_or("").to_string();
+                    // The value is wrong, or it is a part that is not simulated.
+                    let value = word.starts_with(|c: char| c.is_ascii_digit());
+                    if later.split_whitespace().any(|w| w == first) && at > 0 && !value || later.split_whitespace().any(|w| w == first) && at == 0 {
+                        return err("unsupported", format!("{}{NOT_YET}", if v == Vendor::Juniper { "error: " } else { "Error: " }));
+                    }
+                    return self.wrong(d, s, 4 + at.saturating_sub(path.len()), &word);
+                }
+                Err(Match::Ok(..)) => {}
+            }
+        }
+        let h = head(v);
+        self.devices[d].draft = Some(draft.into_iter().map(|l| format!("{h}{l}")).collect());
+        if out.is_empty() { ok("") } else { err("rejected", out) }
+    }
+
+    /// Problems of the draft in the words of the vendor.
+    fn check(&self, d: usize) -> Option<String> {
+        let dev = &self.devices[d];
+        let draft = dev.draft.as_ref()?;
+        let (_, bad) = settle(dev, draft);
+        let h = head(dev.vendor);
+        let t: Vec<String> = bad
+            .iter()
+            .map(|(k, m)| {
+                let l = draft.get(*k).map(|l| l.strip_prefix(h).unwrap_or(l)).unwrap_or("");
+                if dev.vendor == Vendor::Juniper { format!("[edit]\n  '{l}'\n    {m}") } else { format!("Error: /{}: {m}", l.replace(' ', "/")) }
+            })
+            .collect();
+        (!t.is_empty()).then(|| t.join("\n") + if dev.vendor == Vendor::Juniper { "\nerror: commit failed: (statements constraint check failed)" } else { "\nError: validation failed" })
+    }
+
+    /// Makes the draft the configuration. `keep`: also after a restart.
+    pub(crate) fn commit(&mut self, d: usize, keep: bool) {
+        let dev = &mut self.devices[d];
+        if let Some(t) = dev.draft.take() {
+            if t != dev.text {
+                let old = std::mem::take(&mut dev.text);
+                dev.past.insert(0, old);
+                dev.past.truncate(50);
+                crate::dialect::settle(dev, t);
+            }
+        }
+        if keep {
+            dev.startup = Some(dev.text.clone());
+        }
+    }
+
+    fn told(&self, d: usize, lines: &[String], path: &[String], how: &str) -> String {
+        let dev = &self.devices[d];
+        let (h, v) = (head(dev.vendor), dev.vendor);
+        let stem = path.join(" ");
+        let list: Vec<&str> = lines.iter().map(|l| l.strip_prefix(h).unwrap_or(l)).filter(|l| under(l, &stem)).collect();
+        if how == "set" {
+            return list.iter().map(|l| format!("{h}{l}")).collect::<Vec<_>>().join("\n");
+        }
+        let cut: Vec<&str> = list.iter().map(|l| l[stem.len().min(l.len())..].trim_start()).filter(|l| !l.is_empty()).collect();
+        let mut out = vec![];
+        // In the order the first words come in the text.
+        blocks(&cut, if v == Vendor::Nokia { 4 } else { 0 }, if v == Vendor::Juniper { ";" } else { "" }, &mut out);
+        out.join("\n")
+    }
+
+    fn versus(&self, d: usize, old: &[String]) -> String {
+        let dev = &self.devices[d];
+        let new = dev.draft.as_ref().unwrap_or(&dev.text);
+        let h = head(dev.vendor);
+        let mut rows: Vec<(char, &str)> = old.iter().filter(|l| !new.contains(l)).map(|l| ('-', l.strip_prefix(h).unwrap_or(l))).collect();
+        rows.extend(new.iter().filter(|l| !old.contains(l)).map(|l| ('+', l.strip_prefix(h).unwrap_or(l))));
+        if dev.vendor == Vendor::Nokia {
+            return rows.iter().map(|(s, l)| format!("{s}   {l}")).collect::<Vec<_>>().join("\n");
+        }
+        let mut out: Vec<String> = vec![];
+        let mut last = String::new();
+        rows.sort_by_key(|r| r.1.split(' ').take(2).collect::<Vec<_>>().join(" "));
+        for (s, l) in rows {
+            let w: Vec<&str> = l.splitn(3, ' ').collect();
+            let (up, rest) = if w.len() == 3 { (w[..2].join(" "), w[2]) } else { (w[0].to_string(), *w.get(1).unwrap_or(&"")) };
+            if up != last {
+                out.push(format!("[edit {up}]"));
+                last = up;
+            }
+            out.push(format!("{s}  {rest};"));
+        }
+        out.join("\n")
+    }
+
+    fn tree_run(&mut self, d: usize, s: &mut Session, id: &str, a: &[String], pipe: &[String]) -> Reply {
+        let junos = self.devices[d].vendor == Vendor::Juniper;
+        let has = |w: &str| pipe.iter().any(|p| p.starts_with(w));
+        match id {
+            "nothing" => {}
+            "cli" => return ok(if junos { format!("Screen length or width set to {}", a[0]) } else { String::new() }),
+            "later" => return err("unsupported", NOT_YET),
+            "leave" => {
+                *s = Session { history: std::mem::take(&mut s.history), ..Default::default() };
+                return Reply { closed: true, ..Default::default() };
+            }
+            "conf" => {
+                s.at = At::Config;
+                let changed = self.devices[d].draft.as_ref().is_some_and(|x| *x != self.devices[d].text);
+                return ok(match (junos, changed) {
+                    (true, true) => "Entering configuration mode\nThe configuration has been changed but not committed",
+                    (true, false) => "Entering configuration mode",
+                    _ => "",
+                });
+            }
+            "end" | "exit" | "up" | "top" => {
+                if id == "top" || !s.path.is_empty() && id != "end" {
+                    if id == "top" || id == "exit" {
+                        s.path.clear();
+                    } else {
+                        self.step_up(d, s);
+                    }
+                    return ok("");
+                }
+                if id == "up" {
+                    return ok("");
+                }
+                s.at = At::User;
+                s.path.clear();
+                let left = self.devices[d].draft.as_ref().is_some_and(|x| *x != self.devices[d].text);
+                return ok(if junos { format!("{}Exiting configuration mode", if left { "The configuration has been changed but not committed\n" } else { "" }) } else { String::new() });
+            }
+            "edit" => {
+                let (v, kind) = (self.devices[d].vendor, self.devices[d].kind);
+                let line = format!("{} {}", s.path.join(" "), a[0]);
+                return match read(v, kind, line.trim()) {
+                    Ok(t) => {
+                        s.path = t.words;
+                        ok("")
+                    }
+                    Err(Match::Invalid(at)) => self.wrong(d, s, 5 + at.saturating_sub(s.path.join(" ").len()), ""),
+                    Err(_) => err("incomplete", "syntax error, expecting <statement>."),
+                };
+            }
+            "pwc" => return ok(format!("Present Working Context:\n    /{}", s.path.join(" "))),
+            "set" | "delete" => {
+                if a.is_empty() && s.path.is_empty() {
+                    self.devices[d].draft = Some(vec![]);
+                    return ok("");
+                }
+                return self.change(d, s, id == "delete", a.first().map(String::as_str).unwrap_or(""));
+            }
+            "commit" | "commit-quit" | "commit-check" | "commit-conf" | "commit-save" => {
+                if let Some(t) = self.check(d) {
+                    return err("rejected", t);
+                }
+                if id == "commit-check" {
+                    return ok(if junos { "configuration check succeeds" } else { "All changes are valid" });
+                }
+                let waits = id == "commit-conf";
+                // At Junos a commit is there after a restart too; SR Linux wants "save startup".
+                self.commit(d, junos && !waits || id == "commit-save");
+                if matches!(id, "commit-quit") || !junos && id != "commit" {
+                    s.at = At::User;
+                    s.path.clear();
+                }
+                let n = a.first().cloned().unwrap_or("10".into());
+                return ok(match (junos, waits) {
+                    (true, true) => format!("commit confirmed will be automatically rolled back in {n} minutes unless confirmed\ncommit complete\n\n# netzy: here it is taken back by a restart unless you commit again"),
+                    (true, false) => format!("commit complete{}", if id == "commit-quit" { "\nExiting configuration mode" } else { "" }),
+                    (_, true) => "Commit confirmed (automatic rollback unless confirmed)\nnetzy: here it is taken back by a restart, or by tools system configuration confirmed-reject".into(),
+                    _ => "All changes have been committed. Leaving candidate mode.".into(),
+                });
+            }
+            "accept" => {
+                self.devices[d].startup = Some(self.devices[d].text.clone());
+                return ok("");
+            }
+            "reject" => {
+                if let Some(t) = self.devices[d].past.first().cloned() {
+                    self.devices[d].draft = Some(t);
+                    self.commit(d, false);
+                }
+                return ok("");
+            }
+            "save" => {
+                self.devices[d].startup = Some(self.devices[d].text.clone());
+                return ok("/system:\n    Saved current running configuration as initial (startup) configuration '/etc/opt/srlinux/config.json'");
+            }
+            "factory" | "startup" => {
+                let mut x = self.devices[d].clone();
+                x.hostname = x.name.clone();
+                x.factory();
+                let t = if id == "factory" { Some(x.text) } else { self.devices[d].startup.clone() };
+                self.devices[d].draft = t.or(self.devices[d].draft.take());
+                return ok(if junos { "warning: activating factory configuration" } else { "" });
+            }
+            "discard" | "discard-quit" => {
+                self.devices[d].draft = None;
+                if id == "discard-quit" {
+                    s.at = At::User;
+                    s.path.clear();
+                }
+                return ok("All changes have been discarded.");
+            }
+            "rollback" => {
+                let n: usize = a.first().and_then(|x| x.parse().ok()).unwrap_or(0);
+                let dev = &mut self.devices[d];
+                let t = if n == 0 { Some(dev.text.clone()) } else { dev.past.get(n - 1).cloned() };
+                return match t {
+                    Some(t) => {
+                        dev.draft = Some(t);
+                        ok("load complete")
+                    }
+                    None => err("rejected", format!("error: rollback {n}: there is no such configuration")),
+                };
+            }
+            "run" => {
+                let mut x = Session { history: s.history.clone(), ..Default::default() };
+                let line = std::iter::once(a[0].clone()).chain(pipe.iter().cloned()).collect::<Vec<_>>().join(" | ");
+                let mut r = self.tree_exec(d, &mut x, &line);
+                r.closed = false;
+                return r;
+            }
+            "diff" => return ok(self.versus(d, &self.devices[d].text.clone())),
+            "show" if has("compare") => {
+                let n: usize = pipe.iter().find_map(|p| p.strip_prefix("compare rollback ")?.parse().ok()).unwrap_or(0);
+                let old = if n == 0 { self.devices[d].text.clone() } else { self.devices[d].past.get(n - 1).cloned().unwrap_or_default() };
+                return ok(self.versus(d, &old));
+            }
+            "show" | "sh-conf" => {
+                let dev = &self.devices[d];
+                let lines = if id == "show" { dev.draft.as_ref().unwrap_or(&dev.text) } else { &dev.text };
+                let rest = a.first().map(String::as_str).unwrap_or("");
+                let line = if id == "show" { format!("{} {rest}", s.path.join(" ")) } else { rest.into() };
+                let path = match line.trim() {
+                    "" => vec![],
+                    l => match read(dev.vendor, dev.kind, l) {
+                        Ok(t) => t.words,
+                        Err(_) => return self.wrong(d, s, 5, ""),
+                    },
+                };
+                return ok(self.told(d, lines, &path, if has("display set") { "set" } else { "" }));
+            }
+            "info" => {
+                let dev = &self.devices[d];
+                let mut words: Vec<&str> = a.first().map(|x| x.split_whitespace().collect()).unwrap_or_default();
+                let mut from = if s.at == At::Config { "candidate" } else { "running" };
+                let mut flat = false;
+                if let Some(i) = words.iter().position(|w| *w == "flat") {
+                    words.remove(i);
+                    flat = true;
+                }
+                if let Some(i) = words.iter().position(|w| *w == "from") {
+                    match words.get(i + 1).copied() {
+                        Some("running" | "startup" | "candidate" | "state") => {
+                            from = words[i + 1];
+                            words.drain(i..i + 2);
+                        }
+                        _ => return self.wrong(d, s, 0, "from"),
+                    }
+                }
+                let empty = vec![];
+                let lines = match from {
+                    "candidate" => dev.draft.as_ref().unwrap_or(&dev.text),
+                    "startup" => dev.startup.as_ref().unwrap_or(&empty),
+                    "state" => return err("unsupported", NOT_YET),
+                    _ => &dev.text,
+                };
+                let rest = words.join(" ");
+                let line = match rest.strip_prefix('/') {
+                    Some(r) => r.trim().to_string(),
+                    None => format!("{} {rest}", s.path.join(" ")).trim().to_string(),
+                };
+                let path = match line.as_str() {
+                    "" => vec![],
+                    l => match read(dev.vendor, dev.kind, l) {
+                        Ok(t) => t.words,
+                        Err(_) => return self.wrong(d, s, 0, &rest),
+                    },
+                };
+                return ok(self.told(d, lines, &path, if flat { "set" } else { "" }));
+            }
+            "reboot" => {
+                self.reload(d);
+                *s = Session::default();
+                return ok(if junos { "Reboot the system ? [yes,no] (no) yes\n\n*** FINAL System shutdown message ***" } else { "Rebooting" });
+            }
+            "zeroize" => {
+                self.devices[d].startup = None;
+                self.reload(d);
+                *s = Session::default();
+                return ok("warning: System will be rebooted and may not boot without configuration");
+            }
+            "clear-arp" => self.devices[d].arp.clear(),
+            "clear-mac" => self.devices[d].macs.clear(),
+            "clear-count" => self.devices[d].ifaces.iter_mut().for_each(|f| f.count = Counters::default()),
+            "sh-hist" => return ok(s.history.iter().map(|h| format!("  {h}")).collect::<Vec<_>>().join("\n")),
+            "ping" | "trace" => return self.unix_probe(d, id, a),
+            _ => return self.tree_show(d, id, a),
+        }
+        ok("")
+    }
+
+    /// One level up: over the name of a list as well.
+    fn step_up(&self, d: usize, s: &mut Session) {
+        let (v, kind) = (self.devices[d].vendor, self.devices[d].kind);
+        let table = statements(v, kind);
+        loop {
+            s.path.pop();
+            let n = s.path.len();
+            // A place where one could stop: no pattern expects a parameter next that names what we left.
+            let open = n > 0 && {
+                let line = s.path.join(" ");
+                let iface = |x: &str| port_like(v, x);
+                let next = Table { cmds: table.clone(), iface: &iface, types: vec![] }.next(&format!("{line} ")).unwrap_or_default();
+                next.iter().all(|w| w.starts_with(|c: char| c.is_ascii_uppercase() || c == '<')) && !next.is_empty()
+            };
+            if n == 0 || !open {
+                return;
+            }
+        }
+    }
+
+    pub(crate) fn tree_help(&self, d: usize, s: &Session, line: &str) -> String {
+        let words = self.tree_next(d, s, line);
+        if words.is_empty() {
+            return "No valid completions".into();
+        }
+        let wide = words.iter().map(|x| x.len()).max().unwrap_or(0).max(12);
+        format!("Possible completions:\n{}", words.iter().map(|w| format!("  {w:wide$}  {}", if w == "<cr>" { "Execute this command" } else { crate::show::help_text(line, w) }).trim_end().to_string()).collect::<Vec<_>>().join("\n"))
+    }
+
+    /// What can come next, commands and statements alike.
+    fn tree_next(&self, d: usize, s: &Session, line: &str) -> Vec<String> {
+        let dev = &self.devices[d];
+        let iface = |x: &str| port_like(dev.vendor, x);
+        let conf = s.at == At::Config;
+        let inside = |rest: &str| -> Vec<String> {
+            let (path, rest) = match rest.strip_prefix('/') {
+                Some(r) => (String::new(), r.trim_start()),
+                None => (s.path.join(" "), rest),
+            };
+            let full = if path.is_empty() { rest.to_string() } else { format!("{path} {rest}") };
+            grammar(dev.vendor, dev.kind, &iface, Some(dev)).next(&spell(dev.vendor, &full).unwrap_or(full)).unwrap_or_default()
+        };
+        let word = line.split_whitespace().next().unwrap_or("");
+        let typed = line.contains(' ');
+        if typed && (conf && (matches!(word, "set" | "delete") || dev.vendor == Vendor::Juniper && matches!(word, "edit" | "show")) || word == "info") {
+            return inside(line.split_once(' ').map(|x| x.1.trim_start()).unwrap_or(""));
+        }
+        if typed && line.starts_with("show configuration ") {
+            return inside(line.trim_start_matches("show configuration "));
+        }
+        if let Some(rest) = line.strip_prefix("run ").filter(|_| conf) {
+            return self.tree_next(d, &Session::default(), rest);
+        }
+        let types = dev.ifaces.iter().filter(|f| f.kind == PortKind::Physical).map(|f| f.name.clone()).collect();
+        let mut w = Table { cmds: cli(dev.vendor, dev.kind, if conf { 'C' } else { 'U' }), iface: &iface, types }.next(line).unwrap_or_default();
+        if dev.vendor == Vendor::Nokia && (w.is_empty() || !typed) {
+            w.extend(inside(line));
+            w.sort();
+            w.dedup();
+        }
+        w
+    }
+
+    pub(crate) fn tree_complete(&self, d: usize, s: &Session, line: &str) -> Option<String> {
+        if line.is_empty() || line.ends_with(' ') {
+            return None;
+        }
+        let words = self.tree_next(d, s, line);
+        let last = line.rsplit(' ').next()?;
+        let [one] = words.as_slice() else { return None };
+        one.to_lowercase().starts_with(&last.to_lowercase()).then(|| format!("{}{one} ", &line[..line.len() - last.len()]))
+    }
+
+    /// Whole configurations: `set` lines or blocks. Everything that can be read is taken.
+    pub(crate) fn tree_load(&mut self, d: usize, text: &str, boot: bool) -> Vec<(usize, String, &'static str, String)> {
+        let (v, kind) = (self.devices[d].vendor, self.devices[d].kind);
+        let h = head(v);
+        let mut list: Vec<String> = if boot { vec![] } else { self.devices[d].text.iter().map(|l| l.strip_prefix(h).unwrap_or(l).to_string()).collect() };
+        let nested = text.lines().any(|l| l.trim_end().ends_with('{'));
+        let rows: Vec<(usize, String)> = if nested { flatten(v, text) } else { text.lines().enumerate().map(|(n, l)| (n + 1, l.trim().to_string())).collect() };
+        let mut bad = vec![];
+        let mut from: BTreeMap<String, usize> = BTreeMap::new();
+        for (n, l) in rows {
+            let first = l.split_whitespace().next().unwrap_or("");
+            if l.is_empty() || l.starts_with(['#', '!', '[']) || matches!(l.as_str(), "configure" | "exit" | "enter candidate" | "commit" | "commit now" | "commit stay" | "exit configuration-mode") || first == "version" || l.starts_with("set version ") {
+                continue;
+            }
+            let delete = !nested && first == "delete";
+            let rest = if nested { l.as_str() } else { l.strip_prefix(first).unwrap_or("").trim().trim_start_matches('/').trim() };
+            if !nested && !delete && first != "set" {
+                bad.push((n, l.clone(), "invalid", "unknown command.".into()));
+                continue;
+            }
+            for one in spread(rest) {
+                match read(v, kind, &one) {
+                    Ok(t) if delete => {
+                        if !drop(v, kind, &mut list, &t.words) {
+                            bad.push((n, l.clone(), "rejected", "statement not found".into()));
+                        }
+                    }
+                    Ok(t) if t.full => {
+                        from.insert(t.words.join(" "), n);
+                        put(&mut list, &t);
+                    }
+                    Ok(_) | Err(Match::Incomplete) => bad.push((n, l.clone(), "incomplete", "a value is missing".into())),
+                    Err(Match::Ambiguous) => bad.push((n, l.clone(), "ambiguous", "ambiguous".into())),
+                    Err(_) => {
+                        let later = if v == Vendor::Juniper { JUNOS_LATER } else { SRL_LATER };
+                        let known = later.split_whitespace().any(|w| one.starts_with(w));
+                        bad.push((n, l.clone(), if known { "unsupported" } else { "invalid" }, if known { NOT_YET.into() } else { "syntax error".into() }));
+                    }
+                }
+            }
+        }
+        let text: Vec<String> = list.iter().map(|l| format!("{h}{l}")).collect();
+        for (k, m) in settle(&self.devices[d], &text).1 {
+            let n = from.get(&list[k]).copied();
+            bad.push((n.unwrap_or(0), list[k].clone(), "rejected", m));
+        }
+        self.devices[d].draft = Some(text);
+        self.commit(d, false);
+        bad
+    }
+}
+
+/// What one types to get from one text to another.
+pub(crate) fn between(v: Vendor, kind: Kind, old: &[String], goal: &[String], gone: &[String]) -> Vec<String> {
+    let h = head(v);
+    let bare = |t: &[String]| -> Vec<String> { t.iter().map(|l| l.strip_prefix(h).unwrap_or(l).to_string()).collect() };
+    let (mut now, goal, gone) = (bare(old), bare(goal), bare(gone));
+    let mut out = vec![];
+    let stem = |l: &str| read(v, kind, l).ok().filter(|t| t.value > 0).map(|t| t.words[..t.words.len() - t.value].join(" "));
+    for l in gone.iter().filter(|l| !goal.contains(l)) {
+        // A new value takes the place of the old one by itself, and an empty head goes with what fills it.
+        let replaced = stem(l).is_some_and(|s| goal.iter().any(|g| stem(g).as_deref() == Some(&s))) || goal.iter().any(|g| under(g, l));
+        if replaced || !now.iter().any(|x| under(x, l)) {
+            continue;
+        }
+        let words: Vec<String> = match read(v, kind, l) {
+            Ok(t) => t.words[..t.words.len() - if t.value > 0 { t.value } else { 0 }].to_vec(),
+            Err(_) => continue,
+        };
+        // As far up as nothing else is left there.
+        let mut cut = words.len();
+        while cut > 2 {
+            let up = words[..cut - 1].join(" ");
+            let whole = read(v, kind, &up).is_ok();
+            if goal.iter().any(|g| under(g, &up)) || !whole && cut < words.len() {
+                break;
+            }
+            if whole {
+                cut -= 1;
+            } else {
+                break;
+            }
+        }
+        let words = &words[..cut];
+        if drop(v, kind, &mut now, words) {
+            out.push(format!("delete {}{}", if v == Vendor::Nokia { "/ " } else { "" }, words.join(" ")));
+        }
+    }
+    for l in &goal {
+        if now.contains(l) || now.iter().any(|x| under(x, l)) {
+            continue;
+        }
+        if let Ok(t) = read(v, kind, l) {
+            put(&mut now, &t);
+            out.push(format!("{h}{l}"));
+        }
+    }
+    if out.is_empty() {
+        return out;
+    }
+    let (a, z) = if v == Vendor::Juniper { ("configure", "commit and-quit") } else { ("enter candidate", "commit now") };
+    out.insert(0, a.into());
+    out.push(z.into());
+    out
+}
+
+/// Commands this version knows, for a list: mode and pattern.
+pub(crate) fn commands(v: Vendor, kind: Kind) -> Vec<(&'static str, String)> {
+    let mut t: Vec<(&'static str, String)> = vec![];
+    for (m, name) in [('U', if v == Vendor::Juniper { "operational" } else { "running" }), ('C', if v == Vendor::Juniper { "configuration" } else { "candidate" })] {
+        for c in cli(v, kind, m) {
+            if !matches!(c.pat, "set LINE" | "delete LINE") && !t.iter().any(|x| x.1 == c.pat) {
+                t.push((name, c.pat.into()));
+            }
+        }
+    }
+    let head = if v == Vendor::Juniper { "set " } else { "set / " };
+    t.extend(statements(v, kind).iter().map(|c| ("statement", format!("{head}{}", c.pat))));
+    t
+}

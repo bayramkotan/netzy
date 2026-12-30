@@ -1,11 +1,39 @@
 //! The one place that knows which command language belongs to which vendor.
 use crate::ios::{self, At, Reply, Session};
 use crate::model::*;
-use crate::{host, show, vrp};
+use crate::{export, host, ros, show, tree, vrp};
+
+/// Gives a device whose text is its configuration a new text, and works everything out from it.
+pub(crate) fn settle(d: &mut Device, text: Vec<String>) {
+    let text = tidy_as(d.vendor, d.kind, text);
+    let (mut n, _) = if d.vendor == Vendor::Mikrotik { ros::settle(d, &text) } else { tree::settle(d, &text) };
+    let same = n.ifaces.iter().map(|f| (&f.name, &f.ips)).eq(d.ifaces.iter().map(|f| (&f.name, &f.ips)));
+    if !same {
+        // What was learned points at interfaces by their position.
+        n.forget();
+    }
+    n.text = text;
+    if n.vendor == Vendor::Mikrotik {
+        // Every change is kept, nothing has to be saved.
+        n.startup = Some(n.text.clone());
+    }
+    *d = n;
+}
+
+pub(crate) fn tidy_as(v: Vendor, kind: Kind, text: Vec<String>) -> Vec<String> {
+    if v == Vendor::Mikrotik { ros::tidy(&text) } else { tree::tidy(v, kind, &text) }
+}
+
+/// Statements in the form the device keeps them.
+pub(crate) fn tidy(v: Vendor, text: Vec<String>) -> Vec<String> {
+    tidy_as(v, Kind::L3Switch, text)
+}
 
 pub fn prompt(d: &Device, s: &Session) -> String {
     match (d.kind, d.vendor) {
         (Kind::Host, _) => format!("{}> ", d.name),
+        (_, Vendor::Mikrotik) => ros::prompt(d, s),
+        (_, v) if v.written() => tree::prompt(d, s),
         (_, v) if v.family() == Vendor::Cisco => ios::prompt(d, s),
         _ => vrp::prompt(d, s),
     }
@@ -15,6 +43,8 @@ pub fn prompt(d: &Device, s: &Session) -> String {
 pub fn config(d: &Device, compact: bool) -> Vec<String> {
     match (d.kind, d.vendor) {
         (Kind::Host, _) => host::host_config(d),
+        (_, v) if v.written() => d.text.clone(),
+        (_, Vendor::Aruba) => export::write(d, compact).0,
         (_, v) if v.family() == Vendor::Cisco => show::config(d, compact),
         _ => vrp::config(d, compact),
     }
@@ -22,8 +52,11 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
 
 /// The command that leaves configuration mode, when the session is in it. Ctrl-Z sends it.
 pub fn leave(d: &Device, s: &Session) -> Option<&'static str> {
-    if d.kind == Kind::Host || matches!(s.at, At::User | At::Priv) {
+    if d.kind == Kind::Host || d.vendor == Vendor::Mikrotik || matches!(s.at, At::User | At::Priv) {
         return None;
+    }
+    if d.vendor.written() {
+        return Some(if d.vendor == Vendor::Juniper { "exit configuration-mode" } else { "enter running" });
     }
     Some(if d.vendor.family() == Vendor::Cisco { "end" } else { "return" })
 }
@@ -31,6 +64,9 @@ pub fn leave(d: &Device, s: &Session) -> Option<&'static str> {
 /// Messages a device writes to its console when an interface changes.
 pub fn link_log(v: Vendor, name: &str, old: &str, now: &str) -> Vec<String> {
     let mut log = vec![];
+    if v.written() || v == Vendor::Aruba {
+        return log;
+    }
     let flips = (now == "up") != (old == "up");
     match v.family() {
         Vendor::Cisco => {
@@ -58,6 +94,8 @@ impl Lab {
     pub fn dev_exec(&mut self, d: usize, s: &mut Session, line: &str) -> Reply {
         match (self.devices[d].kind, self.devices[d].vendor) {
             (Kind::Host, _) => self.host_exec(d, line),
+            (_, Vendor::Mikrotik) => self.ros_exec(d, s, line),
+            (_, v) if v.written() => self.tree_exec(d, s, line),
             (_, v) if v.family() == Vendor::Cisco => self.ios_exec(d, s, line),
             _ => self.vrp_exec(d, s, line),
         }
@@ -66,6 +104,8 @@ impl Lab {
     pub fn dev_help(&self, d: usize, s: &Session, line: &str) -> String {
         match (self.devices[d].kind, self.devices[d].vendor) {
             (Kind::Host, _) => host::help(),
+            (_, Vendor::Mikrotik) => self.ros_help(d, s, line),
+            (_, v) if v.written() => self.tree_help(d, s, line),
             (_, v) if v.family() == Vendor::Cisco => self.ios_help(d, s, line),
             _ => self.vrp_help(d, s, line),
         }
@@ -74,6 +114,8 @@ impl Lab {
     pub fn dev_complete(&self, d: usize, s: &Session, line: &str) -> Option<String> {
         match (self.devices[d].kind, self.devices[d].vendor) {
             (Kind::Host, _) => None,
+            (_, Vendor::Mikrotik) => self.ros_complete(d, s, line),
+            (_, v) if v.written() => self.tree_complete(d, s, line),
             (_, v) if v.family() == Vendor::Cisco => self.ios_complete(d, s, line),
             _ => self.vrp_complete(d, s, line),
         }
@@ -92,6 +134,20 @@ impl Lab {
     /// Applies configuration text. `boot`: start empty, and an interface that is mentioned
     /// without `shutdown` comes up, as when a device starts. Returns the lines that did not work.
     pub fn load_config(&mut self, d: usize, text: &str, boot: bool) -> Vec<(usize, String, &'static str, String)> {
+        if self.devices[d].vendor.written() && self.devices[d].kind != Kind::Host {
+            if !boot {
+                let v = self.devices[d].vendor;
+                let have = self.devices[d].text.join("\n");
+                // Blocks have no lines to compare; they are taken as they are.
+                if v == Vendor::Mikrotik || !text.lines().any(|l| l.trim_end().ends_with('{')) {
+                    let fitted = crate::console::fit(v, &have, text);
+                    let line = |l: &str| text.lines().position(|x| !l.is_empty() && x.trim() == l).map(|n| n + 1).unwrap_or(0);
+                    let bad = if v == Vendor::Mikrotik { self.ros_load(d, &fitted.join("\n"), false) } else { self.tree_load(d, &fitted.join("\n"), false) };
+                    return bad.into_iter().map(|b| (line(&b.1).max(1), b.1, b.2, b.3)).collect();
+                }
+            }
+            return if self.devices[d].vendor == Vendor::Mikrotik { self.ros_load(d, text, boot) } else { self.tree_load(d, text, boot) };
+        }
         let (host, vendor) = (self.devices[d].kind == Kind::Host, self.devices[d].vendor.family());
         if boot {
             self.devices[d].factory();

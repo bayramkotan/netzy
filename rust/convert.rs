@@ -1,6 +1,5 @@
 //! From one vendor's configuration to another's: read into the neutral model, written out in the other language.
 use crate::dialect;
-use crate::export::Target;
 use crate::model::*;
 use crate::net::*;
 
@@ -15,20 +14,24 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
     let mut n = d.clone();
     n.vendor = to;
     n.names = if d.names.is_empty() { vec![] } else { port_names(d, to) };
-    let blank = {
-        let mut x = n.clone();
-        x.factory();
-        x
-    };
+    (n.text, n.draft, n.past) = (vec![], None, vec![]);
+    let blank = n.bare();
     // Names first, because routes and subinterfaces refer to them.
     let mut names: Vec<(String, String)> = vec![];
     for (i, f) in d.ifaces.iter().enumerate() {
         let new = match f.kind {
             PortKind::Physical => blank.ifaces[i].name.clone(),
-            PortKind::Sub { parent } => format!("{}.{}", blank.ifaces[parent].name, f.name.rsplit('.').next().unwrap_or("1")),
+            PortKind::Sub { parent } => {
+                let own = f.name.rsplit_once('.').and_then(|x| x.1.parse::<u32>().ok()).filter(|n| *n > 0);
+                format!("{}.{}", blank.ifaces[parent].name, own.or(f.tag.map(|t| t.0 as u32)).unwrap_or(1))
+            }
             PortKind::Svi(v) => to.vlan_iface(v),
             PortKind::Loopback => {
-                let k: u32 = f.name.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(0);
+                let mut k = crate::export::number(&f.name).unwrap_or(0);
+                // Names of one's own may have the same number or none.
+                while names.iter().any(|x| x.1 == format!("{}{k}", to.loopback())) {
+                    k += 1;
+                }
                 if huawei && k > 1023 {
                     notes.push(format!("{}: {} loopbacks end at 1023, this one became LoopBack{}", f.name, to.language(), k % 1024));
                 }
@@ -42,6 +45,11 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
     // VLAN 1 has an interface from the start everywhere, off at Cisco and on elsewhere. Without an address it says nothing.
     if let Some(i) = n.svi(1).filter(|&i| n.ifaces[i].ips.is_empty()) {
         n.ifaces[i].shutdown = to == Vendor::Cisco;
+    }
+    if n.kind.switches() && n.svi(1).is_none() && !to.written() {
+        let mut f = n.blank(to.vlan_iface(1), PortKind::Svi(1));
+        f.shutdown = to == Vendor::Cisco;
+        n.ifaces.push(f);
     }
     for i in 0..n.ifaces.len() {
         port(&mut n, i, from, &mut notes);
@@ -81,10 +89,11 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
         _ => {}
     }
     if d.kind == Kind::L3Switch {
-        if huawei && !d.ip_routing {
+        let always = !matches!(to, Vendor::Cisco | Vendor::Arista);
+        if always && !d.ip_routing {
             notes.push(format!("ip routing was off; a layer 3 switch of {} always routes", to.language()));
         }
-        n.ip_routing = d.ip_routing || huawei;
+        n.ip_routing = d.ip_routing || always;
     }
     if cisco {
         // Cisco names have no spaces and are used once.
@@ -102,6 +111,24 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
         }
     }
     crate::proto_cli::convert(&mut n, from, &mut notes);
+    if to.written() && n.kind.switches() {
+        // A port in a VLAN that does not exist is asleep at Cisco; here the text would not be taken.
+        for i in 0..n.ports {
+            let (v, on) = (n.ifaces[i].access, n.is_switchport(i) && n.ifaces[i].mode != Mode::Trunk);
+            if on && !n.vlans.contains_key(&v) {
+                notes.push(format!("VLAN {v} was added, because {} belongs to it", n.ifaces[i].name));
+                n.vlans.insert(v, vlan_name(v));
+            }
+        }
+    }
+    if to.written() {
+        let (text, more) = crate::export::write(&n, true);
+        notes.extend(more);
+        n.text.clear();
+        dialect::settle(&mut n, text);
+    } else if to == Vendor::Aruba {
+        notes.extend(crate::export::write(&n, true).1);
+    }
     n.forget();
     (n, notes)
 }
@@ -122,7 +149,7 @@ fn port(n: &mut Device, i: usize, from: Vendor, notes: &mut Vec<String>) {
         // Close relatives: only what a port does when nobody has said anything is different.
         match to {
             Vendor::Cisco if untouched => f.mode = Mode::Auto,
-            Vendor::Arista => {
+            _ if to == Vendor::Arista || to == Vendor::Aruba || to.written() => {
                 if f.mode == Mode::Desirable {
                     notes.push(format!("{}: {} does not negotiate trunks (DTP), the port is a fixed trunk now", f.name, to.language()));
                 }
@@ -136,7 +163,7 @@ fn port(n: &mut Device, i: usize, from: Vendor, notes: &mut Vec<String>) {
         return;
     }
     if from.family() == Vendor::Cisco {
-        if untouched && from == Vendor::Arista && to == Vendor::Huawei {
+        if untouched && from != Vendor::Cisco && to == Vendor::Huawei {
             return hybrid(f);
         }
         match f.mode {
@@ -188,7 +215,8 @@ fn port_names(d: &Device, to: Vendor) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for (i, f) in d.ifaces[..d.ports].iter().enumerate() {
         // Arista simply counts: Ethernet1, Ethernet2, ...
-        let mut name = if to == Vendor::Arista || d.vendor == Vendor::Arista { d.kind.port_name(to, i) } else { port_name(&f.name, d.kind, d.vendor, to) };
+        let counts = |v: Vendor| v.written() || matches!(v, Vendor::Arista | Vendor::Aruba);
+        let mut name = if counts(to) || counts(d.vendor) { d.kind.port_name(to, i) } else { port_name(&f.name, d.kind, d.vendor, to) };
         let mut k = i;
         while out.contains(&name) {
             name = d.kind.port_name(to, k);
@@ -248,6 +276,9 @@ pub struct Converted {
 
 /// Guesses whose configuration this is.
 pub fn detect(text: &str) -> Vendor {
+    if let Some(v) = own_shape(text) {
+        return v;
+    }
     let has = |w: &[&str]| text.lines().filter(|l| w.iter().any(|w| l.trim_start().starts_with(w))).count();
     let huawei = has(&["sysname ", "#", "undo ", "stp ", "ospf ", "port link-type", "ip route-static", "vlan batch", "interface Vlanif", "display "]);
     let cisco = has(&["hostname ", "!", "no ", "switchport", "spanning-tree ", "router ", "ip route ", "interface Vlan", "service ", "show "]) - has(&["interface Vlanif"]);
@@ -266,7 +297,33 @@ pub fn detect(text: &str) -> Vendor {
     if arista { Vendor::Arista } else { Vendor::Cisco }
 }
 
+/// Vendors whose lines look like nobody else's.
+pub(crate) fn own_shape(text: &str) -> Option<Vendor> {
+    let line = |w: &[&str]| text.lines().any(|l| w.iter().any(|w| l.trim_start().starts_with(w)));
+    if text.contains("RouterOS") || line(&["/interface", "/ip address", "/ip/address", "/system identity"]) {
+        Some(Vendor::Mikrotik)
+    } else if line(&["set / ", "network-instance ", "admin-state "]) {
+        Some(Vendor::Nokia)
+    } else if line(&["set system host-name", "set version ", "set interfaces ", "set vlans ", "routing-options {", "host-name "]) || line(&["interfaces {"]) {
+        Some(Vendor::Juniper)
+    } else if text.contains("AOS-CX") || line(&["interface 1/1/", "vlan trunk allowed", "vlan access "]) {
+        Some(Vendor::Aruba)
+    } else {
+        None
+    }
+}
+
 fn detect_kind(text: &str) -> Kind {
+    if let Some(v) = own_shape(text) {
+        let has = |w: &[&str]| text.lines().any(|l| w.iter().any(|w| l.contains(w)));
+        return match v {
+            Vendor::Mikrotik if !has(&["bridge port", "bridge vlan"]) => Kind::Router,
+            Vendor::Juniper if !has(&["ethernet-switching", "irb"]) => Kind::Router,
+            Vendor::Nokia if !has(&["bridged", "mac-vrf"]) => Kind::Router,
+            Vendor::Aruba if !has(&["vlan "]) => Kind::Router,
+            _ => Kind::L3Switch,
+        };
+    }
     let has = |w: &[&str]| text.lines().any(|l| w.iter().any(|w| l.trim_start().starts_with(w)));
     if !has(&["switchport", "port link-type", "port hybrid", "port default", "port trunk", "port access", "port link-mode", "vlan ", "undo portswitch", "no switchport"]) {
         Kind::Router
@@ -278,9 +335,9 @@ fn detect_kind(text: &str) -> Kind {
 }
 
 /// Converts configuration text, also from a device whose ports netzy has never seen.
-pub fn convert_text(text: &str, from: Option<Vendor>, to: Target, kind: Option<Kind>, real: &[String]) -> Result<Converted, String> {
+pub fn convert_text(text: &str, from: Option<Vendor>, to: Vendor, kind: Option<Kind>, real: &[String]) -> Result<Converted, String> {
     let from = from.unwrap_or_else(|| detect(text));
-    if to == Target::Live(from) {
+    if to == from {
         return Err(format!("the text is already in the language of {}", to.language()));
     }
     let kind = kind.unwrap_or_else(|| detect_kind(text));
@@ -288,12 +345,15 @@ pub fn convert_text(text: &str, from: Option<Vendor>, to: Target, kind: Option<K
         return Err("a computer has no vendor configuration".into());
     }
     let mut names: Vec<String> = vec![];
-    for l in text.lines() {
+    if from.written() {
+        names = crate::console::mentioned(from, kind, text);
+    }
+    for l in text.lines().filter(|_| !from.written()) {
         let Some(n) = l.trim_end().strip_prefix("interface ") else { continue };
         let n = n.replace(' ', "");
         let n = n.split('.').next().unwrap_or("");
         let low = n.to_lowercase();
-        let port = n.contains(|c: char| c.is_ascii_digit()) && n.starts_with(|c: char| c.is_ascii_alphabetic()) && !["vlan", "loopback", "null", "tunnel", "port-channel", "eth-trunk", "meth", "bvi", "dialer", "virtual-template"].iter().any(|w| low.starts_with(w));
+        let port = n.contains(|c: char| c.is_ascii_digit()) && (n.starts_with(|c: char| c.is_ascii_alphabetic()) || from == Vendor::Aruba) && !["vlan", "loopback", "null", "tunnel", "port-channel", "eth-trunk", "meth", "bvi", "dialer", "virtual-template"].iter().any(|w| low.starts_with(w));
         if port && !names.iter().any(|x| x.eq_ignore_ascii_case(n)) {
             names.push(n.into());
         }
@@ -307,19 +367,16 @@ pub fn convert_text(text: &str, from: Option<Vendor>, to: Target, kind: Option<K
     lab.devices[d].names = names;
     lab.devices[d].factory();
     let problems = lab.load_config(d, text, true);
-    let to = match to {
-        Target::Live(v) if real.is_empty() => v,
-        _ => {
-            let dev = &lab.devices[d];
-            let (config, notes) = crate::export::export(dev, to, real);
-            let ports = dev.ifaces[..dev.ports].iter().enumerate().map(|(i, f)| (f.name.clone(), real.get(i).cloned().unwrap_or(to.port(kind, i)))).collect();
-            return Ok(Converted { kind, config, problems, notes, ports });
-        }
-    };
+    if !real.is_empty() {
+        let dev = &lab.devices[d];
+        let (config, notes) = crate::export::export(dev, to, real);
+        let ports = dev.ifaces[..dev.ports].iter().enumerate().map(|(i, f)| (f.name.clone(), real.get(i).cloned().unwrap_or(kind.port_name(to, i)))).collect();
+        return Ok(Converted { kind, config, problems, notes, ports });
+    }
     let (new, notes) = convert(&lab.devices[d], to);
-    let ports = lab.devices[d].ifaces.iter().zip(&new.ifaces).map(|(a, b)| (a.name.clone(), b.name.clone())).filter(|(a, b)| a != b).collect();
+    let ports = lab.devices[d].ifaces[..lab.devices[d].ports].iter().zip(&new.ifaces).map(|(a, b)| (a.name.clone(), b.name.clone())).filter(|(a, b)| a != b).collect();
     // Every port of the text appears, also an empty one that has to be switched on.
-    let config = dialect::config(&new, true);
+    let config = crate::export::loading(to, dialect::config(&new, true));
     Ok(Converted { kind, config, problems, notes, ports })
 }
 
@@ -339,7 +396,9 @@ impl Lab {
             dialect::config(&convert(&x.devices[0], to).0, true)
         });
         let (mut new, notes) = convert(old, to);
-        new.startup = startup;
+        if to != Vendor::Mikrotik {
+            new.startup = startup;
+        }
         self.devices[d] = new;
         notes
     }

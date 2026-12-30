@@ -1,7 +1,6 @@
 //! The command line `netzy` / `nz`.
 use crate::api::{commands, Engine, TEMPLATES};
 use crate::console::{self, name_of, Ask, Talk, Wire};
-use crate::export::Target;
 use crate::edit::{self, Assist, Key, Line};
 use crate::host::ms;
 use crate::{convert, recipe};
@@ -67,7 +66,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("new", "[TEMPLATE]", "start a lab in this folder, empty or from a template"),
     ("templates", "", "ready-made labs"),
     ("show", "[DEVICE]", "devices, addresses and cables; or everything about one device"),
-    ("add", "KIND NAME... [--vendor V]", "add devices: router, switch, l3switch or host; cisco, huawei, arista or hp"),
+    ("add", "KIND NAME... [--vendor V]", "add devices: router, switch, l3switch or host; cisco, huawei, juniper, nokia ..."),
     ("vendor", "DEVICE VENDOR", "exchange a device for one of another vendor, with its configuration"),
     ("convert", "FILE [--to V]", "translate a configuration to another vendor (- reads standard input)"),
     ("remove", "NAME...", "remove devices"),
@@ -81,7 +80,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("traceroute", "FROM TO", "the routers on the way"),
     ("trace", "FROM TO [--cold] [--all]", "follow one packet through every device; --cold: before anybody has learned an address"),
     ("config", "DEVICE [--to V]", "print the configuration, also in the language of another vendor"),
-    ("vendors", "", "whose devices can be simulated, and whose configurations can be written"),
+    ("vendors", "", "whose devices there are"),
     ("load", "DEVICE FILE [--replace]", "type a configuration file into a device (- reads standard input)"),
     ("export", "[FOLDER]", "write the configuration of every device to a file"),
     ("commands", "KIND [--vendor V]", "device commands this version knows"),
@@ -264,7 +263,7 @@ impl App<'_> {
     }
 
     /// The text for a device: a template, a file with values, or a configuration of any vendor.
-    fn wanted(&mut self, what: &str, a: &Args, to: Target, ports: &[String]) -> Result<(String, Vec<String>), String> {
+    fn wanted(&mut self, what: &str, a: &Args, to: Vendor, ports: &[String]) -> Result<(String, Vec<String>), String> {
         let values = Value::Object(a.set.iter().map(|(k, v)| (k.clone(), json!(v))).collect());
         if recipe::RECIPES.iter().any(|r| r.name == what) {
             let f = recipe::fill(what, &values, to, ports, None)?;
@@ -287,7 +286,7 @@ impl App<'_> {
     }
 
     /// Enters a real device and does something there.
-    fn sit<T>(&mut self, wire: &mut dyn Wire, to: Target, act: impl FnOnce(&mut Talk) -> Result<T, String>) -> Result<T, String> {
+    fn sit<T>(&mut self, wire: &mut dyn Wire, to: Vendor, act: impl FnOnce(&mut Talk) -> Result<T, String>) -> Result<T, String> {
         let h = &mut *self.h;
         let mut ask = |x: Ask| {
             h.error(match x {
@@ -314,7 +313,7 @@ impl App<'_> {
     }
 
     fn push(&mut self, port: &str, what: &str, a: &Args) -> Out {
-        let to = Target::parse(a.vendor.as_deref().ok_or("whose device is it? --vendor cisco, huawei, juniper ...")?)?;
+        let to = Vendor::read(a.vendor.as_deref().ok_or("whose device is it? --vendor cisco, huawei, juniper ...")?)?;
         // A mistake in the values shows before the cable is touched.
         self.wanted(what, a, to, &[])?;
         let mut wire = self.h.wire(port, a.baud)?;
@@ -366,7 +365,7 @@ impl App<'_> {
             self.say(&format!("{} commands sent, {} refused, {} lines came, {} went", r.sent, r.refused.len(), came.len(), gone.len()));
         }
         let mut kept = false;
-        if !r.dropped && to != Target::Mikrotik {
+        if !r.dropped && to != Vendor::Mikrotik {
             if let Some(m) = r.back_in {
                 self.h.error(&format!("the device takes this back by itself in {m} minutes unless it is kept"));
             }
@@ -420,9 +419,9 @@ impl App<'_> {
                         .as_array()
                         .into_iter()
                         .flatten()
-                        .map(|v| vec![v["name"].as_str().unwrap_or("").into(), v["language"].as_str().unwrap_or("").into(), if v["simulated"] == true { "simulated and written" } else { "written" }.into()])
+                        .map(|v| vec![v["name"].as_str().unwrap_or("").into(), v["language"].as_str().unwrap_or("").into()])
                         .collect();
-                    self.table(&["NAME", "LANGUAGE", "HERE"], &rows);
+                    self.table(&["NAME", "LANGUAGE"], &rows);
                 }
             }
             ("recipes", _) => {
@@ -439,7 +438,7 @@ impl App<'_> {
                 }
             }
             ("recipe", [name]) => {
-                let to = Target::parse(a.to.as_deref().or(a.vendor.as_deref()).unwrap_or("cisco"))?;
+                let to = Vendor::read(a.to.as_deref().or(a.vendor.as_deref()).unwrap_or("cisco"))?;
                 let (text, notes) = self.wanted(name, a, to, &[])?;
                 result = json!({"config": text, "notes": notes});
                 if !a.json {
@@ -469,7 +468,7 @@ impl App<'_> {
                 self.say("");
             }
             ("backup", [port, rest @ ..]) if rest.len() < 2 => {
-                let to = Target::parse(a.vendor.as_deref().ok_or("whose device is it? --vendor cisco, huawei, juniper ...")?)?;
+                let to = Vendor::read(a.vendor.as_deref().ok_or("whose device is it? --vendor cisco, huawei, juniper ...")?)?;
                 let mut wire = self.h.wire(port, a.baud)?;
                 let (config, host) = self.sit(&mut *wire, to, |t| Ok((t.backup()?, name_of(t.prompt()))))?;
                 let file = rest.first().map(|f| f.to_string()).unwrap_or_else(|| self.free(&host));

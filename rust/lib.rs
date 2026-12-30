@@ -14,6 +14,7 @@
 //! The state is in [`Lab`], without anything vendor specific; the modules `ios` and `vrp` are the Cisco and Huawei dialects on top of it.
 
 mod api;
+mod aruba;
 mod convert;
 mod dialect;
 pub mod cli;
@@ -25,13 +26,17 @@ mod host;
 pub mod ios;
 pub mod model;
 pub mod net;
+mod ros;
 mod show;
+mod tree;
+mod tree_show;
 pub mod proto;
 pub mod recipe;
 mod proto_cli;
 pub mod sim;
 pub mod update;
 pub mod vrp;
+mod wish;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desk;

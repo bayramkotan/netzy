@@ -44,6 +44,10 @@ impl Kind {
         match self {
             Kind::Host => format!("eth{i}"),
             _ if vendor == Vendor::Arista => format!("Ethernet{}", i + 1),
+            _ if vendor == Vendor::Aruba => format!("1/1/{}", i + 1),
+            _ if vendor == Vendor::Juniper => format!("ge-0/0/{i}"),
+            _ if vendor == Vendor::Mikrotik => format!("ether{}", i + 1),
+            _ if vendor == Vendor::Nokia => format!("ethernet-1/{}", i + 1),
             Kind::Switch if vendor == Vendor::Comware => format!("GigabitEthernet1/0/{}", i + 1),
             Kind::Router if vendor == Vendor::Huawei => format!("GigabitEthernet0/0/{i}"),
             Kind::Switch | Kind::L3Switch if vendor == Vendor::Huawei => format!("GigabitEthernet0/0/{}", i + 1),
@@ -63,13 +67,27 @@ pub enum Vendor {
     Arista,
     /// HPE and H3C: close to Huawei VRP.
     Comware,
+    /// Aruba AOS-CX: close to Cisco IOS.
+    Aruba,
+    Juniper,
+    Mikrotik,
+    /// Nokia SR Linux.
+    Nokia,
 }
 
 impl Vendor {
-    pub const ALL: [Vendor; 4] = [Vendor::Cisco, Vendor::Huawei, Vendor::Arista, Vendor::Comware];
+    pub const ALL: [Vendor; 8] = [Vendor::Cisco, Vendor::Huawei, Vendor::Arista, Vendor::Aruba, Vendor::Comware, Vendor::Juniper, Vendor::Mikrotik, Vendor::Nokia];
     pub fn parse(s: &str) -> Option<Vendor> {
         match s.to_lowercase().as_str() {
             "hp" | "hpe" | "h3c" => Some(Vendor::Comware),
+            // The systems by their names.
+            "ios" | "ios-xe" => Some(Vendor::Cisco),
+            "vrp" => Some(Vendor::Huawei),
+            "eos" => Some(Vendor::Arista),
+            "aos-cx" | "aoscx" => Some(Vendor::Aruba),
+            "junos" => Some(Vendor::Juniper),
+            "routeros" => Some(Vendor::Mikrotik),
+            "srlinux" | "sr-linux" => Some(Vendor::Nokia),
             s => Vendor::ALL.into_iter().find(|v| v.name() == s),
         }
     }
@@ -77,12 +95,19 @@ impl Vendor {
     pub fn names() -> String {
         Vendor::ALL.map(Vendor::name).join(", ")
     }
-    /// The language this one descends from: Cisco or Huawei.
+    pub fn read(s: &str) -> Result<Vendor, String> {
+        Vendor::parse(s).ok_or_else(|| format!("unknown vendor {s}; there are {}", Vendor::names()))
+    }
+    /// The way of counting this one shares: Cisco or Huawei.
     pub fn family(self) -> Vendor {
         match self {
-            Vendor::Cisco | Vendor::Arista => Vendor::Cisco,
-            _ => Vendor::Huawei,
+            Vendor::Huawei | Vendor::Comware => Vendor::Huawei,
+            _ => Vendor::Cisco,
         }
+    }
+    /// The configuration itself is what the device keeps (`Device::text`), and everything else follows from it.
+    pub fn written(self) -> bool {
+        matches!(self, Vendor::Juniper | Vendor::Mikrotik | Vendor::Nokia)
     }
     pub fn name(self) -> &'static str {
         match self {
@@ -90,6 +115,10 @@ impl Vendor {
             Vendor::Huawei => "huawei",
             Vendor::Arista => "arista",
             Vendor::Comware => "comware",
+            Vendor::Aruba => "aruba",
+            Vendor::Juniper => "juniper",
+            Vendor::Mikrotik => "mikrotik",
+            Vendor::Nokia => "nokia",
         }
     }
     pub fn language(self) -> &'static str {
@@ -98,28 +127,48 @@ impl Vendor {
             Vendor::Huawei => "Huawei VRP",
             Vendor::Arista => "Arista EOS",
             Vendor::Comware => "HPE Comware",
+            Vendor::Aruba => "Aruba AOS-CX",
+            Vendor::Juniper => "Juniper Junos",
+            Vendor::Mikrotik => "MikroTik RouterOS 7",
+            Vendor::Nokia => "Nokia SR Linux",
         }
     }
     /// How much a static route is trusted when nothing is said about it.
     pub fn static_distance(self) -> u8 {
-        match self.family() {
-            Vendor::Cisco => 1,
-            _ => 60,
+        match self {
+            Vendor::Huawei | Vendor::Comware => 60,
+            Vendor::Juniper | Vendor::Nokia => 5,
+            _ => 1,
         }
     }
     pub fn vlan_iface(self, vlan: u16) -> String {
         let word = match self {
             Vendor::Huawei => "Vlanif",
             Vendor::Comware => "Vlan-interface",
+            Vendor::Aruba | Vendor::Mikrotik => "vlan",
+            Vendor::Juniper => "irb.",
+            Vendor::Nokia => "irb0.",
             _ => "Vlan",
         };
         format!("{word}{vlan}")
     }
     pub fn null(self) -> &'static str {
-        if self.family() == Vendor::Cisco { "Null0" } else { "NULL0" }
+        match self {
+            Vendor::Huawei | Vendor::Comware => "NULL0",
+            Vendor::Aruba => "nullroute",
+            Vendor::Juniper => "discard",
+            Vendor::Mikrotik | Vendor::Nokia => "blackhole",
+            _ => "Null0",
+        }
     }
     pub fn loopback(self) -> &'static str {
-        if self.family() == Vendor::Cisco { "Loopback" } else { "LoopBack" }
+        match self {
+            Vendor::Huawei | Vendor::Comware => "LoopBack",
+            Vendor::Aruba | Vendor::Mikrotik => "loopback",
+            Vendor::Juniper => "lo0.",
+            Vendor::Nokia => "lo",
+            _ => "Loopback",
+        }
     }
 }
 
@@ -228,6 +277,12 @@ pub struct Device {
     pub banner: String,
     pub stp: crate::proto::Stp,
     pub ospf: Option<crate::proto::Ospf>,
+    /// The configuration, statement by statement, where it is what the device keeps.
+    pub text: Vec<String>,
+    /// Changes that wait for a commit.
+    pub draft: Option<Vec<String>>,
+    /// What was committed before, the newest first.
+    pub past: Vec<Vec<String>>,
     pub startup: Option<Vec<String>>,
     pub booted: u64,
     pub arp: BTreeMap<Ip, Learned>,
@@ -271,6 +326,9 @@ impl Device {
             banner: String::new(),
             stp: crate::proto::Stp::new(vendor),
             ospf: None,
+            text: vec![],
+            draft: None,
+            past: vec![],
             startup: None,
             booted: 0,
             arp: BTreeMap::new(),
@@ -283,6 +341,13 @@ impl Device {
 
     /// Back to an empty configuration. Cables stay in.
     pub fn factory(&mut self) {
+        if self.vendor.written() && self.kind != Kind::Host {
+            self.draft = None;
+            self.past.clear();
+            let text = self.first_text();
+            crate::dialect::settle(self, text);
+            return self.forget();
+        }
         let peers: Vec<_> = self.ifaces.iter().map(|i| i.peer).collect();
         self.ifaces.clear();
         self.hostname = self.name.clone();
@@ -304,7 +369,7 @@ impl Device {
         self.routes.clear();
         self.gateway = None;
         // A Huawei layer 3 switch routes from the start.
-        self.ip_routing = self.kind == Kind::Router || self.kind == Kind::L3Switch && self.vendor.family() == Vendor::Huawei;
+        self.ip_routing = self.kind == Kind::Router || self.kind == Kind::L3Switch && !matches!(self.vendor, Vendor::Cisco | Vendor::Arista);
         self.domain_lookup = true;
         self.banner.clear();
         self.stp = crate::proto::Stp::new(self.vendor);
@@ -320,8 +385,8 @@ impl Device {
                 f.shutdown = self.kind == Kind::Router;
                 f.mode = if switch { Mode::Auto } else { Mode::Routed };
             }
-            Vendor::Arista | Vendor::Comware => {
-                f.negotiate = self.vendor == Vendor::Arista;
+            Vendor::Arista | Vendor::Comware | Vendor::Aruba => {
+                f.negotiate = self.vendor != Vendor::Comware;
                 f.mode = if switch { Mode::Access } else { Mode::Routed };
             }
             Vendor::Huawei => {
@@ -330,6 +395,8 @@ impl Device {
                 f.allowed = Vlans::none();
                 f.untagged.set(1, true);
             }
+            // Nothing until the configuration says so.
+            _ => f.shutdown = self.vendor == Vendor::Nokia,
         }
     }
 
@@ -381,6 +448,73 @@ impl Device {
         }
     }
 
+    /// The ports without any configuration, for devices whose text decides everything.
+    pub fn bare(&self) -> Device {
+        let mut n = self.clone();
+        n.ifaces.clear();
+        for i in 0..self.ports {
+            let usual = self.names.get(i).cloned().unwrap_or_else(|| self.kind.port_name(self.vendor, i));
+            let mut f = self.blank(usual, PortKind::Physical);
+            f.mac = Mac(f.mac.0 + 1 + i as u64);
+            self.port_default(&mut f);
+            if let Some(old) = self.ifaces.get(i) {
+                f.peer = old.peer;
+                f.count = old.count.clone();
+            }
+            n.ifaces.push(f);
+        }
+        n.hostname = self.name.clone();
+        n.vlans.clear();
+        if self.kind.switches() {
+            n.vlans.insert(1, "default".into());
+        }
+        n.routes.clear();
+        n.gateway = None;
+        n.ip_routing = self.kind != Kind::Switch;
+        n.banner.clear();
+        n.stp = crate::proto::Stp::new(self.vendor);
+        n.stp.off = Vlans::all();
+        n.ospf = None;
+        n
+    }
+
+    /// What a device of these vendors says when it is new.
+    fn first_text(&self) -> Vec<String> {
+        let port = |i: usize| self.names.get(i).cloned().unwrap_or_else(|| self.kind.port_name(self.vendor, i));
+        let ports = (0..self.ports).map(port);
+        let switch = self.kind.switches();
+        match self.vendor {
+            Vendor::Juniper => {
+                let mut t = vec![format!("set system host-name {}", self.name)];
+                if switch {
+                    t.extend(ports.map(|p| format!("set interfaces {p} unit 0 family ethernet-switching")));
+                    t.push("set protocols rstp interface all".into());
+                }
+                t
+            }
+            Vendor::Mikrotik => {
+                let mut t = vec![format!("/system identity set name={}", self.name)];
+                if switch {
+                    t.push("/interface bridge add name=bridge1".into());
+                    t.extend(ports.map(|p| format!("/interface bridge port add bridge=bridge1 interface={p}")));
+                }
+                t
+            }
+            _ => {
+                // A new SR Linux device is empty. As a switch it starts here with all ports in one network, so that it is one.
+                let mut t = vec![format!("set / system name host-name {}", self.name)];
+                if switch {
+                    for p in ports.collect::<Vec<_>>() {
+                        t.extend([format!("set / interface {p} admin-state enable"), format!("set / interface {p} subinterface 0 type bridged"), format!("set / network-instance vlan1 interface {p}.0")]);
+                    }
+                    t.push("set / network-instance vlan1 type mac-vrf".into());
+                }
+                t.push("set / network-instance default type default".into());
+                t
+            }
+        }
+    }
+
     pub fn iface(&self, name: &str) -> Option<usize> {
         self.ifaces.iter().position(|i| i.name.eq_ignore_ascii_case(name))
     }
@@ -390,6 +524,8 @@ impl Device {
         let mut t: Vec<String> = vec![];
         for f in self.ifaces.iter().filter(|f| f.kind == PortKind::Physical) {
             let w = f.name.trim_end_matches(|c: char| !c.is_ascii_alphabetic());
+            // Aruba's ports are only numbers.
+            let w = if w.is_empty() { "1/1/1" } else { w };
             if !t.iter().any(|x| x == w) {
                 t.push(w.into());
             }
@@ -407,6 +543,14 @@ impl Device {
     /// Full name for what a person typed: `g0/1`, `Gi0/1`, `gigabitethernet 0/1.10`, `vlan10`, `lo0`.
     pub fn iface_name(&self, s: &str) -> Option<String> {
         let s = s.replace(' ', "");
+        if self.vendor.written() || self.vendor == Vendor::Aruba && s.starts_with(|c: char| c.is_ascii_digit()) {
+            let known = |n: &str| self.iface(n).map(|i| self.ifaces[i].name.clone());
+            // ge-0/0/0.0 is the port itself here.
+            return known(&s).or_else(|| known(s.strip_suffix(".0")?)).or_else(|| {
+                let (p, n) = s.split_once('.')?;
+                (self.vendor == Vendor::Aruba && self.kind == Kind::Router && n.parse::<u32>().is_ok_and(|n| n > 0)).then(|| known(p).map(|p| format!("{p}.{n}")))?
+            });
+        }
         let cut = s.find(|c: char| c.is_ascii_digit())?;
         let (mut word, num) = (s[..cut].to_lowercase(), &s[cut..]);
         if word == "ge" {
@@ -440,7 +584,7 @@ impl Device {
 
     /// Short name as shown in tables: `Gi0/1`, `Vl10`, `Lo0`.
     pub fn short(name: &str) -> String {
-        for (l, s) in [("GigabitEthernet", "Gi"), ("Ten-GigabitEthernet", "XGE"), ("Ethernet", "Et"), ("Vlan-interface", "Vlan-int"), ("Vlanif", "Vlanif"), ("Vlan", "Vl"), ("Loopback", "Lo"), ("LoopBack", "Lo")] {
+        for (l, s) in [("GigabitEthernet", "Gi"), ("ethernet-", "e"), ("Ten-GigabitEthernet", "XGE"), ("Ethernet", "Et"), ("Vlan-interface", "Vlan-int"), ("Vlanif", "Vlanif"), ("Vlan", "Vl"), ("Loopback", "Lo"), ("LoopBack", "Lo")] {
             if let Some(r) = name.strip_prefix(l) {
                 return format!("{s}{r}");
             }
@@ -453,7 +597,7 @@ impl Device {
         if let Some(i) = self.iface(full) {
             return i;
         }
-        let kind = if full.starts_with("Vlan") {
+        let kind = if full.to_lowercase().starts_with("vlan") {
             PortKind::Svi(full.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(1))
         } else if full.to_lowercase().starts_with("loopback") {
             PortKind::Loopback
@@ -625,7 +769,15 @@ impl Lab {
         if d.hostname == d.name {
             d.hostname = name.into();
         }
-        d.name = name.into();
+        let old = std::mem::replace(&mut d.name, name.into());
+        if d.vendor.written() && d.kind != Kind::Host {
+            let new = d.first_text().swap_remove(0);
+            for t in d.text.iter_mut().chain(d.draft.iter_mut().flatten()) {
+                if t.split_once(&old).is_some_and(|(a, b)| new.starts_with(a) && b.trim_matches('"').is_empty() && a.contains("name")) {
+                    *t = new.clone();
+                }
+            }
+        }
         Ok(())
     }
 
@@ -816,7 +968,7 @@ impl Lab {
     fn static_hop(&self, d: usize, r: &Static, have: &[Route]) -> Option<Option<(usize, Option<Ip>)>> {
         let dev = &self.devices[d];
         if let Some(name) = &r.out {
-            if name.eq_ignore_ascii_case("null0") {
+            if name.eq_ignore_ascii_case("null0") || name == dev.vendor.null() {
                 return Some(None);
             }
             let i = dev.iface(name)?;

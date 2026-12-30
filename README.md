@@ -72,12 +72,9 @@ set interfaces ge-0/0/0 unit 0 family inet address 10.7.0.1/24
 
 `nz recipes` lists them: floor switch, core switch, office router, two internet lines, router on a stick, OSPF router, OSPF with internet, OSPF switch. Your own file works too, with `{{name}}` or `{{name=example}}` where a value belongs.
 
-| | devices are simulated | configurations are written |
-|---|---|---|
-| Cisco IOS, Huawei VRP, Arista EOS, HPE Comware (H3C) | yes | yes |
-| Aruba AOS-CX, Juniper Junos, MikroTik RouterOS 7, Nokia SR Linux | no | yes |
+The eight: Cisco IOS, Huawei VRP, Juniper Junos, Nokia SR Linux, Arista EOS, Aruba AOS-CX, HPE Comware (H3C) and MikroTik RouterOS 7. All of them can stand in a lab as well.
 
-`nz convert FILE --to V` and `nz config DEVICE --to V` write all eight as well. What does not carry over is said in a note.
+`nz convert FILE --to V` and `nz config DEVICE --to V` read and write all eight. What does not carry over is said in a note.
 
 ## A real device
 
@@ -92,6 +89,8 @@ nz push COM3 access-switch --vendor cisco --set hostname=SW7
 
 `push` keeps a backup first, takes the names of the ports from the device itself, shows the lines that are not on it yet, and asks. Then it types them, reads the device again and shows what came and what went, with every command the device refused. Nothing survives a restart until you say so; Junos and SR Linux take all or nothing and go back by themselves after ten minutes unless you keep it. MikroTik keeps every change at once.
 
+On a device that is not empty, `push` for Junos, SR Linux and RouterOS also takes away what stands in the way of the new text, such as an old address or VLAN of the same port, and changes what is there already instead of adding it twice.
+
 This part was tested against the simulated devices on a serial line, not yet against hardware of every vendor. Read what it is about to type.
 
 ## What is simulated
@@ -100,11 +99,13 @@ This part was tested against the simulated devices on a serial line, not yet aga
 |---|---|
 | Devices | router, layer 2 switch, layer 3 switch, computer |
 | Ethernet | MAC learning and ageing, flooding, VLANs, access and trunk ports, native and allowed VLANs, trunk negotiation |
-| Spanning tree | on from the start; a tree per VLAN on Cisco (PVST+, Rapid PVST+), one for all on Huawei, Arista and HPE (MSTP, RSTP), and all of them in one network. Priorities, `root primary`, costs, port priorities, edge ports |
+| Spanning tree | on from the start; a tree per VLAN on Cisco (PVST+, Rapid PVST+), one for all on the others (MSTP, RSTP), and all of them in one network. SR Linux has none, as on the device. Priorities, `root primary`, costs, port priorities, edge ports |
 | OSPF | areas and border routers, router IDs, costs, passive interfaces, designated routers, default route, redistribution; all vendors as neighbours. A missing neighbour is explained: `no neighbour R2: area 0 here, area 1 there` |
 | IPv4 | ARP and proxy ARP, longest match, static, default and floating static routes, subinterfaces (802.1Q), VLAN interfaces, loopbacks, secondary addresses, TTL |
 | ICMP | ping, traceroute, unreachable, time exceeded |
-| Command language | Cisco IOS: about 185 commands with abbreviations, `?`, Tab, `do`, `no`, `interface range`, output filters (`\| include`) and the messages of the device. `nz commands router` lists them. Huawei VRP: about 170 commands with views, `display`, `undo`, `display this` and hybrid ports; `nz add router R1 --vendor huawei`, `nz commands router --vendor huawei`. Arista EOS (about 185) and HPE Comware (about 170) have their own forms: `ip address 10.0.0.1/24`, `port access vlan 10`; their tables look like those of Cisco and Huawei |
+| Command language | Cisco IOS: about 185 commands with abbreviations, `?`, Tab, `do`, `no`, `interface range`, output filters (`\| include`) and the messages of the device. `nz commands router` lists them, `--vendor` those of the others. Huawei VRP: about 170 commands with views, `display`, `undo`, `display this` and hybrid ports; `nz add router R1 --vendor huawei`, `nz commands router --vendor huawei`. Arista EOS (about 185) and HPE Comware (about 170) have their own forms: `ip address 10.0.0.1/24`, `port access vlan 10`; their tables look like those of Cisco and Huawei. Aruba AOS-CX (about 140) has its own commands and tables |
+| A draft first | Juniper Junos and Nokia SR Linux change a draft: `set`, `delete`, `edit`, `show \| compare`, `commit check`, `commit confirmed`, `rollback 1`; `enter candidate`, `diff`, `commit now`, `save startup`. A mistake stops the commit and says where it is. Configurations are read as `set` lines or as blocks |
+| Menus | MikroTik RouterOS 7: `/ip address add`, `set [find interface=ether1]`, `remove`, `print`, `/export`. Bridges with VLAN filtering, VLAN interfaces, routes, OSPF; every change works at once and is kept |
 | Between vendors | `nz convert FILE` translates a configuration and lists every line it could not carry over. `nz vendor R1 huawei` exchanges a device in the lab; cables and configuration stay |
 
 A command that exists on real devices but not here says so (`% netzy does not simulate this command yet.`) instead of pretending. Spanning tree and OSPF are always in the state they settle in: their own messages are not sent as packets, and convergence takes no time. A loop of switches without spanning tree ends as a reported broadcast storm. BGP, IS-IS, IPv6 and real devices over SSH are planned on the same engine.
@@ -156,6 +157,7 @@ Every operation is a JSON request, `{"op": "ping", "from": "PC1", "to": "PC2"}`,
 | `exec` `prompt` `help` `complete` `commands` | a device terminal: output, prompt, kind of error, log messages; several sessions per device |
 | `config` `configure` `convert` `compare` | read, write, translate and compare configurations |
 | `vendors` `recipes` `recipe` `fill` | templates with values |
+| `wish` | what a click asks for, written in Cisco's words, as the commands of a Juniper, Nokia, Aruba or MikroTik device |
 | `ping` `traceroute` `events` `advance` | send packets and receive every step with time, device, port and frame, ready to animate |
 
 The state of a lab contains nothing vendor specific. Command languages sit on top of it.

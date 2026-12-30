@@ -1,7 +1,6 @@
 //! Talks to a real device over its console: looks who is there, keeps a backup, loads a configuration, compares afterwards.
 //! Knows nothing about cables; a [`Wire`] carries the characters.
-use crate::export::Target;
-use crate::model::Vendor;
+use crate::model::{Kind, Vendor};
 use std::time::{Duration, Instant};
 
 pub trait Wire: Send {
@@ -24,7 +23,7 @@ pub struct Talk<'a> {
     /// Everything that comes from the device, as it comes.
     seen: &'a mut dyn FnMut(&[u8]),
     ask: &'a mut dyn FnMut(Ask) -> Option<String>,
-    to: Target,
+    to: Vendor,
     prompt: String,
     /// How long the line has to be silent before an answer counts as complete.
     pub quiet: Duration,
@@ -49,17 +48,17 @@ struct Speech {
     leave: &'static str,
 }
 
-fn speech(t: Target) -> Speech {
+fn speech(t: Vendor) -> Speech {
     let s = |page, all, enter, leave| Speech { all, page, enter, leave };
     match t {
-        Target::Live(Vendor::Cisco) => s("terminal length 0", "show running-config", "configure terminal", "end"),
-        Target::Live(Vendor::Arista) => s("terminal length 0", "show running-config", "configure terminal", "end"),
-        Target::Live(Vendor::Huawei) => s("screen-length 0 temporary", "display current-configuration", "system-view", "return"),
-        Target::Live(Vendor::Comware) => s("screen-length disable", "display current-configuration", "system-view", "return"),
-        Target::Aruba => s("no page", "show running-config", "configure terminal", "end"),
-        Target::Mikrotik => s("", "/export", "", ""),
-        Target::Juniper => s("set cli screen-length 0", "show configuration | display set | no-more", "configure", "exit"),
-        Target::Nokia => s("environment cli-engine type basic", "info flat from running", "enter candidate", "quit"),
+        Vendor::Cisco => s("terminal length 0", "show running-config", "configure terminal", "end"),
+        Vendor::Arista => s("terminal length 0", "show running-config", "configure terminal", "end"),
+        Vendor::Huawei => s("screen-length 0 temporary", "display current-configuration", "system-view", "return"),
+        Vendor::Comware => s("screen-length disable", "display current-configuration", "system-view", "return"),
+        Vendor::Aruba => s("no page", "show running-config", "configure terminal", "end"),
+        Vendor::Mikrotik => s("", "/export", "", ""),
+        Vendor::Juniper => s("set cli screen-length 0", "show configuration | display set | no-more", "configure", "exit"),
+        Vendor::Nokia => s("environment cli-engine type basic", "info flat from running", "enter candidate", "quit"),
     }
 }
 
@@ -165,7 +164,7 @@ fn complaint(t: &str) -> Option<String> {
 }
 
 impl<'a> Talk<'a> {
-    pub fn new(wire: &'a mut dyn Wire, to: Target, seen: &'a mut dyn FnMut(&[u8]), ask: &'a mut dyn FnMut(Ask) -> Option<String>) -> Self {
+    pub fn new(wire: &'a mut dyn Wire, to: Vendor, seen: &'a mut dyn FnMut(&[u8]), ask: &'a mut dyn FnMut(Ask) -> Option<String>) -> Self {
         Talk { wire, seen, ask, to, prompt: String::new(), quiet: Duration::from_millis(350), patience: Duration::from_secs(25) }
     }
 
@@ -237,7 +236,7 @@ impl<'a> Talk<'a> {
             lines.drain(..=i);
         }
         // SR Linux writes its prompt over two lines.
-        if self.to == Target::Nokia && lines.last().is_some_and(|l| l.starts_with("--{")) {
+        if self.to == Vendor::Nokia && lines.last().is_some_and(|l| l.starts_with("--{")) {
             lines.pop();
         }
         Ok(lines.join("\n").trim_matches('\n').to_string())
@@ -261,7 +260,7 @@ impl<'a> Talk<'a> {
             let low = l.to_lowercase();
             if low.ends_with("login:") || low.ends_with("username:") || low.ends_with("user name:") || low.ends_with("user:") || low.ends_with("login name:") {
                 let mut u = (self.ask)(Ask::User).ok_or(why(given, "the device asks for a user name"))?;
-                if self.to == Target::Mikrotik && !u.contains('+') {
+                if self.to == Vendor::Mikrotik && !u.contains('+') {
                     u += "+ct1000w"; // no colours, a wide screen
                 }
                 state = Ask::Password;
@@ -277,16 +276,16 @@ impl<'a> Talk<'a> {
                 self.wire.send(b"\r")?;
             } else if is_prompt(&l) {
                 self.prompt = l.clone();
-                let config = l.contains("(config") || matches!(self.to, Target::Live(Vendor::Huawei | Vendor::Comware)) && l.starts_with('[');
+                let config = l.contains("(config") || matches!(self.to, Vendor::Huawei | Vendor::Comware) && l.starts_with('[');
                 if config {
                     self.exec(speech(self.to).leave)?;
                     break;
                 }
-                if self.to == Target::Juniper && l.ends_with('%') {
+                if self.to == Vendor::Juniper && l.ends_with('%') {
                     self.wire.send(b"cli\r")?;
                     continue;
                 }
-                if matches!(self.to, Target::Live(Vendor::Cisco | Vendor::Arista) | Target::Aruba) && l.ends_with('>') {
+                if matches!(self.to, Vendor::Cisco | Vendor::Arista | Vendor::Aruba) && l.ends_with('>') {
                     if state == Ask::Enable {
                         return Err("the device did not open its privileged mode".into());
                     }
@@ -322,13 +321,14 @@ impl<'a> Talk<'a> {
     pub fn load(&mut self, text: &str) -> Result<Loaded, String> {
         let s = speech(self.to);
         let mut out = Loaded::default();
+        let have = if self.to.written() { self.backup()? } else { String::new() };
         if !s.enter.is_empty() {
             self.exec(s.enter)?;
         }
-        let views = matches!(self.to, Target::Live(Vendor::Huawei | Vendor::Comware));
+        let views = matches!(self.to, Vendor::Huawei | Vendor::Comware);
         // The prompt that belongs to every depth of the text.
         let mut depth: Vec<(usize, String)> = vec![(0, self.prompt.clone())];
-        for unit in units(text) {
+        for unit in fit(self.to, &have, text) {
             let ind = unit.len() - unit.trim_start().len();
             if views {
                 depth.retain(|d| d.0 <= ind);
@@ -354,8 +354,12 @@ impl<'a> Talk<'a> {
             }
         }
         match self.to {
-            Target::Juniper => {
-                let ok = out.refused.is_empty() && complaint(&self.exec("commit check")?).map(|c| out.refused.push(("commit check".into(), c))).is_none();
+            Vendor::Juniper => {
+                let ok = out.refused.is_empty() && {
+                    // What is wrong stands above the line that says that something is wrong.
+                    let a = self.exec("commit check")?;
+                    complaint(&a).map(|_| out.refused.push(("commit check".into(), a.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("[edit")).collect::<Vec<_>>().join(" "))))
+                }.is_none();
                 if ok {
                     self.exec(&format!("commit confirmed {BACK}"))?;
                     out.back_in = Some(BACK);
@@ -365,7 +369,7 @@ impl<'a> Talk<'a> {
                 }
                 self.exec("exit")?;
             }
-            Target::Nokia => {
+            Vendor::Nokia => {
                 if out.refused.is_empty() {
                     let a = self.exec(&format!("commit confirmed timeout {}", BACK * 60))?;
                     match complaint(&a) {
@@ -382,7 +386,7 @@ impl<'a> Talk<'a> {
             }
             _ => {
                 // Newer Huawei devices collect the changes and want a commit.
-                if self.to == Target::Live(Vendor::Huawei) && (self.prompt.starts_with("[~") || self.prompt.starts_with("[*")) {
+                if self.to == Vendor::Huawei && (self.prompt.starts_with("[~") || self.prompt.starts_with("[*")) {
                     if let Some(c) = complaint(&self.exec("commit")?) {
                         out.refused.push(("commit".into(), c));
                     }
@@ -398,12 +402,12 @@ impl<'a> Talk<'a> {
     /// Makes what is running survive a restart.
     pub fn keep(&mut self) -> Result<(), String> {
         let cmds: &[&str] = match self.to {
-            Target::Live(Vendor::Huawei) => &["save"],
-            Target::Live(Vendor::Comware) => &["save force"],
-            Target::Live(_) | Target::Aruba => &["write memory"],
-            Target::Mikrotik => &[],
-            Target::Juniper => &["configure", "commit", "exit"],
-            Target::Nokia => &["tools system configuration confirmed-accept", "save startup"],
+            Vendor::Huawei => &["save"],
+            Vendor::Comware => &["save force"],
+            Vendor::Mikrotik => &[],
+            Vendor::Juniper => &["configure", "commit", "exit"],
+            Vendor::Nokia => &["tools system configuration confirmed-accept", "save startup"],
+            _ => &["write memory"],
         };
         for c in cmds {
             if let Some(e) = complaint(&self.exec(c)?) {
@@ -475,6 +479,9 @@ pub fn units(text: &str) -> Vec<String> {
 
 /// Every line with the lines above it that it belongs to: `interface Gi0/1 > no shutdown`.
 pub fn paths(text: &str) -> Vec<String> {
+    if crate::convert::own_shape(text) == Some(Vendor::Mikrotik) {
+        return crate::ros::entries(text);
+    }
     let mut up: Vec<(usize, String)> = vec![];
     let mut out = vec![];
     for l in text.lines() {
@@ -501,7 +508,10 @@ pub fn compare(old: &str, new: &str) -> (Vec<String>, Vec<String>) {
 }
 
 /// The ports of the device by the names it uses itself, read from its configuration. Empty when it does not list all of them.
-pub fn ports(to: Target, config: &str) -> Vec<String> {
+pub fn ports(to: Vendor, config: &str) -> Vec<String> {
+    if to.written() {
+        return mentioned(to, Kind::L3Switch, config);
+    }
     let mut out: Vec<String> = vec![];
     let mut fresh = false;
     for l in config.lines() {
@@ -517,15 +527,14 @@ pub fn ports(to: Target, config: &str) -> Vec<String> {
         let n = n.trim().replace(' ', "");
         let low = n.to_lowercase();
         let port = match to {
-            Target::Aruba => n.starts_with(|c: char| c.is_ascii_digit()),
-            Target::Live(_) => {
+            Vendor::Aruba => n.starts_with(|c: char| c.is_ascii_digit()),
+            _ => {
                 n.starts_with(|c: char| c.is_ascii_alphabetic())
                     && n.contains(|c: char| c.is_ascii_digit())
                     && !n.contains('.')
                     // Ports for the management alone are not part of the network.
                     && !["vlan", "loopback", "null", "tunnel", "port-channel", "bridge-aggregation", "route-aggregation", "eth-trunk", "meth", "m-gigabit", "m-ethernet", "management", "mgmt", "bvi", "dialer", "virtual", "nve", "vbdif", "appgigabit", "bluetooth", "wlan", "cellular", "inloopback", "register-tunnel", "stack-port"].iter().any(|w| low.starts_with(w))
             }
-            _ => false,
         };
         fresh = port && !out.contains(&n);
         if fresh {
@@ -535,21 +544,95 @@ pub fn ports(to: Target, config: &str) -> Vec<String> {
     out
 }
 
+/// The ports a text of Juniper, Nokia or MikroTik mentions. The usual names are filled up to the highest one.
+pub(crate) fn mentioned(v: Vendor, kind: Kind, text: &str) -> Vec<String> {
+    let usual = |i: usize| kind.port_name(v, i);
+    let (mut top, mut more) = (None, vec![]);
+    for w in text.split(|c: char| c.is_whitespace() || "=,\"[]{};%".contains(c)) {
+        let w = w.split('.').next().unwrap_or("");
+        if let Some(i) = (0..100).find(|i| usual(*i) == w) {
+            top = top.max(Some(i));
+        } else if ["xe-", "et-", "mge-", "ge-", "ethernet-", "sfp", "qsfp", "combo"].iter().any(|p| w.starts_with(p)) && w.ends_with(|c: char| c.is_ascii_digit()) && !more.iter().any(|m| m == w) {
+            more.push(w.to_string());
+        }
+    }
+    let mut out: Vec<String> = top.map(|t| (0..=t).map(usual).collect()).unwrap_or_default();
+    out.extend(more);
+    out
+}
+
 /// Whose device it is, by the text of its configuration.
-pub fn whose(config: &str) -> Option<Target> {
-    let has = |s: &str| config.contains(s);
-    let line = |s: &str| config.lines().any(|l| l.starts_with(s));
-    Some(if has("RouterOS") || line("/interface") || line("/ip address") {
-        Target::Mikrotik
-    } else if line("set system host-name") || line("set version ") {
-        Target::Juniper
-    } else if line("set / ") {
-        Target::Nokia
-    } else if has("AOS-CX") || line("interface 1/1/") {
-        Target::Aruba
-    } else if config.trim().is_empty() {
-        return None;
-    } else {
-        Target::Live(crate::convert::detect(config))
-    })
+pub fn whose(config: &str) -> Option<Vendor> {
+    (!config.trim().is_empty()).then(|| crate::convert::detect(config))
+}
+
+/// What has to be said so that a text fits on a device that is not empty: what stands in its way is taken away,
+/// and what is there already is changed instead of added. `have`: the configuration of the device.
+pub(crate) fn fit(to: Vendor, have: &str, want: &str) -> Vec<String> {
+    if to == Vendor::Mikrotik {
+        return crate::ros::fit(have, want);
+    }
+    if !to.written() {
+        return units(want);
+    }
+    let head = if to == Vendor::Juniper { "set " } else { "set / " };
+    let list = |t: &str| -> Vec<Vec<String>> { t.lines().filter_map(|l| l.trim().strip_prefix(head)).map(|l| l.split_whitespace().map(String::from).collect()).collect() };
+    let (old, new) = (list(have), list(want));
+    let mut gone: Vec<String> = vec![];
+    let mut take = |w: &[String]| {
+        let p = w.join(" ");
+        // Once is enough, also for what is under it.
+        if !gone.iter().any(|g| p == *g || p.starts_with(&format!("{g} "))) {
+            gone.push(p);
+        }
+    };
+    let starts = |l: &[String], w: &[&str]| l.len() >= w.len() && l.iter().zip(w).all(|(a, b)| a == b);
+    let moved = |a: &str, p: &str| crate::net::Net::parse(a).is_some_and(|a| new.iter().any(|n| n.get(1).is_some_and(|q| q != p) && n[0].starts_with("interface") && n.iter().position(|x| x == "address").and_then(|k| crate::net::Net::parse(n.get(k + 1)?)).is_some_and(|b| b.overlaps(a))));
+    for l in old.iter().filter(|l| !new.contains(l)) {
+        let w: Vec<&str> = l.iter().map(String::as_str).collect();
+        match (to, w.as_slice()) {
+            (Vendor::Juniper, ["interfaces", p, "unit", u, "family", fam, rest @ ..]) => {
+                let unit = ["interfaces", p, "unit", u];
+                let here: Vec<&Vec<String>> = new.iter().filter(|n| starts(n, &unit)).collect();
+                let other = here.iter().any(|n| n.get(4).is_some_and(|x| x == "family") && n.get(5).is_some_and(|x| x != fam));
+                let same = here.iter().any(|n| n.get(4).is_some_and(|x| x == "family") && n.get(5).is_some_and(|x| x == fam));
+                let more = new.iter().any(|n| starts(n, &["interfaces", p, "unit"]) && n[3] != *u);
+                // The same network at another interface: it moves.
+                let moves = rest.first() == Some(&"address") && rest.get(1).is_some_and(|a| moved(a, p));
+                if moves {
+                    take(l);
+                } else if other && !same {
+                    take(&l[..6]);
+                } else if more && here.is_empty() && !matches!(*p, "irb" | "lo0") {
+                    take(&l[..4]);
+                } else if same && rest.first() == Some(&"address") {
+                    if here.iter().any(|n| n.get(6).is_some_and(|x| x == "address")) {
+                        take(l);
+                    }
+                } else if same && *fam == "ethernet-switching" && matches!(rest.first(), Some(&"vlan" | &"interface-mode" | &"port-mode")) {
+                    take(&l[..if rest[0] == "vlan" { l.len().min(8) } else { 7 }]);
+                }
+            }
+            (Vendor::Juniper, ["routing-options", "static", "route", net, ..]) if new.iter().any(|n| starts(n, &["routing-options", "static", "route", net])) => take(&l[..4]),
+            (Vendor::Nokia, ["network-instance", _, "interface", s]) if !s.starts_with("irb") => {
+                let port = s.split('.').next().unwrap_or("");
+                if new.iter().any(|n| n.len() == 4 && n[0] == "network-instance" && n[2] == "interface" && n[3].split('.').next() == Some(port)) {
+                    take(l);
+                }
+            }
+            (Vendor::Nokia, ["interface", p, "subinterface", _, "ipv4", "address", a, ..]) if moved(a, p) => take(l),
+            (Vendor::Nokia, ["interface", p, "subinterface", u, rest @ ..]) if !p.starts_with("irb") => {
+                let any = new.iter().any(|n| starts(n, &["interface", p, "subinterface"]));
+                let here: Vec<&Vec<String>> = new.iter().filter(|n| starts(n, &["interface", p, "subinterface", u])).collect();
+                let bridged = |n: &[String]| n.get(4).is_some_and(|x| x == "type") && n.get(5).is_some_and(|x| x == "bridged");
+                if any && (here.is_empty() || rest.first() == Some(&"ipv4") || bridged(l) && !here.iter().any(|n| bridged(n))) {
+                    take(&l[..4]);
+                }
+            }
+            (Vendor::Nokia, ["interface", p, "subinterface", u, "ipv4", "address", ..]) if new.iter().any(|n| starts(n, &["interface", p, "subinterface", u, "ipv4", "address"])) => take(l),
+            _ => {}
+        }
+    }
+    let slash = if to == Vendor::Nokia { "/ " } else { "" };
+    gone.into_iter().map(|g| format!("delete {slash}{g}")).chain(units(want)).collect()
 }

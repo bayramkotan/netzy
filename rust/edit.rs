@@ -46,6 +46,14 @@ pub fn read(h: &mut dyn Host, prompt: &str, history: &[String], a: &mut dyn Assi
             }
         };
     }
+    // Junos and SR Linux say where one is on a line above.
+    let prompt = match prompt.rsplit_once('\n') {
+        Some((above, own)) => {
+            h.print(&format!("{above}\n"));
+            own
+        }
+        None => prompt,
+    };
     h.raw(true);
     let r = edit(h, prompt, history, a);
     h.raw(false);

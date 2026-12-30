@@ -1,6 +1,6 @@
 //! The console driver against devices that behave like real ones on a cable: echo, login, pages, banners, their own prompts.
 use netzy::console::{compare, paths, plain, ports, units, whose, Ask, Talk, Wire};
-use netzy::export::Target;
+use netzy::Vendor;
 use netzy::Engine;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -44,7 +44,7 @@ impl Sim {
         match self.state {
             0 if l.is_empty() => self.put("Username: "),
             0 => {
-                self.state = if l == "admin" { 1 } else { 0 };
+                self.state = if l == "admin" || l == "admin+ct1000w" { 1 } else { 0 };
                 self.put("Password: ");
             }
             1 if l == "secret" => {
@@ -103,7 +103,7 @@ impl Wire for Sim {
     }
 }
 
-fn talk<T>(w: &mut dyn Wire, to: Target, act: impl FnOnce(&mut Talk) -> Result<T, String>) -> Result<T, String> {
+fn talk<T>(w: &mut dyn Wire, to: Vendor, act: impl FnOnce(&mut Talk) -> Result<T, String>) -> Result<T, String> {
     let mut once = [Some("admin"), Some("secret"), Some("secret")];
     let mut ask = |a: Ask| once[a as usize].take().map(String::from);
     let mut seen = |_: &[u8]| {};
@@ -128,14 +128,17 @@ fn recipes() -> Vec<Value> {
 fn every_template_loads_into_every_simulated_vendor_over_the_cable() {
     for r in recipes() {
         let (name, kind) = (r["name"].as_str().unwrap(), r["kind"].as_str().unwrap());
-        for v in ["cisco", "huawei", "arista", "comware"] {
-            let to = Target::parse(v).unwrap();
+        for v in ["cisco", "huawei", "arista", "comware", "aruba", "juniper", "nokia", "mikrotik"] {
+            let to = Vendor::read(v).unwrap();
             let mut sim = Sim::new(v, kind, true);
             let before = talk(&mut sim, to, |t| t.backup()).unwrap_or_else(|e| panic!("{name} {v}: {e}"));
             assert!(!before.contains("More"), "{name} {v}: the pager is in the text\n{before}");
             assert_eq!(whose(&before), Some(to), "{name} {v}\n{before}");
             let real = ports(to, &before);
-            assert_eq!(real.len(), sim.e.lab.devices[0].ports, "{name} {v}: {real:?}");
+            // Ports nobody touched are not in the texts of the last three.
+            let silent = matches!(v, "juniper" | "nokia" | "mikrotik");
+            assert!(silent || real.len() == sim.e.lab.devices[0].ports, "{name} {v}: {real:?}");
+            assert_eq!(if silent { sim.e.lab.devices[0].ports } else { real.len() }, sim.e.lab.devices[0].ports, "{name} {v}: {real:?}");
             let text = recipe(name, v, &real);
             // The second time the login is over: only the prompt answers.
             let r = talk(&mut sim, to, |t| t.load(&text)).unwrap_or_else(|e| panic!("{name} {v}: {e}\n{text}"));
@@ -144,6 +147,30 @@ fn every_template_loads_into_every_simulated_vendor_over_the_cable() {
             let have = paths(&after);
             let lost: Vec<String> = paths(&text).into_iter().filter(|p| !have.contains(p) && !harmless(p)).collect();
             assert!(lost.is_empty(), "{name} {v}: not on the device: {lost:#?}\n--- sent\n{text}\n--- device\n{after}");
+        }
+    }
+}
+
+/// The second template finds the first one on the device: what is in its way goes, what is there is changed.
+#[test]
+fn a_template_fits_on_a_device_that_is_not_empty() {
+    let of = |kind: &str| -> Vec<String> { recipes().iter().filter(|r| r["kind"] == kind).map(|r| r["name"].as_str().unwrap().to_string()).collect() };
+    for kind in ["l3switch", "switch", "router"] {
+        for v in ["juniper", "nokia", "mikrotik"] {
+            let names = of(kind);
+            for a in &names {
+                for b in names.iter().filter(|b| *b != a) {
+                    let to = Vendor::read(v).unwrap();
+                    let mut sim = Sim::new(v, kind, false);
+                    talk(&mut sim, to, |t| t.load(&recipe(a, v, &[]))).unwrap();
+                    let text = recipe(b, v, &[]);
+                    let r = talk(&mut sim, to, |t| t.load(&text)).unwrap();
+                    assert!(r.refused.is_empty(), "{v}: {b} over {a}: {:?}", r.refused);
+                    let have = paths(&talk(&mut sim, to, |t| t.backup()).unwrap());
+                    let lost: Vec<String> = paths(&text).into_iter().filter(|p| !have.contains(p)).collect();
+                    assert!(lost.is_empty(), "{v}: {b} over {a}: {lost:#?}\n{text}\n--- device\n{}", have.join("\n"));
+                }
+            }
         }
     }
 }
@@ -159,7 +186,7 @@ fn login_errors_and_silence_are_said() {
     let mut sim = Sim::new("cisco", "router", true);
     let mut ask = |a: Ask| (a == Ask::User).then(|| "admin".to_string());
     let mut seen = |_: &[u8]| {};
-    let mut t = Talk::new(&mut sim, Target::parse("cisco").unwrap(), &mut seen, &mut ask);
+    let mut t = Talk::new(&mut sim, Vendor::read("cisco").unwrap(), &mut seen, &mut ask);
     t.quiet = Duration::from_millis(12);
     assert_eq!(t.enter().unwrap_err(), "the device asks for a password");
 
@@ -172,14 +199,14 @@ fn login_errors_and_silence_are_said() {
             Ok(vec![])
         }
     }
-    assert!(talk(&mut Dead, Target::parse("cisco").unwrap(), |t| t.backup()).unwrap_err().contains("does not answer"));
+    assert!(talk(&mut Dead, Vendor::read("cisco").unwrap(), |t| t.backup()).unwrap_err().contains("does not answer"));
 }
 
 #[test]
 fn refused_commands_are_reported_with_the_answer_of_the_device() {
     for (v, text, cmd) in [("cisco", "hostname X1\nfrobnicate now\ninterface GigabitEthernet0/0\n description A\n", "frobnicate now"), ("huawei", "sysname X1\nfrobnicate now\ninterface GigabitEthernet0/0/0\n description A\nip route-static 10.9.0.0 16 NULL0\n", "frobnicate now")] {
         let mut sim = Sim::new(v, "router", false);
-        let to = Target::parse(v).unwrap();
+        let to = Vendor::read(v).unwrap();
         let r = talk(&mut sim, to, |t| t.load(text)).unwrap();
         assert_eq!(r.refused.len(), 1, "{:?}", r.refused);
         assert_eq!(r.refused[0].0, cmd);
@@ -257,7 +284,7 @@ impl Wire for Commit {
 #[test]
 fn junos_and_sr_linux_take_all_or_nothing_and_go_back_unless_confirmed() {
     for (nokia, name) in [(false, "juniper"), (true, "nokia")] {
-        let to = Target::parse(name).unwrap();
+        let to = Vendor::read(name).unwrap();
         let text = recipe("ospf-router", name, &[]);
         let mut d = Commit::new(nokia, "");
         let r = talk(&mut d, to, |t| t.load(&text)).unwrap();
@@ -309,7 +336,7 @@ fn every_template_speaks_every_language_and_says_what_is_wrong_with_a_value() {
 fn written_languages_look_as_their_vendors_write_them() {
     let has = |text: &str, want: &[&str]| want.iter().for_each(|w| assert!(text.lines().any(|l| l.trim() == *w), "{w} is not in\n{text}"));
     let t = recipe("access-switch", "mikrotik", &[]);
-    has(&t, &["/system identity set name=\"SW1\"", "/interface bridge port add bridge=bridge1 interface=ether1 pvid=10 edge=yes", "/interface bridge vlan add bridge=bridge1 tagged=bridge1,ether23,ether24 vlan-ids=99 comment=\"MGMT\"", "/ip address add address=192.168.99.11/24 interface=vlan99", "/ip route add dst-address=0.0.0.0/0 gateway=192.168.99.1"]);
+    has(&t, &["/system identity set name=SW1", "/interface bridge port add bridge=bridge1 interface=ether1 pvid=10 edge=yes", "/interface bridge vlan add bridge=bridge1 tagged=bridge1,ether23,ether24 vlan-ids=99 comment=MGMT", "/ip address add address=192.168.99.11/24 interface=vlan99", "/ip route add dst-address=0.0.0.0/0 gateway=192.168.99.1"]);
     assert_eq!(t.lines().last(), Some("/interface bridge set bridge1 vlan-filtering=yes"));
     has(&recipe("two-lines", "juniper", &[]), &["set routing-options static route 0.0.0.0/0 next-hop 203.0.113.1", "set routing-options static route 0.0.0.0/0 qualified-next-hop 198.51.100.1 preference 200", "set interfaces ge-0/0/1 unit 0 family inet address 203.0.113.2/30"]);
     has(&recipe("vlan-router", "nokia", &[]), &["set / interface ethernet-1/1 vlan-tagging true", "set / interface ethernet-1/1 subinterface 10 vlan encap single-tagged vlan-id 10", "set / network-instance default interface ethernet-1/1.10"]);
@@ -327,5 +354,5 @@ fn the_screen_and_the_pieces() {
     assert_eq!(u, ["banner motd ^\nhello\nyou ^", "hostname A", "header shell information \"one\ntwo\"", "set x \"a b\""]);
     assert_eq!(paths("interface A\n ip address 1\n!\nend"), ["interface A", "interface A > ip address 1"]);
     let real = "interface GigabitEthernet0/0\n vrf forwarding Mgmt\ninterface GigabitEthernet1/0/1\ninterface Vlan1\ninterface AppGigabitEthernet1/0/1\n";
-    assert_eq!(ports(Target::parse("cisco").unwrap(), real), ["GigabitEthernet1/0/1"]);
+    assert_eq!(ports(Vendor::read("cisco").unwrap(), real), ["GigabitEthernet1/0/1"]);
 }

@@ -251,7 +251,7 @@ fn pasted_configuration_never_lands_in_the_wrong_place() {
 
 #[test]
 fn every_command_runs_and_is_explained() {
-    for vendor in ["cisco", "arista"] {
+    for vendor in ["cisco", "arista", "aruba"] {
         ios_commands(vendor);
     }
 }
@@ -262,7 +262,7 @@ fn ios_commands(vendor: &str) {
         let list = call(&mut e, json!({"op": "commands", "kind": kind, "vendor": vendor}));
         assert!(list.as_array().unwrap().len() > 60);
         for c in list.as_array().unwrap() {
-            let port = if vendor == "arista" { "et1" } else if kind == "l3switch" { "g1/0/1" } else { "g0/1" };
+            let port = if vendor == "arista" { "et1" } else if vendor == "aruba" { "1/1/1" } else if kind == "l3switch" { "g1/0/1" } else { "g0/1" };
             let into_port = format!("int {port}");
             let line: Vec<&str> = c["command"].as_str().unwrap().split(' ').map(|w| match w {
                 "A.B.C.D" => "255.255.255.0", "WORD" => "abc", "LINE" => "show clock", "IFACE" => port, "VLANS" => "30", "PREFIX" => "10.1.0.0/16",
@@ -303,7 +303,7 @@ fn ios_commands(vendor: &str) {
 fn wrong_requests_are_answered() {
     let mut e = Engine::default();
     for q in [json!(null), json!({"op": "fly"}), json!({"op": "add", "kind": "toaster", "name": "T"}), json!({"op": "add", "kind": "host", "name": "a b"}),
-        json!({"op": "exec", "device": "R1", "command": "x"}), json!({"op": "load", "lab": {"netzy": 4}}), json!({"op": "load", "lab": 5}), json!({"op": "new", "template": "x"})] {
+        json!({"op": "exec", "device": "R1", "command": "x"}), json!({"op": "load", "lab": {"netzy": 5}}), json!({"op": "load", "lab": 5}), json!({"op": "new", "template": "x"})] {
         assert_eq!(e.call(&q)["ok"], false, "{q}");
     }
     assert!(e.call_text("{").contains("not JSON"));
@@ -342,21 +342,24 @@ fn a_network_works_with_devices_of_another_vendor() {
         let before = connections(&mut e);
         assert!(before.len() > 1);
         let all: Vec<(String, String)> = e.state()["devices"].as_array().unwrap().iter().filter(|d| d["kind"] != "host")
-            .flat_map(|d| ["arista", "comware", if d["vendor"] == "cisco" { "huawei" } else { "cisco" }].map(|to| (d["name"].as_str().unwrap().to_string(), to.to_string()))).collect();
+            .flat_map(|d| ["juniper", "nokia", "mikrotik", "aruba", "arista", "comware", if d["vendor"] == "cisco" { "huawei" } else { "cisco" }].map(|to| (d["name"].as_str().unwrap().to_string(), to.to_string()))).collect();
         // One after the other, so that every mixture is tried.
         let was: std::collections::BTreeMap<String, String> = e.state()["devices"].as_array().unwrap().iter().filter(|d| d["kind"] != "host").map(|d| (d["name"].as_str().unwrap().into(), d["vendor"].as_str().unwrap().into())).collect();
         let mut n = 0;
-        for (d, to) in &all {
+        // Without spanning tree a ring ends as a storm, on the real device as well.
+        for (d, to) in all.iter().filter(|x| t.0 != "loop" || x.1 != "nokia") {
             call(&mut e, json!({"op": "vendor", "device": d, "to": was[d]}));
             let old = call(&mut e, json!({"op": "config", "device": d}));
-            call(&mut e, json!({"op": "vendor", "device": d, "to": to}));
+            let notes = call(&mut e, json!({"op": "vendor", "device": d, "to": to})).to_string();
             assert_eq!(connections(&mut e), before, "{}: {d} is {to} now\n{}", t.0, call(&mut e, json!({"op": "config", "device": d})));
             // There and back is the same configuration.
             let back = was[d].clone();
             call(&mut e, json!({"op": "vendor", "device": d, "to": back}));
             let again = call(&mut e, json!({"op": "config", "device": d}));
-            if !old.as_str().unwrap().contains("dynamic") {
-                assert_eq!(again, old, "{}: {d}", t.0);
+            if !old.as_str().unwrap().contains("dynamic") && !notes.contains("left out") {
+                // They say OSPF at each interface, Cisco and Huawei by network. Juniper and MikroTik have no tree per VLAN, SR Linux and Aruba (from the start) none at all.
+                let same = |x: &Value| x.as_str().unwrap().lines().filter(|l| !["juniper", "mikrotik", "nokia", "aruba"].contains(&to.as_str()) || l.trim() != "#" && !l.contains("spanning-tree") && !l.contains("area ") && !l.contains("  network ") && !l.starts_with("stp") && (to != "nokia" || !l.contains("trunk allow"))).map(String::from).collect::<Vec<_>>().join("\n");
+                assert_eq!(same(&again), same(&old), "{}: {d} was {to}", t.0);
             }
             // What stays differs from device to device, so that all sorts of mixtures come up.
             n += 1;

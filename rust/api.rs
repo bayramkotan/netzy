@@ -4,7 +4,7 @@ use crate::model::*;
 use crate::net::*;
 use crate::proto::{self, Role};
 use crate::sim::*;
-use crate::export::{self, Target};
+use crate::export;
 use crate::{console, recipe, convert, dialect, host, vrp};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -26,6 +26,7 @@ pub const TEMPLATES: &[(&str, &str, &str)] = &[
     ("ospf", "four routers of two vendors find every network and the way around a broken cable by themselves", include_str!("templates/ospf.json")),
     ("two-vendors", "a Huawei layer 3 switch between a Cisco router and a Cisco switch", include_str!("templates/two-vendors.json")),
     ("four-vendors", "Cisco, Huawei, Arista and HPE routers in a ring find each other with OSPF", include_str!("templates/four-vendors.json")),
+    ("eight-vendors", "Eight routers in a ring, each of another vendor: Cisco, Juniper, Huawei, Nokia, HPE, MikroTik, Arista and Aruba", include_str!("templates/eight-vendors.json")),
 ];
 
 fn text<'a>(v: &'a Value, k: &str) -> Result<&'a str, String> {
@@ -67,7 +68,7 @@ impl Engine {
     /// Reads a saved lab. The second part lists configuration lines that did not work.
     pub fn load(v: &Value) -> Result<(Engine, Vec<Value>), String> {
         match v["netzy"].as_u64() {
-            Some(1..=3) => {}
+            Some(1..=4) => {}
             Some(_) => return Err("this lab was written by a newer netzy".into()),
             None => return Err("this is not a netzy lab".into()),
         }
@@ -156,7 +157,8 @@ impl Engine {
             .map(|d| match d.vendor {
                 Vendor::Cisco => 1,
                 Vendor::Huawei => 2,
-                _ => 3,
+                Vendor::Arista | Vendor::Comware => 3,
+                _ => 4,
             })
             .max()
             .unwrap_or(1);
@@ -218,7 +220,7 @@ impl Engine {
                     "description": f.desc, "addresses": f.ips.iter().map(|n| n.to_string()).collect::<Vec<_>>(),
                     "packets_in": f.count.rx, "packets_out": f.count.tx,
                     "peer": f.peer.map(|(pd, pi, _)| l.label((pd, pi))),
-                    "kind": match f.kind { PortKind::Physical => "physical", PortKind::Sub { .. } => "sub", PortKind::Svi(_) => "vlan", PortKind::Loopback => "loopback" },
+                    "kind": match f.kind { PortKind::Physical => "physical", PortKind::Sub { .. } => "sub", PortKind::Svi(_) => "vlan", PortKind::Loopback => "loopback" }, "svi": match f.kind { PortKind::Svi(v) => Some(v), _ => None },
                     "shutdown": f.shutdown, "speed": f.speed, "duplex": f.duplex,
                 });
                 if f.kind == PortKind::Physical && v.kind.switches() {
@@ -311,7 +313,7 @@ impl Engine {
         if !dev.on {
             return json!({"output": format!("{} is switched off", dev.name), "error": "rejected", "prompt": "", "closed": true, "log": []});
         }
-        let (host, cisco) = (dev.kind == Kind::Host, dev.vendor.family() == Vendor::Cisco);
+        let (host, cisco) = (dev.kind == Kind::Host, matches!(dev.vendor, Vendor::Cisco | Vendor::Arista));
         let mut s = self.session(d, id).clone();
         let inside = !matches!(s.at, At::User | At::Priv);
         let (r, log) = self.watch(|e| e.lab.dev_exec(d, &mut s, line));
@@ -375,10 +377,10 @@ impl Engine {
         let done = Ok(json!(null));
         match text(q, "op")? {
             "version" => Ok(json!(env!("CARGO_PKG_VERSION"))),
-            "vendors" => Ok(json!(Target::ALL.map(|t| json!({"name": t.name(), "language": t.language(), "simulated": matches!(t, Target::Live(_))})))),
+            "vendors" => Ok(json!(Vendor::ALL.map(|t| json!({"name": t.name(), "language": t.language(), "simulated": true})))),
             "recipes" => Ok(recipe::list()),
             "recipe" => {
-                let to = Target::parse(q["to"].as_str().unwrap_or("cisco"))?;
+                let to = Vendor::read(q["to"].as_str().unwrap_or("cisco"))?;
                 let f = recipe::fill(text(q, "name")?, &q["values"], to, &names(q), q["count"].as_u64().map(|n| n as usize))?;
                 Ok(json!({"config": f.config.join("\n"), "notes": f.notes, "kind": f.device.kind.name()}))
             }
@@ -386,7 +388,7 @@ impl Engine {
                 let (fields, text, open) = recipe::own(text(q, "text")?, &q["values"]);
                 Ok(json!({"fields": fields.iter().map(|f| json!({"name": f.0, "example": f.1})).collect::<Vec<_>>(), "text": text, "open": open}))
             }
-            "whose" => Ok(json!(console::whose(text(q, "text")?).map(Target::name))),
+            "whose" => Ok(json!(console::whose(text(q, "text")?).map(Vendor::name))),
             "compare" => {
                 let (gone, new) = console::compare(text(q, "old")?, text(q, "new")?);
                 Ok(json!({"gone": gone, "new": new}))
@@ -482,6 +484,13 @@ impl Engine {
                     _ => Ok(self.exec(d, &id, text(q, "command")?)),
                 }
             }
+            "wish" => {
+                let d = dev(self)?;
+                let lines: Vec<String> = text(q, "text")?.lines().map(|l| l.trim_end().to_string()).collect();
+                let w = self.lab.wish(d, &lines)?;
+                let refused: Vec<Value> = w.refused.iter().map(|(c, e)| json!({"command": c, "answer": e})).collect();
+                Ok(json!({"commands": w.commands, "refused": refused, "notes": w.notes}))
+            }
             "prompt" => {
                 let d = dev(self)?;
                 Ok(json!(self.prompt(d, &id)))
@@ -501,7 +510,7 @@ impl Engine {
                     if d.kind == Kind::Host {
                         return Err("a computer has no vendor configuration".into());
                     }
-                    let (lines, notes) = export::export(d, Target::parse(to)?, &names(q));
+                    let (lines, notes) = export::export(d, Vendor::read(to)?, &names(q));
                     return Ok(json!({"config": lines.join("\n"), "notes": notes}));
                 }
                 let lines = dialect::config(d, q["compact"].as_bool().unwrap_or(false));
@@ -519,14 +528,14 @@ impl Engine {
                 let one = |k: &str| -> Result<Option<Vendor>, String> {
                     match q[k].as_str() {
                         None => Ok(None),
-                        Some(v) => Vendor::parse(v).map(Some).ok_or_else(|| format!("unknown vendor {v}; there are {}", Vendor::names())),
+                        Some(v) => Vendor::read(v).map(Some),
                     }
                 };
                 let source = text(q, "text")?;
                 let from = one("from")?.unwrap_or_else(|| convert::detect(source));
                 let to = match q["to"].as_str() {
-                    Some(t) => Target::parse(t)?,
-                    None => Target::Live(if from.family() == Vendor::Cisco { Vendor::Huawei } else { Vendor::Cisco }),
+                    Some(t) => Vendor::read(t)?,
+                    None => if from.family() == Vendor::Cisco { Vendor::Huawei } else { Vendor::Cisco },
                 };
                 let kind = match q["kind"].as_str() {
                     None => None,
@@ -606,7 +615,7 @@ pub const OPS: &[(&str, &str)] = &[
     ("link", "a b latency_ms?"), ("unlink", "a"),
     ("exec", "device command (text or list) session?"), ("prompt", "device session?"), ("help", "device line? session?"),
     ("complete", "device line session?"), ("commands", "kind vendor?"), ("vendor", "device to"), ("convert", "text from? to? kind? ports?"),
-    ("vendors", ""), ("recipes", ""), ("recipe", "name values? to? ports? count?"), ("fill", "text values?"), ("whose", "text"), ("compare", "old new"), ("config", "device compact? to? ports?"), ("configure", "device text replace?"),
+    ("vendors", ""), ("wish", "device text (in Cisco's words)"), ("recipes", ""), ("recipe", "name values? to? ports? count?"), ("fill", "text values?"), ("whose", "text"), ("compare", "old new"), ("config", "device compact? to? ports?"), ("configure", "device text replace?"),
     ("ping", "from to count? size? source? trace?"), ("traceroute", "from to size? source? trace?"),
     ("events", "since? limit?"), ("advance", "seconds"),
 ];
@@ -614,6 +623,12 @@ pub const OPS: &[(&str, &str)] = &[
 pub fn commands(kind: Kind, vendor: Vendor) -> Vec<Value> {
     if kind == Kind::Host {
         return host::HOST_CMDS.iter().map(|(c, h)| json!({"mode": "host", "command": c, "about": h})).collect();
+    }
+    if vendor == Vendor::Mikrotik {
+        return crate::ros::commands(kind).iter().map(|c| json!({"mode": "terminal", "command": c})).collect();
+    }
+    if vendor.written() {
+        return crate::tree::commands(vendor, kind).iter().map(|(m, c)| json!({"mode": m, "command": c})).collect();
     }
     let modes: &[(char, &str)] = match vendor.family() {
         Vendor::Cisco => &[('U', "user"), ('P', "privileged"), ('C', "config"), ('I', "interface"), ('V', "vlan"), ('R', "router")],
@@ -645,7 +660,7 @@ fn names(q: &Value) -> Vec<String> {
 fn vendor(v: &Value) -> Result<Vendor, String> {
     match v["vendor"].as_str() {
         None => Ok(Vendor::Cisco),
-        Some(x) => Vendor::parse(x).ok_or_else(|| format!("unknown vendor {x}; there are {}", Vendor::names())),
+        Some(x) => Vendor::read(x),
     }
 }
 
