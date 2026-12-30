@@ -312,7 +312,7 @@ impl Lab {
             return;
         }
         let proto = p.l4();
-        let Some(r) = dev.rules(i, o).into_iter().find(|r| dev.verdict(&r.list, proto, p.src, p.dst).is_some_and(|r| r.permit)) else { return };
+        let Some(r) = dev.rules(i, o).into_iter().find(|r| dev.verdict(&r.list, proto, p.src, p.dst, p.ports()).is_some_and(|r| r.permit)) else { return };
         let Some(out) = dev.iface(&r.out).and_then(|o| dev.ifaces[o].ips.first()).map(|n| n.ip) else { return };
         if out == p.src {
             return;
@@ -425,6 +425,7 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
     let f = &d.ifaces[i];
     let mut t = vec![];
     let rules = || d.nat.iter().filter(|r| r.out == f.name);
+    let doors = crate::door::iface_config(d, i);
     match d.vendor {
         Vendor::Huawei | Vendor::Comware => {
             let hp = d.vendor == Vendor::Comware;
@@ -452,12 +453,13 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
             }
         }
     }
+    t.extend(doors);
     t
 }
 
 /// Cisco writes the translation as one global line.
 pub fn nat_config(d: &Device) -> Vec<String> {
-    if d.vendor != Vendor::Cisco || d.nat.is_empty() && d.maps.is_empty() {
+    if d.vendor != Vendor::Cisco || d.nat.is_empty() && d.maps.is_empty() && d.doors.is_empty() {
         return vec![];
     }
     let mut t = vec![];
@@ -472,6 +474,7 @@ pub fn nat_config(d: &Device) -> Vec<String> {
         t.push("!".into());
     }
     t.extend(d.nat.iter().map(|r| if r.map.is_empty() { format!("ip nat inside source list {} interface {} overload", r.list, r.out) } else { format!("ip nat inside source route-map {} interface {} overload", r.map, r.out) }));
+    t.extend(crate::door::config(d));
     t.push("!".into());
     t
 }
@@ -540,7 +543,7 @@ pub fn convert(n: &mut Device, old: &Device, notes: &mut Vec<String>) {
             n.maps.insert(r.map.clone(), Choice { list: r.list.clone(), out: r.out.clone() });
         }
     }
-    let outs: Vec<String> = n.nat.iter().map(|r| r.out.clone()).collect();
+    let outs: Vec<String> = n.nat.iter().map(|r| r.out.clone()).chain(old.doors.iter().filter_map(|x| old.door_iface(x)).map(|i| n.ifaces[i].name.clone())).collect();
     for f in &mut n.ifaces {
         f.nat_side = match to {
             Vendor::Cisco if from == Vendor::Cisco => f.nat_side,
@@ -908,12 +911,12 @@ impl Lab {
             ),
             (_, Vendor::Cisco) => table(
                 "Pro  Inside global         Inside local          Outside local         Outside global",
-                dev.nat_table
+                crate::door::fixed(dev).into_iter().chain(dev.nat_table
                     .iter()
                     .map(|x| {
                         let p = |i: Ip| format!("{i}:{}", x.id);
                         format!("{:<5}{:<22}{:<22}{:<22}{}", x.l4, p(x.outside), p(x.inside), p(x.to), p(x.to))
-                    })
+                    }))
                     .collect(),
             ),
             _ => table(

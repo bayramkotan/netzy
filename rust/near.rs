@@ -165,9 +165,13 @@ impl Lab {
             }
         }
         pairs.sort_by_key(|p| std::cmp::Reverse(p.len()));
-        let Some(cables) = pairs.into_iter().next() else { return };
+        // What is really bundled comes first, with its number.
+        let real = |x: (usize, usize)| self.devices[x.0].ifaces[x.1].bundle.filter(|b| b.1 != crate::lag::Bond::On && self.bonded(x.0, x.1)).map(|b| b.0);
+        let found = self.links.iter().find_map(|l| Some((l.a.0, real(l.a)?, l.b.0, real(l.b)?)).filter(|f| only.is_none_or(|o| o == f.0 || o == f.2)));
+        let bundled = found.map(|f| self.links.iter().filter(|l| [(l.a, l.b), (l.b, l.a)].iter().any(|(a, b)| (a.0, real(*a), b.0, real(*b)) == (f.0, Some(f.1), f.2, Some(f.3)))).map(|l| if l.a.0 == f.0 { (l.a, l.b) } else { (l.b, l.a) }).collect::<Vec<_>>());
+        let Some(cables) = bundled.or(pairs.into_iter().next()) else { return };
         self.hold();
-        let side = |l: &Lab, (d, i): (usize, usize), state: u8| -> Vec<u8> { [&[0x80, 0][..], &six(l.devices[d].base_mac()), &[0, 1, 0x80, 0], &(i as u16 + 1).to_be_bytes(), &[state, 0, 0, 0]].concat() };
+        let side = |l: &Lab, (d, i): (usize, usize), state: u8| -> Vec<u8> { [&[0x80, 0][..], &six(l.devices[d].base_mac()), &l.devices[d].ifaces[i].bundle.map(|b| b.0).unwrap_or(1).to_be_bytes(), &[0x80, 0], &(i as u16 + 1).to_be_bytes(), &[state, 0, 0, 0]].concat() };
         self.part(cables[0].0 .0, "Finding out which cables belong together");
         for (n, state) in [0x45u8, 0x0d, 0x3d].into_iter().enumerate() {
             for &(a, b) in &cables {
@@ -175,10 +179,11 @@ impl Lab {
                     let partner = if n == 0 { vec![0; 18] } else { side(self, you, state) };
                     let body = [&[1, 1, 1, 20][..], &side(self, me, state), &[2, 20], &partner, &[3, 16, 0, 0], &[0; 12], &[0, 0], &[0; 50]].concat();
                     let name = self.devices[me.0].name.clone();
+                    let group = self.devices[me.0].ifaces[me.1].bundle.map(|b| b.0).unwrap_or(1);
                     let text = match n {
-                        0 => format!("{name}, group 1: is anybody there?"),
-                        1 => format!("{name}, group 1: I see you too, we fit"),
-                        _ => format!("{name}, group 1: I send and receive on this cable"),
+                        0 => format!("{name}, group {group}: is anybody there?"),
+                        1 => format!("{name}, group {group}: I see you too, we fit"),
+                        _ => format!("{name}, group {group}: I send and receive on this cable"),
                     };
                     let src = self.devices[me.0].ifaces[me.1].mac;
                     self.emit(me.0, me.1, Frame { src, dst: Mac(0x0180_c200_0002), vlan: None, hops: 0, payload: Payload::Say(Box::new(Said { proto: "lacp", src: Ip::UNSPECIFIED, dst: Ip::UNSPECIFIED, text, body })) });
@@ -341,7 +346,8 @@ fn role_of(l: &Lab, n: &str, r: &str) -> bool {
 /// The hands-on network in which a protocol can be watched when the one on the bench does not speak it.
 pub fn sample(proto: &str) -> &'static str {
     match proto {
-        "stp" | "lacp" => "loop",
+        "stp" => "loop",
+        "lacp" => "bundle",
         "ospf" => "ospf",
         "vrrp" => "two-gateways",
         "bgp" => "bgp",

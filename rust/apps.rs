@@ -98,6 +98,8 @@ struct Conn {
     dst: Ip,
     /// The one who began, as the server sees it: translation may have changed the address.
     seen: Option<Ip>,
+    /// The server, where a door leads to another address and port than the one that was asked.
+    at: Option<(Ip, u16)>,
     sport: u16,
     dport: u16,
     service: &'static str,
@@ -198,9 +200,12 @@ impl Lab {
 
     fn message(&mut self, c: &mut Conn, up: bool, proto: &'static str, text: String, data: Vec<u8>, tcp: Option<(u32, u32, u8)>) -> bool {
         let raw = if proto == "esp" { 50 } else { 0 };
-        let (sport, dport) = if up { (c.sport, c.dport) } else { (c.dport, c.sport) };
+        // Outside another number may stand on the door.
+        let asked = self.sim.door.filter(|_| !c.service.is_empty()).unwrap_or(c.dport);
+        let (here, answers) = c.at.unwrap_or((c.dst, c.dport));
+        let (sport, dport) = if up { (c.sport, asked) } else { (answers, c.sport) };
         let app = App { proto, sport, dport, client: c.sport, up, tcp, raw, text, data };
-        let (from, src, to, dst) = if up { (c.a, c.src, c.b, c.dst) } else { (c.b, c.dst, c.a, c.seen.unwrap_or(c.src)) };
+        let (from, src, to, dst) = if up { (c.a, c.src, c.b, c.dst) } else { (c.b, here, c.a, c.seen.unwrap_or(c.src)) };
         let ttl = if self.devices[from].kind == Kind::Host { 64 } else { 255 };
         let size = app.size();
         // Routers lose a packet while they ask for an address; whoever hears nothing says it again.
@@ -212,11 +217,12 @@ impl Lab {
             self.sim.heard = None;
             self.send_ip(from, Packet { src, dst, ttl, size, l4: L4::App(Box::new(app.clone())) });
             self.settle();
-            if let Some((d, who)) = self.sim.heard.take().filter(|h| h.0 == to) {
+            if let Some((d, who, at, port)) = self.sim.heard.take().filter(|h| h.0 == to) {
                 if up && d == c.b {
                     c.seen = Some(who);
+                    c.at = Some((at, port));
                     let first = tcp.is_none_or(|t| t.2 == SYN);
-                    if first && !self.offers(c.b, c.service) {
+                    if first && (!self.offers(c.b, c.service) || port != c.dport) {
                         self.refuse(c, &app, who);
                         return false;
                     }
@@ -230,13 +236,14 @@ impl Lab {
     /// Nobody listens on that port: TCP says so with a reset, UDP with ICMP.
     fn refuse(&mut self, c: &Conn, app: &App, who: Ip) {
         let text = format!("refused: no {} here", c.service);
+        let (here, port) = c.at.unwrap_or((c.dst, c.dport));
         let ttl = 64;
         let l4 = match app.tcp {
-            Some((seq, _, _)) => L4::App(Box::new(App { sport: c.dport, dport: c.sport, up: false, tcp: Some((0, seq.wrapping_add(1), 20)), text: "[RST, ACK] Seq=0 Ack=1".into(), data: vec![], ..app.clone() })),
+            Some((seq, _, _)) => L4::App(Box::new(App { sport: port, dport: c.sport, up: false, tcp: Some((0, seq.wrapping_add(1), 20)), text: "[RST, ACK] Seq=0 Ack=1".into(), data: vec![], ..app.clone() })),
             None => L4::Unreachable { code: 3, id: c.sport, seq: 0, to: c.dst, probe: true },
         };
         self.log(c.b, None, "drop", text, None);
-        self.send_ip(c.b, Packet { src: c.dst, dst: who, ttl, size: if app.tcp.is_some() { 40 } else { 56 }, l4 });
+        self.send_ip(c.b, Packet { src: here, dst: who, ttl, size: if app.tcp.is_some() { 40 } else { 56 }, l4 });
         self.settle();
     }
 
@@ -268,7 +275,8 @@ impl Lab {
 
     fn lookup_name(&mut self, a: usize, b: usize, src: Ip, dst: Ip) -> bool {
         // A server without DNS is reached by its address.
-        if !self.offers(b, "dns") {
+        // So is one behind a door: its name is known elsewhere.
+        if !self.offers(b, "dns") || self.owns(b, dst).is_none() {
             return true;
         }
         self.phase(a, "Finding the address of the name (DNS)");
@@ -647,5 +655,5 @@ fn conn(a: usize, b: usize, src: Ip, dst: Ip, sport: u16, dport: u16) -> Conn {
     let service = match dport {
         21 => "ftp", 22 => "ssh", 25 => "smtp", 53 => "dns", 69 => "tftp", 80 => "http", 123 => "ntp", 143 => "imap", 161 => "snmp", 443 => "https", 514 => "syslog", 1812 => "radius", 5060 => "sip", _ => "",
     };
-    Conn { a, b, src, dst, seen: None, sport, dport, service, start, next: start }
+    Conn { a, b, src, dst, seen: None, at: None, sport, dport, service, start, next: start }
 }

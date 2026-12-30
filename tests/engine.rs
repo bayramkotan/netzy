@@ -304,7 +304,7 @@ fn ios_commands(vendor: &str) {
 fn wrong_requests_are_answered() {
     let mut e = Engine::default();
     for q in [json!(null), json!({"op": "fly"}), json!({"op": "add", "kind": "toaster", "name": "T"}), json!({"op": "add", "kind": "host", "name": "a b"}),
-        json!({"op": "exec", "device": "R1", "command": "x"}), json!({"op": "load", "lab": {"netzy": 9}}), json!({"op": "load", "lab": 5}), json!({"op": "new", "template": "x"})] {
+        json!({"op": "exec", "device": "R1", "command": "x"}), json!({"op": "load", "lab": {"netzy": 10}}), json!({"op": "load", "lab": 5}), json!({"op": "new", "template": "x"})] {
         assert_eq!(e.call(&q)["ok"], false, "{q}");
     }
     assert!(e.call_text("{").contains("not JSON"));
@@ -348,9 +348,9 @@ fn a_network_works_with_devices_of_another_vendor() {
         let was: std::collections::BTreeMap<String, String> = e.state()["devices"].as_array().unwrap().iter().filter(|d| d["kind"] != "host").map(|d| (d["name"].as_str().unwrap().into(), d["vendor"].as_str().unwrap().into())).collect();
         let mut n = 0;
         // Without spanning tree a ring ends as a storm, on the real device as well.
-        for (d, to) in all.iter().filter(|x| t.0 != "loop" || x.1 != "nokia")
+        for (d, to) in all.iter().filter(|x| !["loop", "bundle"].contains(&t.0) || x.1 != "nokia")
             // Shared gateways and BGP are simulated for four vendors; the others say what they leave out.
-            .filter(|x| !["two-gateways", "bgp"].contains(&t.0) || !["juniper", "nokia", "mikrotik", "aruba"].contains(&x.1.as_str())) {
+            .filter(|x| !["two-gateways", "bgp", "bundle"].contains(&t.0) || !["juniper", "nokia", "mikrotik", "aruba"].contains(&x.1.as_str())) {
             call(&mut e, json!({"op": "vendor", "device": d, "to": was[d]}));
             let old = call(&mut e, json!({"op": "config", "device": d}));
             let notes = call(&mut e, json!({"op": "vendor", "device": d, "to": to})).to_string();

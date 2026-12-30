@@ -16,7 +16,9 @@ pub struct Queue {
     probe: Option<Outstanding>,
     probe_id: u16,
     /// Who got the last message of a program, and from which address.
-    pub(crate) heard: Option<(usize, Ip)>,
+    pub(crate) heard: Option<(usize, Ip, Ip, u16)>,
+    /// The port outside, when a program is asked at another one than its own.
+    pub(crate) door: Option<u16>,
     pub storm: bool,
     /// The trees of the last run. When they change, switches forget what they learned.
     trees: Vec<(usize, usize, u16, u8)>,
@@ -241,7 +243,7 @@ impl Lab {
         let f = &self.devices[d].ifaces[i];
         let mut frame = Frame { src, dst, vlan: None, hops: 0, payload };
         match f.kind {
-            PortKind::Physical => self.emit(d, i, frame),
+            PortKind::Physical | PortKind::Lag(_) => self.emit(d, i, frame),
             PortKind::Sub { parent } => {
                 let Some((v, native)) = f.tag else {
                     return self.log(d, Some(i), "drop", "the subinterface has no VLAN (encapsulation dot1Q)".into(), None);
@@ -255,6 +257,8 @@ impl Lab {
     }
 
     pub(crate) fn emit(&mut self, d: usize, i: usize, mut frame: Frame) {
+        // LACP is spoken on every cable of a bundle, everything else on one of them.
+        let i = if matches!(&frame.payload, Payload::Say(s) if s.proto == "lacp") { i } else { self.pick(d, i, &frame) };
         let peer = self.devices[d].ifaces[i].peer;
         let Some((pd, pi, us)) = peer.filter(|_| self.up(d, i)) else {
             return self.log(d, Some(i), "drop", "the port is down".into(), Some(&frame));
@@ -279,6 +283,10 @@ impl Lab {
             // Meant for the next device, never passed on.
             return;
         }
+        if !self.up(d, i) && self.devices[d].ifaces[i].bundle.is_some() {
+            return self.log(d, Some(i), "drop", "this cable is not used in its bundle".into(), Some(&frame));
+        }
+        let i = if self.devices[d].is_switchport(i) { self.face(d, i) } else { self.lag_of(d, i).unwrap_or(i) };
         let dev = &self.devices[d];
         if dev.is_switchport(i) {
             let f = &dev.ifaces[i];
@@ -348,7 +356,7 @@ impl Lab {
         }
         let dev = &self.devices[d];
         let ports: Vec<usize> = (0..dev.ports)
-            .filter(|&p| Some(p) != from && dev.is_switchport(p) && self.up(d, p) && self.carries(d, p, vlan) && !self.blocked(d, p, vlan))
+            .filter(|&p| Some(p) != from && dev.is_switchport(p) && self.up(d, p) && self.face(d, p) == p && self.carries(d, p, vlan) && !self.blocked(d, p, vlan))
             .collect();
         let names: Vec<String> = ports.iter().map(|&p| Device::short(&dev.ifaces[p].name)).collect();
         let why = if frame.dst.is_group() { "broadcast" } else { "unknown destination" };
@@ -379,6 +387,7 @@ impl Lab {
                     return;
                 }
                 self.unhide(d, i, &mut p);
+                self.open_door(d, i, &mut p);
                 let f = &self.devices[d].ifaces[i];
                 let all = p.dst == Ip::BROADCAST || f.ips.iter().any(|n| n.len < 31 && n.broadcast() == p.dst);
                 if all || self.owns(d, p.dst).is_some() {
@@ -398,7 +407,7 @@ impl Lab {
         // The shared address of a group has a network card of its own.
         let shared = self.stands_for(d, a.tip).filter(|x| x.0 == i).map(|x| crate::gate::shared_mac(x.2, x.1));
         let f = &self.devices[d].ifaces[i];
-        let (own, mac, mine) = (f.mac, shared.unwrap_or(f.mac), shared.is_some() || f.ips.iter().any(|n| n.ip == a.tip));
+        let (own, mac, mine) = (f.mac, shared.unwrap_or(f.mac), shared.is_some() || f.ips.iter().any(|n| n.ip == a.tip) || self.devices[d].door_answers(i, a.tip));
         if f.ips.iter().any(|n| n.ip == a.sip) && a.smac != own && !self.gates().iter().any(|(k, s)| shared_group(k.2, s) == a.smac) {
             self.log(d, Some(i), "conflict", format!("{} is also used by {}", a.sip, a.smac), None);
             return;
@@ -446,7 +455,9 @@ impl Lab {
             Some(Route { net, code, sub, hop: Some((o, via)), .. }) => {
                 let next = via.map(|v| format!("next hop {v}")).unwrap_or("directly connected".into());
                 self.log(d, Some(o), "route", format!("{} matches {code}{}{sub} {net}, {next}", p.dst, if sub.is_empty() { "" } else { " " }), None);
-                self.hide(d, i, o, &mut p);
+                if !self.close_door(d, i, o, &mut p) {
+                    self.hide(d, i, o, &mut p);
+                }
                 if !self.passes(d, o, false, &p) {
                     return;
                 }
@@ -479,8 +490,8 @@ impl Lab {
         }
         let answer = match p.l4 {
             L4::Dhcp(_) => return,
-            L4::App(_) => {
-                self.sim.heard = Some((d, p.src));
+            L4::App(ref a) => {
+                self.sim.heard = Some((d, p.src, p.dst, a.dport));
                 return;
             }
             L4::Echo { id, seq } => {

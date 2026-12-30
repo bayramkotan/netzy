@@ -16,6 +16,8 @@
 pub mod acl;
 pub mod apps;
 pub mod decode;
+mod door;
+mod lag;
 pub mod gear;
 pub mod bgp;
 pub mod gate;

@@ -243,6 +243,8 @@ fn mikrotik(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
                 if r.proto != crate::acl::Proto::Any {
                     l += &format!(" protocol={}", r.proto.name());
                 }
+                l += &r.sport.map(|p| format!(" src-port={}", crate::acl::ports_text(p))).unwrap_or_default();
+                l += &r.dport.map(|p| format!(" dst-port={}", crate::acl::ports_text(p))).unwrap_or_default();
                 t.push(format!("{l} action={} comment={name}", if r.permit { "accept" } else { "drop" }));
             }
         }
@@ -280,6 +282,17 @@ fn mikrotik(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
     if far {
         notes.push("DHCP: RouterOS needs the address of the relay for each server; the gateway of the network was taken".into());
     }
+    for x in &d.doors {
+        let at = d.door_iface(x).map(|i| iface(&d.ifaces[i])).unwrap_or_default();
+        let from = x.outside.map(|o| format!("dst-address={o}")).unwrap_or(format!("in-interface={at}"));
+        match x.proto {
+            Some(p) => t.push(format!("/ip firewall nat add chain=dstnat {from} protocol={} dst-port={} action=dst-nat to-addresses={} to-ports={}", p.name(), x.oport, x.inside, x.iport)),
+            None => {
+                t.push(format!("/ip firewall nat add chain=dstnat {from} action=dst-nat to-addresses={}", x.inside));
+                t.extend(x.outside.map(|o| format!("/ip firewall nat add chain=srcnat src-address={} out-interface={at} action=src-nat to-addresses={o}", x.inside)));
+            }
+        }
+    }
     for r in &d.nat {
         for x in d.acls.get(&r.list).map(|a| a.rules.as_slice()).unwrap_or(&[]) {
             let mut l = format!("/ip firewall nat add chain=srcnat out-interface={}", named(&r.out));
@@ -292,6 +305,7 @@ fn mikrotik(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             if x.proto != crate::acl::Proto::Any {
                 l += &format!(" protocol={}", x.proto.name());
             }
+            l += &x.dport.map(|p| format!(" dst-port={}", crate::acl::ports_text(p))).unwrap_or_default();
             t.push(format!("{l} action={} comment={}", if x.permit { "masquerade" } else { "accept" }, r.list));
         }
     }
@@ -314,7 +328,7 @@ fn juniper(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
         PortKind::Svi(v) => format!("irb.{v}"),
         PortKind::Loopback => format!("lo0.{}", number(&f.name).unwrap_or(0)),
         PortKind::Sub { .. } => f.name.clone(),
-        PortKind::Physical => format!("{}.0", f.name),
+        PortKind::Physical | PortKind::Lag(_) => format!("{}.0", f.name),
     };
     let set = |f: &Iface| {
         let u = unit(f);
@@ -461,6 +475,8 @@ fn juniper(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             if r.proto != crate::acl::Proto::Any {
                 t.push(format!("{head} from protocol {}", r.proto.name()));
             }
+            t.extend(r.sport.map(|p| format!("{head} from source-port {}", crate::acl::ports_text(p))));
+            t.extend(r.dport.map(|p| format!("{head} from destination-port {}", crate::acl::ports_text(p))));
             t.push(format!("{head} then {}", if r.permit { "accept" } else { "discard" }));
         }
     }
@@ -526,6 +542,7 @@ fn services_junos(d: &Device, list: &[Port], unit: &dyn Fn(&Iface) -> String, t:
             if x.proto != crate::acl::Proto::Any {
                 t.push(format!("{head} match protocol {}", x.proto.name()));
             }
+            t.extend(x.dport.map(|p| format!("{head} match destination-port {}", crate::acl::ports_text(p))));
             t.push(format!("{head} then source-nat {}", if x.permit { "interface" } else { "off" }));
         }
     }
@@ -540,7 +557,7 @@ fn nokia(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
         PortKind::Svi(v) => format!("irb0.{v}"),
         PortKind::Loopback => format!("lo{}.0", number(&f.name).unwrap_or(0)),
         PortKind::Sub { .. } => f.name.clone(),
-        PortKind::Physical => format!("{}.0", f.name),
+        PortKind::Physical | PortKind::Lag(_) => format!("{}.0", f.name),
     };
     let set = |u: &str| {
         let (i, n) = u.rsplit_once('.').unwrap_or((u, "0"));
@@ -702,6 +719,13 @@ fn nokia(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             }
             if r.proto != crate::acl::Proto::Any {
                 t.push(format!("{head} match ipv4 protocol {}", r.proto.name()));
+            }
+            for (side, p) in [("source", r.sport), ("destination", r.dport)] {
+                match p {
+                    Some((a, b)) if a == b => t.push(format!("{head} match transport {side}-port value {a}")),
+                    Some((a, b)) => t.extend([format!("{head} match transport {side}-port range start {a}"), format!("{head} match transport {side}-port range end {b}")]),
+                    None => {}
+                }
             }
             t.push(format!("{head} action {}", if r.permit { "accept" } else { "drop" }));
         }

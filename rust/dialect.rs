@@ -93,6 +93,20 @@ pub fn link_log(v: Vendor, name: &str, old: &str, now: &str) -> Vec<String> {
 
 impl Lab {
     pub fn dev_exec(&mut self, d: usize, s: &mut Session, line: &str) -> Reply {
+        let mut r = self.dev_line(d, s, line);
+        // The bundle decides for its members.
+        if self.devices[d].ifaces.iter().any(|f| f.bundle.is_some()) && self.devices[d].sync_lags() {
+            if let (crate::ios::At::If(n), None, true) = (&s.at, r.error, r.out.is_empty()) {
+                let dev = &self.devices[d];
+                if let Some(l) = n.iter().filter_map(|n| dev.iface(n)).find_map(|i| (dev.ifaces[i].kind == PortKind::Physical).then(|| dev.lag(dev.ifaces[i].bundle?.0))?) {
+                    r.out = format!("{} decides for its members: say it there", dev.ifaces[l].name);
+                }
+            }
+        }
+        r
+    }
+
+    fn dev_line(&mut self, d: usize, s: &mut Session, line: &str) -> Reply {
         match (self.devices[d].kind, self.devices[d].vendor) {
             (Kind::Host, _) => self.host_exec(d, line),
             (_, Vendor::Mikrotik) => self.ros_exec(d, s, line),

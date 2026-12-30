@@ -256,7 +256,27 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "I" "" "ip helper-address A.B.C.D" "sv-relay"
     "I" "" "no ip helper-address A.B.C.D" "sv-no-relay"
     "I" "" "no ip helper-address" "sv-no-relays"
+    "C" "rl" "ip nat inside source static A.B.C.D A.B.C.D" "dr-1"
+    "C" "rl" "no ip nat inside source static A.B.C.D A.B.C.D" "dr-no-1"
+    "C" "rl" "ip nat inside source static tcp A.B.C.D <1-65535> A.B.C.D <1-65535>" "dr-t"
+    "C" "rl" "ip nat inside source static tcp A.B.C.D <1-65535> A.B.C.D <1-65535> extendable" "dr-t"
+    "C" "rl" "ip nat inside source static tcp A.B.C.D <1-65535> interface IFACE <1-65535>" "dr-ti"
+    "C" "rl" "ip nat inside source static udp A.B.C.D <1-65535> A.B.C.D <1-65535>" "dr-u"
+    "C" "rl" "ip nat inside source static udp A.B.C.D <1-65535> A.B.C.D <1-65535> extendable" "dr-u"
+    "C" "rl" "ip nat inside source static udp A.B.C.D <1-65535> interface IFACE <1-65535>" "dr-ui"
+    "C" "rl" "no ip nat inside source static tcp A.B.C.D <1-65535> A.B.C.D <1-65535>" "dr-no-t"
+    "C" "rl" "no ip nat inside source static tcp A.B.C.D <1-65535> A.B.C.D <1-65535> extendable" "dr-no-t"
+    "C" "rl" "no ip nat inside source static tcp A.B.C.D <1-65535> interface IFACE <1-65535>" "dr-no-ti"
+    "C" "rl" "no ip nat inside source static udp A.B.C.D <1-65535> A.B.C.D <1-65535>" "dr-no-u"
+    "C" "rl" "no ip nat inside source static udp A.B.C.D <1-65535> A.B.C.D <1-65535> extendable" "dr-no-u"
+    "C" "rl" "no ip nat inside source static udp A.B.C.D <1-65535> interface IFACE <1-65535>" "dr-no-ui"
     "I" "rl" "ip nat inside" "sv-inside"
+    "I" "" "channel-group <1-128> mode active" "lg-active"
+    "I" "" "channel-group <1-128> mode passive" "lg-passive"
+    "I" "" "channel-group <1-128> mode on" "lg-on"
+    "I" "" "no channel-group" "lg-no"
+    "I" "" "no channel-group <1-128>" "lg-no"
+    "UP" "" "show etherchannel summary" "ld-show"
     "I" "rl" "ip nat outside" "sv-outside"
     "I" "rl" "no ip nat inside" "sv-no-side"
     "I" "rl" "no ip nat outside" "sv-no-side"
@@ -537,6 +557,14 @@ static ARISTA: &[Cmd] = crate::commands! {
     "D" "" "no dns server" "sv-no-dns"
     "I" "" "dhcp server ipv4" "sv-serve"
     "I" "" "no dhcp server ipv4" "sv-no-serve"
+    "I" "rl" "ip nat source static A.B.C.D A.B.C.D" "dr-1"
+    "I" "rl" "no ip nat source static A.B.C.D A.B.C.D" "dr-no-1"
+    "I" "rl" "ip nat source static A.B.C.D <1-65535> A.B.C.D <1-65535> protocol tcp" "dr-t"
+    "I" "rl" "ip nat source static A.B.C.D <1-65535> A.B.C.D <1-65535> protocol udp" "dr-u"
+    "I" "rl" "no ip nat source static A.B.C.D <1-65535> A.B.C.D <1-65535> protocol tcp" "dr-no-t"
+    "I" "rl" "no ip nat source static A.B.C.D <1-65535> A.B.C.D <1-65535> protocol udp" "dr-no-u"
+    "UP" "" "show port-channel summary" "ld-show"
+    "UP" "" "show port-channel dense" "ld-show"
     "I" "rl" "ip nat source dynamic access-list WORD overload" "sv-out"
     "I" "rl" "no ip nat source dynamic access-list WORD" "sv-no-out"
     "I" "rl" "no ip nat source dynamic access-list WORD overload" "sv-no-out"
@@ -705,14 +733,14 @@ static NOT_ARUBA: &[&str] = &[
     "ip access-list", "access-list <1-199>", "ip access-group", "show access-lists", "show ip access-lists", "clear access-list",
     "show interfaces", "show ip arp", "show ip ospf neighbor", "show ip interface", "show mac", "show vlan", "show arp", "show cdp", "show ip route", "show spanning-tree", "show ip protocols", "reload", "clear mac", "terminal", "ip domain",
     "ip domain-lookup", "ip default-gateway", "ip route A.B.C.D", "ip routing", "spanning-tree", "encapsulation dot1Q", "switchport", "switchport mode", "ip address A.B.C.D", "network", "passive-interface IFACE", "redistribute static subnets", "redistribute connected subnets", "interface range", "copy running-config",
-    "ip inspect", "show ip inspect", "route-map", "match", "ip dhcp", "service dhcp", "ip nat", "show ip dhcp", "show ip nat", "clear ip nat", "clear ip dhcp", "network A.B.C.D MASK", "domain-name", "lease",
+    "channel-group", "show etherchannel", "ip inspect", "show ip inspect", "route-map", "match", "ip dhcp", "service dhcp", "ip nat", "show ip dhcp", "show ip nat", "clear ip nat", "clear ip dhcp", "network A.B.C.D MASK", "domain-name", "lease",
 ];
 
 static NOT_ARISTA: &[&str] = &[
     "bgp router-id", "network A.B.C.D mask", "redistribute ospf <1-65535>", "vrrp <1-255> ip", "vrrp <1-255> priority", "standby", "show standby",
     "banner motd LINE", "ip domain-lookup", "ip domain lookup", "ip default-gateway", "ip route A.B.C.D", "spanning-tree mode", "spanning-tree extend", "spanning-tree vlan", "encapsulation dot1Q",
     "switchport mode dynamic", "switchport mode", "switchport nonegotiate", "switchport trunk encapsulation", "ip ospf <1-65535>", "show cdp", "redistribute static subnets", "redistribute connected subnets",
-    "ip inspect", "show ip inspect", "route-map", "match", "ip dhcp", "service dhcp", "ip nat inside", "ip nat outside", "show ip dhcp", "show ip nat translations", "clear ip nat", "clear ip dhcp", "default-router", "dns-server", "network A.B.C.D MASK", "domain-name", "lease",
+    "show etherchannel", "ip inspect", "show ip inspect", "route-map", "match", "ip dhcp", "service dhcp", "ip nat inside", "ip nat outside", "show ip dhcp", "show ip nat translations", "clear ip nat", "clear ip dhcp", "default-router", "dns-server", "network A.B.C.D MASK", "domain-name", "lease",
 ];
 
 /// The table of a vendor: the common one without `not`, and what is its own.
@@ -1048,6 +1076,9 @@ impl Lab {
             _ if id.starts_with("sv-") => return self.service_run(d, s, id, a),
             _ if id.starts_with("fw-") => return self.guard_run(d, s, id, a),
             _ if id.starts_with("acl-") => return self.acl_run(d, s, id, a),
+            _ if id.starts_with("lg-") => return self.lag_run(d, s, id, a),
+            _ if id.starts_with("ld-") => return self.lag_show(d, id),
+            _ if id.starts_with("dr-") => return self.door_run(d, s, id, a),
             _ if id.starts_with("bg-") => return self.bgp_run(d, s, id, a),
             _ if id.starts_with("sb-") => return self.bgp_show(d, id),
             _ if id.starts_with("vr-") => return self.gate_run(d, s, id, a),
@@ -1231,7 +1262,7 @@ impl Lab {
         let ip = |i: usize| a[i].parse::<Ip>().unwrap_or(Ip::UNSPECIFIED);
         let port = self.devices[d].is_switchport(i);
         let physical = self.devices[d].ifaces[i].kind == PortKind::Physical;
-        if (id.starts_with("sw-") || id.starts_with("no-sw") || id.starts_with("allow") || id.starts_with("ar-")) && !(port || id == "sw-on" && physical) {
+        if (id.starts_with("sw-") || id.starts_with("no-sw") || id.starts_with("allow") || id.starts_with("ar-")) && !(port || matches!(id, "sw-on" | "sw-off") && (physical || matches!(self.devices[d].ifaces[i].kind, PortKind::Lag(_)))) {
             return rejected(if physical { "Command rejected: this is a routed port." } else { "% Invalid command for this interface" });
         }
         let kind = self.devices[d].kind;

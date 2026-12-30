@@ -885,6 +885,11 @@ impl Lab {
                 }
                 continue;
             }
+            for ((_, i), m) in self.members().iter().filter(|m| m.0 .0 == d) {
+                if let Some(w) = &m.why {
+                    say("warn", "bundle_problem", name, json!({"port": dev.ifaces[*i].name, "why": w}), none.clone());
+                }
+            }
             for i in dev.ordered() {
                 let f = &dev.ifaces[i];
                 let Some((pd, pi, _)) = f.peer else { continue };

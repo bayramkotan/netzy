@@ -233,6 +233,27 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "I" "" "undo dhcp select relay" "sv-no-relays"
     "I" "" "dhcp relay server-ip A.B.C.D" "sv-relay"
     "I" "" "undo dhcp relay server-ip A.B.C.D" "sv-no-relay"
+    "I" "" "eth-trunk <1-128>" "lg-join"
+    "I" "" "undo eth-trunk" "lg-no"
+    "I" "" "undo eth-trunk <1-128>" "lg-no"
+    "I" "" "trunkport IFACE" "lg-take"
+    "I" "" "mode lacp" "lg-lacp"
+    "I" "" "mode lacp-static" "lg-lacp"
+    "I" "" "mode manual load-balance" "lg-static"
+    "I" "" "undo mode" "lg-static"
+    "USIVRALDB" "" "display eth-trunk" "ld-show"
+    "USIVRALDB" "" "display eth-trunk <1-128>" "ld-show"
+    "I" "rl" "nat server global A.B.C.D inside A.B.C.D" "dr-1"
+    "I" "rl" "undo nat server global A.B.C.D inside A.B.C.D" "dr-no-1"
+    "I" "rl" "nat server protocol tcp global A.B.C.D <1-65535> inside A.B.C.D <1-65535>" "dr-t"
+    "I" "rl" "nat server protocol tcp global current-interface <1-65535> inside A.B.C.D <1-65535>" "dr-ti"
+    "I" "rl" "nat server protocol udp global A.B.C.D <1-65535> inside A.B.C.D <1-65535>" "dr-u"
+    "I" "rl" "nat server protocol udp global current-interface <1-65535> inside A.B.C.D <1-65535>" "dr-ui"
+    "I" "rl" "undo nat server protocol tcp global A.B.C.D <1-65535> inside A.B.C.D <1-65535>" "dr-no-t"
+    "I" "rl" "undo nat server protocol tcp global current-interface <1-65535> inside A.B.C.D <1-65535>" "dr-no-ti"
+    "I" "rl" "undo nat server protocol udp global A.B.C.D <1-65535> inside A.B.C.D <1-65535>" "dr-no-u"
+    "I" "rl" "undo nat server protocol udp global current-interface <1-65535> inside A.B.C.D <1-65535>" "dr-no-ui"
+    "USIVRALDB" "rl" "display nat server" "dr-show"
     "I" "rl" "nat outbound <2000-3999>" "sv-out"
     "I" "rl" "undo nat outbound <2000-3999>" "sv-no-out"
     "USIVRALDB" "" "display ip pool" "sv-show-pool"
@@ -371,6 +392,12 @@ static COMWARE: &[Cmd] = crate::commands! {
     "S" "" "undo acl basic <2000-2999>" "acl-no"
     "S" "" "undo acl advanced name WORD" "acl-no"
     "S" "" "undo acl basic name WORD" "acl-no"
+    "I" "" "port link-aggregation group <1-128>" "lg-join"
+    "I" "" "undo port link-aggregation group" "lg-no"
+    "I" "" "link-aggregation mode dynamic" "lg-lacp"
+    "I" "" "undo link-aggregation mode" "lg-static"
+    "USIVRALDB" "" "display link-aggregation summary" "ld-show"
+    "USIVRALDB" "" "display link-aggregation verbose" "ld-show"
     "I" "" "packet-filter <2000-3999> inbound" "acl-in"
     "I" "" "packet-filter <2000-3999> outbound" "acl-out"
     "I" "" "packet-filter name WORD inbound" "acl-in"
@@ -429,6 +456,7 @@ static COMWARE: &[Cmd] = crate::commands! {
 };
 static NOT_COMWARE: &[&str] = &[
     "ipv4-family", "vrrp vrid <1-255> preempt-mode disable",
+    "eth-trunk", "trunkport", "mode ", "display eth-trunk", "undo mode",
     "vlan batch", "stp enable", "stp disable", "negotiation", "dot1q termination", "arp broadcast", "portswitch", "port link-type access ", "port default", "port trunk allow-pass",
     "port hybrid tagged", "port hybrid untagged", "stp edged-port enable", "stp edged-port disable", "ospf enable", "port-group", "display port vlan", "traffic-filter",
     "ip pool", "dhcp select global", "dhcp relay server-ip", "excluded-ip-address", "lease", "display ip pool", "display nat session all", "reset ip pool", "reset nat session all",
@@ -539,7 +567,11 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
     if let Some((v, _)) = f.tag {
         p(if hp { format!("vlan-type dot1q vid {v}") } else { format!("dot1q termination vid {v}") });
     }
-    if f.kind == PortKind::Physical && d.kind.switches() {
+    let member = f.kind == PortKind::Physical && f.bundle.is_some();
+    if f.kind != PortKind::Physical {
+        crate::lag::iface_config(d, i).into_iter().for_each(&mut p);
+    }
+    if matches!(f.kind, PortKind::Physical | PortKind::Lag(_)) && d.kind.switches() && !(member && !hp) && !f.name.starts_with("Route") {
         let none = Vlans::none();
         let mut one = Vlans::none();
         one.set(1, true);
@@ -599,6 +631,9 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
     crate::proto_cli::vrp_iface(d, i).into_iter().for_each(&mut p);
     if f.tag.is_some() && !hp {
         p("arp broadcast enable".into());
+    }
+    if f.kind == PortKind::Physical {
+        crate::lag::iface_config(d, i).into_iter().for_each(&mut p);
     }
     t.push("#".into());
     t
@@ -874,6 +909,9 @@ impl Lab {
                 return ok(format!("#\n{}\nreturn", t.join("\n")));
             }
             "vr-no-preempt" if self.devices[d].vendor == Vendor::Huawei && s.history.last().is_some_and(|l| l.trim_start().starts_with("un")) => return self.gate_run(d, s, "vr-preempt", a),
+            _ if id.starts_with("lg-") => return self.lag_run(d, s, id, a),
+            _ if id.starts_with("ld-") => return self.lag_show(d, id),
+            _ if id.starts_with("dr-") => return self.door_run(d, s, id, a),
             _ if id.starts_with("bg-") => return self.bgp_run(d, s, id, a),
             _ if id.starts_with("db-") => return self.bgp_show(d, id),
             _ if id.starts_with("vr-") => return self.gate_run(d, s, id, a),
@@ -1504,9 +1542,9 @@ impl Lab {
                 t.push(format!("{}\n{head}\n{:<16}{}\n{}", "-".repeat(79), "", "VSI/SI", "-".repeat(79)));
                 let mut n = 0;
                 for ((v, mac), l) in &dev.macs {
-                    let skip = id == "d-mac-vlan" && v.to_string() != a[0] || id == "d-mac-if" && dev.ifaces[l.iface].name != a[0];
+                    let skip = id == "d-mac-vlan" && v.to_string() != a[0] || id == "d-mac-if" && self.shown(d, l.iface) != a[0];
                     if !skip && self.now - l.at < MAC_AGE && self.up(d, l.iface) {
-                        t.push(format!("{:<16}{v:<12}{:<8}{:<7}{:<16}dynamic", dashed(*mac), "-", "-", ge(&dev.ifaces[l.iface].name)));
+                        t.push(format!("{:<16}{v:<12}{:<8}{:<7}{:<16}dynamic", dashed(*mac), "-", "-", ge(self.shown(d, l.iface))));
                         n += 1;
                     }
                 }
@@ -1642,6 +1680,7 @@ static HELP: &[(&str, &str)] = &[
     ("WORD", "Text without spaces"), ("LINE", "Text to the end of the line"), ("ping LINE", "[-c COUNT] [-s SIZE] [-a SOURCE] ADDRESS"),
     ("batch LINE", "VLAN numbers, for example 10 20 30 to 40"), ("vlan LINE", "VLAN numbers, for example 10 20 30 to 40, or all"),
     ("group-member LINE", "Ports, for example g0/0/1 to g0/0/4"), ("A.B.C.D", "IP address"), ("MASK", "Mask or its length, 255.255.255.0 or 24"),
+    ("Eth-Trunk", "Several cables as one"), ("Bridge-Aggregation", "Several cables as one, between switch ports"), ("Route-Aggregation", "Several cables as one, with an address"),
     ("GigabitEthernet", "Gigabit Ethernet interface"), ("LoopBack", "Loopback interface"), ("NULL", "Discards everything"), ("Vlanif", "Layer 3 interface of a VLAN"),
     ("<1-4094>", "VLAN number"), ("<1-255>", "Preference"), ("<0-512>", "Lines, 0 for no limit"), ("<10-1000>", "10, 100 or 1000"),
     ("acl", "Access lists: which packets may pass"),
@@ -1669,7 +1708,11 @@ static HELP: &[(&str, &str)] = &[
     ("server-ip", "Address of the server"),
     ("server-address", "Address of the server"),
     ("nat", "Many computers behind one address"),
-    ("nat outbound", "Who is translated: an access list"),
+    ("nat outbound", "Who is translated: an access list"), ("nat server", "A door from outside to one device inside"), ("server", "A door from outside to one device inside"), ("global", "What is asked from outside"),
+    ("inside", "The device inside"), ("current-interface", "The address of this interface"), ("nat server protocol", "TCP or UDP"),
+    ("tcp", "TCP"), ("udp", "UDP"), ("eth-trunk", "Several cables as one"), ("trunkport", "Take a port into this bundle"), ("mode", "How the members find out about the other end"), ("lacp", "Both ends agree by messages"), ("lacp-static", "The same, in older words"),
+    ("manual", "Without asking the other end"), ("load-balance", "Share the traffic among the cables"), ("<1-128>", "Number of the bundle"), ("link-aggregation", "Several cables as one"), ("group", "The bundle this port belongs to"),
+    ("dynamic", "Both ends agree by messages (LACP)"), ("link-aggregation mode", "How the members find out about the other end"), ("summary", "In short"), ("verbose", "Everything"),
     ("session", "Conversations that are translated now"),
     ("used", "Addresses that were given away"),
     ("ip-in-use", "Addresses that were given away"),
@@ -1746,7 +1789,7 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
         if l.starts_with("network ") && !l.contains(" mask ") {
             return l.into();
         }
-        for s in ["gateway-list", "network", "dns-list", "description", "name", "speed", "duplex", "port link-type", "port default vlan", "port access vlan", "port trunk pvid vlan", "port hybrid pvid vlan", "stp cost", "stp port priority", "stp edged-port", "ospf cost", "ospf dr-priority", "traffic-filter inbound", "traffic-filter outbound", "default-route-advertise", "import-route static", "import-route direct"] {
+        for s in ["mode", "eth-trunk", "port link-aggregation group", "link-aggregation mode", "gateway-list", "network", "dns-list", "description", "name", "speed", "duplex", "port link-type", "port default vlan", "port access vlan", "port trunk pvid vlan", "port hybrid pvid vlan", "stp cost", "stp port priority", "stp edged-port", "ospf cost", "ospf dr-priority", "traffic-filter inbound", "traffic-filter outbound", "default-route-advertise", "import-route static", "import-route direct"] {
             if l == s || l.starts_with(&format!("{s} ")) {
                 return s.into();
             }
@@ -1770,7 +1813,7 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
     let (old, mut new) = (split(old), split(new));
     // A port without settings is not mentioned, and still there.
     for (h, _) in &old {
-        let real = h.strip_prefix("interface ").is_some_and(|n| !n.contains('.') && !["vlan", "loop", "null"].iter().any(|w| n.to_lowercase().starts_with(w)));
+        let real = h.strip_prefix("interface ").is_some_and(|n| !n.contains('.') && !["vlan", "loop", "null", "eth-trunk", "bridge-aggregation", "route-aggregation"].iter().any(|w| n.to_lowercase().starts_with(w)));
         if real && !new.iter().any(|n| n.0 == *h) {
             new.push((h.clone(), vec![]));
         }
@@ -1799,6 +1842,11 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
                 continue;
             }
             "vlan" => {
+                late.push(undo(&k));
+                continue;
+            }
+            // A bundle goes when nobody is in it any more.
+            "interface" if crate::lag::number_of(k.trim_start_matches("interface ")).is_some() => {
                 late.push(undo(&k));
                 continue;
             }

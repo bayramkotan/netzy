@@ -26,6 +26,7 @@ pub const TEMPLATES: &[(&str, &str, &str)] = &[
     ("ospf", "four routers of two vendors find every network and the way around a broken cable by themselves", include_str!("templates/ospf.json")),
     ("company", "a small company with internet, firewall, server, printer, and phone and laptop on the Wi-Fi", include_str!("templates/company.json")),
     ("two-gateways", "two routers stand in for each other in front of one network; OSPF behind them", include_str!("templates/two-gateways.json")),
+    ("bundle", "two or three cables between the switches that work as one, and go on when one fails", include_str!("templates/bundle.json")),
     ("bgp", "two providers under their own numbers, a company with a line to each, and the way around when one fails", include_str!("templates/bgp.json")),
     ("two-vendors", "a Huawei layer 3 switch between a Cisco router and a Cisco switch", include_str!("templates/two-vendors.json")),
     ("four-vendors", "Cisco, Huawei, Arista and HPE routers in a ring find each other with OSPF", include_str!("templates/four-vendors.json")),
@@ -71,7 +72,7 @@ impl Engine {
     /// Reads a saved lab. The second part lists configuration lines that did not work.
     pub fn load(v: &Value) -> Result<(Engine, Vec<Value>), String> {
         match v["netzy"].as_u64() {
-            Some(1..=8) => {}
+            Some(1..=9) => {}
             Some(_) => return Err("this lab was written by a newer netzy".into()),
             None => return Err("this is not a netzy lab".into()),
         }
@@ -179,7 +180,10 @@ impl Engine {
             .unwrap_or(1);
         // Roles and firewalls came later.
         let version = if l.devices.iter().any(|d| !d.role.is_empty() || !d.inspect.is_empty()) { 7 } else { version };
+        let ported = |d: &Device| !d.doors.is_empty() || d.acls.values().any(|a| a.rules.iter().any(|r| r.sport.is_some() || r.dport.is_some()));
+        let newest = l.devices.iter().any(|d| ported(d) || d.ifaces.iter().any(|f| f.bundle.is_some() || matches!(f.kind, PortKind::Lag(_))));
         let version = if l.devices.iter().any(|d| d.bgp.is_some() || d.ifaces.iter().any(|f| !f.gates.is_empty())) { 8 } else { version };
+        let version = if newest { 9 } else { version };
         let mut v = json!({"netzy": version, "name": l.name, "devices": devices, "links": links});
         if !l.plan.is_null() {
             v["plan"] = l.plan.clone();
@@ -241,11 +245,20 @@ impl Engine {
                     "description": f.desc, "addresses": f.ips.iter().map(|n| n.to_string()).collect::<Vec<_>>(),
                     "packets_in": f.count.rx, "packets_out": f.count.tx,
                     "peer": f.peer.map(|(pd, pi, _)| l.label((pd, pi))),
-                    "acl_in": f.acl_in, "acl_out": f.acl_out, "kind": match f.kind { PortKind::Physical => "physical", PortKind::Sub { .. } => "sub", PortKind::Svi(_) => "vlan", PortKind::Loopback => "loopback" }, "svi": match f.kind { PortKind::Svi(v) => Some(v), _ => None },
+                    "acl_in": f.acl_in, "acl_out": f.acl_out, "kind": match f.kind { PortKind::Physical => "physical", PortKind::Sub { .. } => "sub", PortKind::Svi(_) => "vlan", PortKind::Loopback => "loopback", PortKind::Lag(_) => "lag" }, "svi": match f.kind { PortKind::Svi(v) => Some(v), _ => None },
                     "serves": v.kind != Kind::Host && v.serves(i), "relay": f.relay.iter().map(|x| x.to_string()).collect::<Vec<_>>(), "dhcp": f.client, "nat": f.nat_side.map(|x| if x { "inside" } else { "outside" }),
                     "shutdown": f.shutdown, "speed": f.speed, "duplex": f.duplex,
                 });
-                if f.kind == PortKind::Physical && v.kind.switches() {
+                match (f.kind, f.bundle) {
+                    (PortKind::Lag(n), b) => {
+                        let on = l.members();
+                        let how = v.lag_members(n).first().and_then(|&k| v.ifaces[k].bundle).or(b).map(|b| b.1.name());
+                        m["bundle"] = json!({"group": n, "mode": how, "members": v.lag_members(n).iter().map(|&k| json!({"port": v.ifaces[k].name, "works": on.get(&(d, k)).is_some_and(|x| x.works), "problem": on.get(&(d, k)).and_then(|x| x.why.clone())})).collect::<Vec<_>>()});
+                    }
+                    (_, Some((n, how))) => m["member"] = json!({"works": l.bonded(d, i), "problem": l.members().get(&(d, i)).and_then(|x| x.why.clone()), "group": n, "mode": how.name(), "of": v.lag(n).map(|k| v.ifaces[k].name.clone())}),
+                    _ => {}
+                }
+                if matches!(f.kind, PortKind::Physical | PortKind::Lag(_)) && v.kind.switches() {
                     // What is configured, whatever the other end made of it.
                     m["layer2"] = json!({
                         "mode": match f.mode { Mode::Routed => "routed", Mode::Access => "access", Mode::Trunk => "trunk", Mode::Auto => "auto", Mode::Desirable => "desirable", Mode::Hybrid => "hybrid" },
@@ -260,7 +273,7 @@ impl Engine {
                     m["dot1q"] = json!({"vlan": t, "native": native});
                 }
                 if v.is_switchport(i) {
-                    let of = |want: Role| trees.iter().filter(|(_, t)| t.role.get(&(d, i)) == Some(&want)).map(|x| x.0).collect::<Vec<u16>>();
+                    let of = |want: Role| trees.iter().filter(|(_, t)| t.role.get(&(d, l.face(d, i))) == Some(&want)).map(|x| x.0).collect::<Vec<u16>>();
                     m["tree"] = json!({"blocked": of(Role::Alternate), "root": of(Role::Root), "edge": f.edge, "cost": f.stp_cost, "active": trees.iter().any(|(_, t)| t.role.contains_key(&(d, i)))});
                 } else if v.ospf.is_some() {
                     m["ospf"] = json!({"area": l.ospf_area(d, i), "cost": proto::ospf_cost(v, i), "passive": proto::passive(v, i), "own_cost": f.ospf_cost, "own_area": f.ospf_area});
@@ -301,7 +314,7 @@ impl Engine {
             "routes": routes, "tree": tree, "ospf": ospf, "bgp": bgp,
             "ip_routing": v.ip_routing, "banner": v.banner, "saved": v.startup.as_ref().is_some_and(|s| *s == dialect::config(v, true)), "startup": v.startup.is_some(),
             "statics": v.routes.iter().map(|r| json!({"network": r.net.to_string(), "via": r.via.map(|x| x.to_string()), "interface": r.out, "distance": r.distance, "name": r.name})).collect::<Vec<_>>(),
-            "acls": v.acls.iter().map(|(n, a)| json!({"name": n, "basic": a.basic, "rules": a.rules.iter().map(|r| json!({"seq": r.seq, "permit": r.permit, "protocol": r.proto.name(),
+            "acls": v.acls.iter().map(|(n, a)| json!({"name": n, "basic": a.basic, "rules": a.rules.iter().map(|r| json!({"seq": r.seq, "permit": r.permit, "protocol": r.proto.name(), "from_port": r.sport.map(crate::acl::ports_text), "to_port": r.dport.map(crate::acl::ports_text),
                 "from": r.src.to_string(), "to": r.dst.to_string(), "hits": v.hits.get(&(n.clone(), r.seq)).copied().unwrap_or(0)})).collect::<Vec<_>>()})).collect::<Vec<_>>(),
             "dhcp": {
                 "on": v.dhcp_on || !v.pools.is_empty() && matches!(v.vendor, Vendor::Cisco | Vendor::Arista),
@@ -315,9 +328,10 @@ impl Engine {
             },
             "can": {"pools": v.vendor.leases(), "nat": v.vendor.translates()},
             "nat": v.nat.iter().map(|r| json!({"list": r.list, "out": r.out, "map": r.map})).collect::<Vec<_>>(),
+            "doors": v.doors.iter().map(|x| json!({"protocol": x.proto.map(|p| p.name()), "outside": x.outside.map(|o| o.to_string()), "outside_port": x.oport, "inside": x.inside.to_string(), "inside_port": x.iport, "interface": v.door_iface(x).map(|i| v.ifaces[i].name.clone())})).collect::<Vec<_>>(),
             "translations": v.nat_table.iter().rev().take(100).map(|x| json!({"inside": x.inside.to_string(), "outside": x.outside.to_string(), "to": x.to.to_string(), "protocol": x.l4})).collect::<Vec<_>>(),
-            "arp": v.arp.iter().map(|(ip, a)| json!({"address": ip.to_string(), "mac": a.mac.to_string(), "interface": v.ifaces[a.iface].name})).collect::<Vec<_>>(),
-            "macs": v.macs.iter().map(|((n, m), a)| json!({"vlan": n, "mac": m.to_string(), "interface": v.ifaces[a.iface].name})).collect::<Vec<_>>(),
+            "arp": v.arp.iter().map(|(ip, a)| json!({"address": ip.to_string(), "mac": a.mac.to_string(), "interface": l.shown(d, a.iface)})).collect::<Vec<_>>(),
+            "macs": v.macs.iter().map(|((n, m), a)| json!({"vlan": n, "mac": m.to_string(), "interface": l.shown(d, a.iface)})).collect::<Vec<_>>(),
         })
     }
 
@@ -726,9 +740,18 @@ impl Engine {
                         }
                         _ => return Err("say who asks whom: \"device\" and \"to\"".into()),
                     };
+                    // 203.0.113.1:8080 asks at another door.
+                    let (to, asked) = match to.rsplit_once(':').and_then(|(h, n)| Some((h.to_string(), n.parse::<u16>().ok()?))) {
+                        Some((h, n)) => (h, Some(n)),
+                        None => (to, None),
+                    };
                     let dst = self.target(&to)?;
-                    let b = (0..self.lab.devices.len()).find(|&d| self.lab.owns(d, dst).is_some()).ok_or(format!("nobody has the address {dst}"))?;
-                    let good = self.lab.converse(p, a, b, dst)?;
+                    let usual = crate::apps::PROTOCOLS.iter().find(|x| x.name == p).and_then(|x| x.port.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()).unwrap_or(0);
+                    let b = self.lab.behind_door(dst, asked.unwrap_or(usual)).or_else(|| self.lab.owner(dst)).ok_or(format!("nobody has the address {dst}"))?;
+                    self.lab.sim.door = asked;
+                    let good = self.lab.converse(p, a, b, dst);
+                    self.lab.sim.door = None;
+                    let good = good?;
                     let name = |d: usize| self.lab.devices[d].name.clone();
                     return Ok(json!({"events": self.events(since, KEEP_EVENTS), "since": since, "storm": self.lab.sim.storm, "from": name(a), "to": name(b), "good": good}));
                 }

@@ -32,11 +32,68 @@ pub struct Rule {
     /// Always network addresses; 0.0.0.0/0 is anybody.
     pub src: Net,
     pub dst: Net,
+    /// Ports of TCP and UDP, from and to. None: whatever they are.
+    pub sport: Option<Ports>,
+    pub dport: Option<Ports>,
+}
+pub type Ports = (u16, u16);
+
+/// Ports that have a name everywhere.
+const NAMES: &[(&str, u16)] = &[
+    ("ftp-data", 20), ("ftp", 21), ("ssh", 22), ("telnet", 23), ("smtp", 25), ("domain", 53), ("dns", 53), ("bootps", 67), ("bootpc", 68), ("tftp", 69), ("www", 80), ("http", 80), ("pop3", 110),
+    ("ntp", 123), ("imap", 143), ("snmp", 161), ("snmptrap", 162), ("snmp-trap", 162), ("bgp", 179), ("https", 443), ("isakmp", 500), ("syslog", 514), ("rdp", 3389),
+];
+pub fn port(s: &str) -> Option<u16> {
+    s.parse().ok().or_else(|| NAMES.iter().find(|n| n.0 == s).map(|n| n.1))
+}
+/// `80`, `http`, `8000-8010`.
+pub fn ports(s: &str) -> Option<Ports> {
+    if let Some(p) = port(s) {
+        return Some((p, p));
+    }
+    let (a, b) = s.split_once('-')?;
+    let r = (port(a)?, port(b)?);
+    (r.0 <= r.1).then_some(r)
+}
+pub fn ports_text(p: Ports) -> String {
+    if p.0 == p.1 { p.0.to_string() } else { format!("{}-{}", p.0, p.1) }
+}
+/// `eq 80`, `gt 1023`, `range 8000 8010`: what it says, and how many words it took. None: there is nothing about ports.
+fn compare(w: &[&str]) -> Result<Option<(Ports, usize)>, &'static str> {
+    let one = |k: usize| w.get(k).ok_or("incomplete").and_then(|x| port(x).ok_or("invalid"));
+    Ok(Some(match w.first() {
+        Some(&"eq") => ((one(1)?, one(1)?), 2),
+        Some(&"gt") => ((one(1)?.checked_add(1).ok_or("invalid")?, 65535), 2),
+        Some(&"lt") => ((0, one(1)?.checked_sub(1).ok_or("invalid")?), 2),
+        Some(&"range") => {
+            let r = (one(1)?, one(2)?);
+            if r.0 > r.1 {
+                return Err("invalid");
+            }
+            (r, 3)
+        }
+        Some(&"neq") => return Err("later"),
+        _ => return Ok(None),
+    }))
+}
+/// The same the other way: how Cisco and Huawei write it.
+fn compared(v: Vendor, udp: bool, p: Ports) -> String {
+    let name = |p: u16| {
+        let known: &[u16] = if udp { &[53, 67, 68, 69, 123, 161, 162, 514] } else { &[21, 23, 25, 53, 80, 110] };
+        let own = matches!(v, Vendor::Cisco | Vendor::Huawei | Vendor::Comware) && known.contains(&p) && !(v != Vendor::Cisco && p == 53);
+        if own { NAMES.iter().find(|n| n.1 == p).unwrap().0.to_string() } else { p.to_string() }
+    };
+    match p {
+        (a, b) if a == b => format!("eq {}", name(a)),
+        (0, b) if b < 65535 => format!("lt {}", b + 1),
+        (a, 65535) if a > 0 => format!("gt {}", a - 1),
+        (a, b) => format!("range {a} {b}"),
+    }
 }
 impl Rule {
     /// Everything from everywhere to everywhere.
     pub fn all(&self) -> bool {
-        self.proto == Proto::Any && self.src.len == 0 && self.dst.len == 0
+        self.proto == Proto::Any && self.src.len == 0 && self.dst.len == 0 && self.sport.is_none() && self.dport.is_none()
     }
 }
 
@@ -68,8 +125,9 @@ impl Acl {
 
 impl Device {
     /// Does the list let a packet through? None: no rule says anything, or there is no such list.
-    pub fn verdict(&self, name: &str, proto: Proto, src: Ip, dst: Ip) -> Option<&Rule> {
-        self.acls.get(name)?.rules.iter().find(|r| (r.proto == Proto::Any || r.proto == proto) && r.src.contains(src) && r.dst.contains(dst))
+    pub fn verdict(&self, name: &str, proto: Proto, src: Ip, dst: Ip, ports: Option<Ports>) -> Option<&Rule> {
+        let fits = |want: Option<Ports>, has: Option<u16>| want.is_none_or(|w| has.is_some_and(|p| w.0 <= p && p <= w.1));
+        self.acls.get(name)?.rules.iter().find(|r| (r.proto == Proto::Any || r.proto == proto) && r.src.contains(src) && r.dst.contains(dst) && fits(r.sport, ports.map(|p| p.0)) && fits(r.dport, ports.map(|p| p.1)))
     }
 
     /// Takes a list away, also from the interfaces that use it.
@@ -109,7 +167,7 @@ fn address(w: &[&str]) -> Option<(Net, usize)> {
 fn tail(basic: bool, text: &str) -> Result<Rule, &'static str> {
     let low = text.to_lowercase();
     let mut w: Vec<&str> = low.split_whitespace().collect();
-    let mut r = Rule { seq: 0, permit: true, proto: Proto::Any, src: ANY, dst: ANY };
+    let mut r = Rule { seq: 0, permit: true, proto: Proto::Any, src: ANY, dst: ANY, sport: None, dport: None };
     if basic {
         let (n, k) = address(&w).ok_or("invalid")?;
         r.src = n;
@@ -133,12 +191,18 @@ fn tail(basic: bool, text: &str) -> Result<Rule, &'static str> {
             let (n, k) = address(&w).ok_or("invalid")?;
             *(if side { &mut r.src } else { &mut r.dst }) = n;
             w.drain(..k);
+            if matches!(r.proto, Proto::Tcp | Proto::Udp) {
+                if let Some((p, k)) = compare(&w)? {
+                    *(if side { &mut r.sport } else { &mut r.dport }) = Some(p);
+                    w.drain(..k);
+                }
+            }
         }
     }
     match w.first() {
         None => Ok(r),
-        // Ports, flags and logging are real, and not simulated.
-        Some(&("eq" | "gt" | "lt" | "neq" | "range" | "log" | "log-input" | "established" | "echo" | "echo-reply" | "count" | "dscp" | "tos" | "time-range" | "fragments")) => Err("later"),
+        // Flags and logging are real, and not simulated.
+        Some(&("neq" | "log" | "log-input" | "established" | "echo" | "echo-reply" | "count" | "dscp" | "tos" | "time-range" | "fragments")) => Err("later"),
         _ => Err("invalid"),
     }
 }
@@ -165,7 +229,8 @@ fn ios_rule(v: Vendor, basic: bool, r: &Rule) -> String {
         return format!("{act} {}", told(v, r.src));
     }
     let proto = if v == Vendor::Aruba && r.proto == Proto::Any { "any" } else { r.proto.name() };
-    format!("{act} {proto} {} {}", told(v, r.src), told(v, r.dst))
+    let port = |p: Option<Ports>| p.map(|p| format!(" {}", compared(v, r.proto == Proto::Udp, p))).unwrap_or_default();
+    format!("{act} {proto} {}{} {}{}", told(v, r.src), port(r.sport), told(v, r.dst), port(r.dport))
 }
 
 /// The lists in the language of Cisco, Arista and Aruba.
@@ -229,8 +294,14 @@ fn vrp_rule(basic: bool, r: &Rule) -> String {
     if r.src.len > 0 {
         l += &format!(" source {}", addr(r.src));
     }
+    if let Some(p) = r.sport {
+        l += &format!(" source-port {}", compared(Vendor::Huawei, r.proto == Proto::Udp, p));
+    }
     if r.dst.len > 0 && !basic {
         l += &format!(" destination {}", addr(r.dst));
+    }
+    if let Some(p) = r.dport {
+        l += &format!(" destination-port {}", compared(Vendor::Huawei, r.proto == Proto::Udp, p));
     }
     l
 }
@@ -290,7 +361,7 @@ pub fn convert(n: &mut Device, from: Vendor) {
         // What translation does not find in its list it leaves alone, at every vendor.
         let for_nat = n.nat.iter().any(|r| r.list == k) && !n.ifaces.iter().any(|f| f.acl_in.as_ref() == Some(&k) || f.acl_out.as_ref() == Some(&k));
         if !for_nat && from.acl_rest() != to.acl_rest() && !a.rules.is_empty() && !a.rules.iter().any(Rule::all) {
-            a.add(None, Rule { seq: 0, permit: from.acl_rest(), proto: Proto::Any, src: ANY, dst: ANY }, if from.family() == Vendor::Huawei { 5 } else { 10 });
+            a.add(None, Rule { seq: 0, permit: from.acl_rest(), proto: Proto::Any, src: ANY, dst: ANY, sport: None, dport: None }, if from.family() == Vendor::Huawei { 5 } else { 10 });
         }
         // Only the Huawei family counts from 0.
         if !huawei && a.rules.first().is_some_and(|r| r.seq == 0) || a.rules.last().is_some_and(|r| r.seq > 65535) {
@@ -438,7 +509,7 @@ impl Lab {
                     _ => return wrong("invalid"),
                 };
                 w.remove(0);
-                let mut r = Rule { seq: 0, permit, proto: Proto::Any, src: ANY, dst: ANY };
+                let mut r = Rule { seq: 0, permit, proto: Proto::Any, src: ANY, dst: ANY, sport: None, dport: None };
                 if !list.basic {
                     match w.first().map(|p| Proto::read(p)) {
                         None => return wrong("incomplete"),
@@ -448,9 +519,22 @@ impl Lab {
                     w.remove(0);
                 }
                 while !w.is_empty() {
+                    if matches!(w[0], "source-port" | "destination-port") && !list.basic {
+                        if !matches!(r.proto, Proto::Tcp | Proto::Udp) {
+                            return wrong("invalid");
+                        }
+                        let (p, k) = match compare(&w[1..]) {
+                            Ok(Some(x)) => x,
+                            Ok(None) => return wrong(if w.len() < 2 { "incomplete" } else { "invalid" }),
+                            Err(k) => return wrong(k),
+                        };
+                        *(if w[0] == "source-port" { &mut r.sport } else { &mut r.dport }) = Some(p);
+                        w.drain(..k + 1);
+                        continue;
+                    }
                     let source = "source".starts_with(w[0]) && w[0].len() > 1;
                     if !source && !("destination".starts_with(w[0]) && w[0].len() > 2 && !list.basic) {
-                        return wrong(if w[0].ends_with("-port") || ["icmp-type", "logging", "counting", "time-range", "dscp", "fragment", "vpn-instance", "established", "tcp-flag"].contains(&w[0]) { "later" } else { "invalid" });
+                        return wrong(if ["icmp-type", "logging", "counting", "time-range", "dscp", "fragment", "vpn-instance", "established", "tcp-flag"].contains(&w[0]) { "later" } else { "invalid" });
                     }
                     let Some((n, k)) = address(&w[1..]) else { return wrong(if w.len() < 2 { "incomplete" } else { "invalid" }) };
                     *(if source { &mut r.src } else { &mut r.dst }) = n;
@@ -480,7 +564,7 @@ impl Lab {
                 }
                 Vendor::Aruba => {
                     t.push(format!("Type       Name\n  Sequence Action  L3 Protocol  Source / Destination\n{}\nIPv4       {name}", "-".repeat(79)));
-                    t.extend(a.rules.iter().map(|r| format!("  {:>8} {:<7} {:<12} {} / {}   {} hits", r.seq, if r.permit { "permit" } else { "deny" }, if r.proto == Proto::Any { "any" } else { r.proto.name() }, told(Vendor::Aruba, r.src), told(Vendor::Aruba, r.dst), hits(r))));
+                    t.extend(a.rules.iter().map(|r| format!("  {:>8} {:<7} {:<12} {} / {}   {} hits", r.seq, if r.permit { "permit" } else { "deny" }, if r.proto == Proto::Any { "any" } else { r.proto.name() }, told(Vendor::Aruba, r.src) + &r.sport.map(|p| format!(" {}", compared(Vendor::Aruba, false, p))).unwrap_or_default(), told(Vendor::Aruba, r.dst) + &r.dport.map(|p| format!(" {}", compared(Vendor::Aruba, false, p))).unwrap_or_default(), hits(r))));
                 }
                 v => {
                     t.push(if v == Vendor::Arista { format!("{}IP Access List {name}", if a.basic { "Standard " } else { "" }) } else { format!("{} IP access list {name}", if a.basic { "Standard" } else { "Extended" }) });
@@ -509,7 +593,7 @@ impl Lab {
             self.log(d, Some(i), "guard", format!("{} to {} answers what went out: it may pass", p.src, p.dst), None);
             return true;
         }
-        let (good, what) = match dev.verdict(&name, proto, p.src, p.dst).cloned() {
+        let (good, what) = match dev.verdict(&name, proto, p.src, p.dst, p.ports()).cloned() {
             Some(r) => {
                 *self.devices[d].hits.entry((name.clone(), r.seq)).or_default() += 1;
                 (r.permit, format!("rule {} of {name}", r.seq))

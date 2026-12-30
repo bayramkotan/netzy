@@ -541,7 +541,7 @@ impl Lab {
                     };
                     let (p, n) = self.port_id(d, i);
                     let kind = if dev.ifaces[i].edge { "P2p Edge" } else { "P2p" };
-                    t.push(format!("{:<20}{role:<5}{st:<4}{:<10}{:<9}{kind}", Device::short(&dev.ifaces[i].name), stp_cost(dev, i), format!("{p}.{n}")));
+                    t.push(format!("{:<20}{role:<5}{st:<4}{:<10}{:<9}{kind}", Device::short(self.shown(d, i)), stp_cost(dev, i), format!("{p}.{n}")));
                 }
                 t.push(String::new());
             }
@@ -656,7 +656,7 @@ impl Lab {
                 t.push(" MSTID  Port                        Role  STP State     Protection".into());
                 for i in 0..dev.ports {
                     if let Some(r) = tree.role.get(&(d, i)) {
-                        t.push(format!("   0    {:<28}{:<6}{:<14}NONE", dev.ifaces[i].name, role(r).0, role(r).1));
+                        t.push(format!("   0    {:<28}{:<6}{:<14}NONE", self.shown(d, i), role(r).0, role(r).1));
                     }
                 }
                 return ok(t.join("\n"));
@@ -673,7 +673,7 @@ impl Lab {
                         Role::Designated => "Designated Port",
                         Role::Alternate => "Alternate Port",
                     };
-                    t.push(format!("----[Port{}({})][{}]----", i + 1, dev.ifaces[i].name, role(r).1));
+                    t.push(format!("----[Port{}({})][{}]----", i + 1, self.shown(d, i), role(r).1));
                     t.push(" Port Protocol       :Enabled".into());
                     t.push(format!(" Port Role           :{word}"));
                     t.push(format!(" Port Priority       :{}", self.port_id(d, i).0));

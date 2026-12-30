@@ -107,10 +107,12 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
     if let Some((v, native)) = f.tag {
         p(if arista { format!("encapsulation dot1q vlan {v}") } else { format!("encapsulation dot1Q {v}{}", if native { " native" } else { "" }) });
     }
-    if f.kind == PortKind::Physical && arista && !d.kind.switches() {
+    if matches!(f.kind, PortKind::Physical | PortKind::Lag(_)) && arista && !d.kind.switches() {
         p("no switchport".into()); // every port of EOS is a switch port at first
     }
-    if f.kind == PortKind::Physical && d.kind.switches() {
+    // At Arista only the bundle says what its members do.
+    let member = f.kind == PortKind::Physical && f.bundle.is_some();
+    if matches!(f.kind, PortKind::Physical | PortKind::Lag(_)) && d.kind.switches() && !(member && arista) {
         if f.mode == Mode::Routed {
             p("no switchport".into());
         } else {
@@ -155,6 +157,7 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
     if f.duplex != "auto" {
         p(format!("duplex {}", f.duplex));
     }
+    crate::lag::iface_config(d, i).into_iter().for_each(&mut p);
     if f.shutdown {
         p("shutdown".into());
     }
@@ -278,6 +281,7 @@ impl Lab {
                         PortKind::Sub { .. } => "Gigabit Ethernet",
                         PortKind::Svi(_) => "EtherSVI",
                         PortKind::Loopback => "Loopback",
+                        PortKind::Lag(_) => "EtherChannel",
                     };
                     if f.kind == PortKind::Loopback {
                         t.push("  Hardware is Loopback".into());
@@ -449,9 +453,9 @@ impl Lab {
                 t.push("Vlan    Mac Address       Type        Ports\n----    -----------       --------    -----".into());
                 let mut n = 0;
                 for ((v, mac), l) in &dev.macs {
-                    let skip = id == "sh-mac-vlan" && v.to_string() != a[0] || id == "sh-mac-if" && dev.ifaces[l.iface].name != a[0];
+                    let skip = id == "sh-mac-vlan" && v.to_string() != a[0] || id == "sh-mac-if" && self.shown(d, l.iface) != a[0];
                     if !skip && self.now - l.at < crate::sim::MAC_AGE && self.up(d, l.iface) {
-                        t.push(format!("{:>4}    {}    DYNAMIC     {}", mask_name(*v), mac.dotted(), Device::short(&dev.ifaces[l.iface].name)));
+                        t.push(format!("{:>4}    {}    DYNAMIC     {}", mask_name(*v), mac.dotted(), Device::short(self.shown(d, l.iface))));
                         n += 1;
                     }
                 }
@@ -858,6 +862,23 @@ static HELP: &[(&str, &str)] = &[
     ("output", "Packets going out"),
     ("source-address", "Where the packet comes from"),
     ("destination-address", "Where the packet goes"),
+    ("channel-group", "Make this port a member of a bundle"),
+    ("<1-128>", "Number of the bundle"),
+    ("channel-group <1-128> mode", "How it finds out about the other end"),
+    ("active", "LACP, and begins to talk"),
+    ("passive", "LACP, when the other end begins"),
+    ("on", "Without asking the other end"),
+    ("etherchannel", "Several cables as one"),
+    ("port-channel", "Several cables as one"),
+    ("dense", "In short"),
+    ("extendable", "The same inside device may have several addresses"),
+    ("source static", "One fixed address or port"),
+    ("source-port", "Port it comes from"),
+    ("destination-port", "Port it goes to: 80, http, 8000-8010"),
+    ("transport", "Ports of TCP and UDP"),
+    ("value", "One port"),
+    ("start", "The first port"),
+    ("end WORD", "The last port"),
     ("tcp", "TCP"),
     ("udp", "UDP"),
     ("icmp", "Ping and its messages"),

@@ -183,6 +183,8 @@ pub enum PortKind {
     Sub { parent: usize },
     Svi(u16),
     Loopback,
+    /// Several cables as one.
+    Lag(u16),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -233,6 +235,8 @@ pub struct Iface {
     /// OSPF switched on for this interface alone.
     pub ospf_area: Option<u32>,
     pub ospf_passive: Option<bool>,
+    /// The bundle a port belongs to, and how it finds out about the other end.
+    pub bundle: Option<(u16, crate::lag::Bond)>,
     /// Shared gateway addresses (VRRP, HSRP) by group.
     pub gates: BTreeMap<u8, crate::gate::Group>,
     /// Names of the lists that packets are checked against, coming in and going out.
@@ -309,6 +313,8 @@ pub struct Device {
     pub excluded: Vec<crate::services::Span>,
     pub leases: BTreeMap<Ip, (Mac, String)>,
     pub nat: Vec<crate::services::Nat>,
+    /// Doors from outside: port forwarding and fixed addresses.
+    pub doors: Vec<crate::door::Door>,
     pub maps: BTreeMap<String, crate::services::Choice>,
     pub nat_table: Vec<crate::services::Talk>,
     /// The configuration, statement by statement, where it is what the device keeps.
@@ -372,6 +378,7 @@ impl Device {
             excluded: vec![],
             leases: BTreeMap::new(),
             nat: vec![],
+            doors: vec![],
             nat_table: vec![],
             maps: BTreeMap::new(),
             text: vec![],
@@ -473,6 +480,7 @@ impl Device {
         self.pools.clear();
         self.excluded.clear();
         self.nat.clear();
+        self.doors.clear();
         self.maps.clear();
     }
 
@@ -504,6 +512,7 @@ impl Device {
             allowed: Vlans::all(),
             untagged: Vlans::none(),
             tag: None,
+            bundle: None,
             speed: "auto".into(),
             duplex: "auto".into(),
             stp_cost: None,
@@ -615,6 +624,12 @@ impl Device {
         if self.kind.switches() {
             t.push(self.vendor.vlan_iface(0).trim_end_matches('0').into());
         }
+        for (k, l) in self.vendor.lags().iter().enumerate() {
+            // HPE has two kinds: between switch ports, and with an address.
+            if self.vendor != Vendor::Comware || if k == 0 { self.kind.switches() } else { self.kind != Kind::Switch } {
+                t.push(l.to_string());
+            }
+        }
         if matches!(self.kind, Kind::Router | Kind::L3Switch) || self.vendor != Vendor::Cisco && self.kind == Kind::Switch {
             t.push(self.vendor.loopback().into());
             t.push(self.vendor.null().trim_end_matches('0').into());
@@ -649,6 +664,7 @@ impl Device {
         match t.to_lowercase().as_str() {
             "vlan" | "vlanif" | "vlan-interface" => number(num, 4094).filter(|n| *n > 0).map(|n| self.vendor.vlan_iface(n as u16)),
             "loopback" => number(num, if self.vendor.family() == Vendor::Cisco { i32::MAX as u32 } else { 1023 }).map(|n| format!("{t}{n}")),
+            "port-channel" | "eth-trunk" | "bridge-aggregation" | "route-aggregation" => number(num, 128).filter(|n| *n > 0).map(|n| format!("{t}{n}")),
             "null" => (num == "0").then(|| self.vendor.null().into()),
             _ => {
                 let (port, sub) = match num.split_once('.') {
@@ -672,7 +688,7 @@ impl Device {
 
     /// Short name as shown in tables: `Gi0/1`, `Vl10`, `Lo0`.
     pub fn short(name: &str) -> String {
-        for (l, s) in [("GigabitEthernet", "Gi"), ("Dot11Radio", "Do"), ("ethernet-", "e"), ("Ten-GigabitEthernet", "XGE"), ("Ethernet", "Et"), ("Vlan-interface", "Vlan-int"), ("Vlanif", "Vlanif"), ("Vlan", "Vl"), ("Loopback", "Lo"), ("LoopBack", "Lo")] {
+        for (l, s) in [("Port-channel", "Po"), ("Port-Channel", "Po"), ("Bridge-Aggregation", "BAGG"), ("Route-Aggregation", "RAGG"), ("GigabitEthernet", "Gi"), ("Dot11Radio", "Do"), ("ethernet-", "e"), ("Ten-GigabitEthernet", "XGE"), ("Ethernet", "Et"), ("Vlan-interface", "Vlan-int"), ("Vlanif", "Vlanif"), ("Vlan", "Vl"), ("Loopback", "Lo"), ("LoopBack", "Lo")] {
             if let Some(r) = name.strip_prefix(l) {
                 return format!("{s}{r}");
             }
@@ -685,7 +701,9 @@ impl Device {
         if let Some(i) = self.iface(full) {
             return i;
         }
-        let kind = if full.to_lowercase().starts_with("vlan") {
+        let kind = if let Some(n) = crate::lag::number_of(full) {
+            PortKind::Lag(n)
+        } else if full.to_lowercase().starts_with("vlan") {
             PortKind::Svi(full.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(1))
         } else if full.to_lowercase().starts_with("loopback") {
             PortKind::Loopback
@@ -697,6 +715,15 @@ impl Device {
         if let PortKind::Sub { parent } = kind {
             f.mac = self.ifaces[parent].mac;
         }
+        if let PortKind::Lag(n) = kind {
+            f.mac = Mac(f.mac.0 + 0x80 + n as u64 % 0x80);
+            self.port_default(&mut f);
+            f.shutdown = false;
+            if full.starts_with("Route") {
+                f.mode = Mode::Routed;
+            }
+            f.bundle = (self.vendor.family() == Vendor::Huawei).then_some((n, crate::lag::Bond::On));
+        }
         self.ifaces.push(f);
         self.ifaces.len() - 1
     }
@@ -704,6 +731,12 @@ impl Device {
     /// Removes a virtual interface. ARP entries point at interfaces by position, so they are cleared.
     pub fn drop_iface(&mut self, i: usize) {
         if self.ifaces[i].kind != PortKind::Physical {
+            if let PortKind::Lag(n) = self.ifaces[i].kind {
+                for k in self.lag_members(n) {
+                    self.ifaces[k].bundle = None;
+                }
+                self.macs.clear();
+            }
             self.ifaces.remove(i);
             self.arp.clear();
             self.waiting.clear();
@@ -711,7 +744,7 @@ impl Device {
     }
 
     pub fn is_switchport(&self, i: usize) -> bool {
-        self.ifaces[i].kind == PortKind::Physical && self.ifaces[i].mode != Mode::Routed
+        matches!(self.ifaces[i].kind, PortKind::Physical | PortKind::Lag(_)) && self.ifaces[i].mode != Mode::Routed
     }
 
     pub fn routes_packets(&self) -> bool {
@@ -722,8 +755,10 @@ impl Device {
     pub fn ordered(&self) -> Vec<usize> {
         let mut v: Vec<usize> = (0..self.ifaces.len()).collect();
         v.sort_by_key(|&i| match self.ifaces[i].kind {
-            PortKind::Physical => (0, i as u64, 0),
-            PortKind::Sub { parent } => (0, parent as u64, tail(&self.ifaces[i].name)),
+            // Before their members, which refer to them.
+            PortKind::Lag(n) => (0, 0, n as u64),
+            PortKind::Physical => (0, 1 + i as u64, 0),
+            PortKind::Sub { parent } => (0, 1 + parent as u64, tail(&self.ifaces[i].name)),
             PortKind::Loopback => (1, tail(&self.ifaces[i].name), 0),
             PortKind::Svi(n) => (2, n as u64, 0),
         });
@@ -946,8 +981,9 @@ impl Lab {
             PortKind::Loopback => true,
             PortKind::Physical => f.peer.is_some_and(|(pd, pi, _)| {
                 let p = &self.devices[pd];
-                p.on && !p.ifaces[pi].shutdown
+                p.on && !p.ifaces[pi].shutdown && self.bonded(d, i) && self.bonded(pd, pi)
             }),
+            PortKind::Lag(n) => dev.lag_members(n).into_iter().any(|k| self.up(d, k)),
             PortKind::Sub { parent } => self.up(d, parent),
             PortKind::Svi(v) => {
                 dev.vlans.contains_key(&v)
@@ -958,6 +994,7 @@ impl Lab {
 
     /// Is this switch port working as a trunk?
     pub fn trunking(&self, d: usize, i: usize) -> bool {
+        let i = self.face(d, i);
         let f = &self.devices[d].ifaces[i];
         let peer = f.peer.map(|(pd, pi, _)| &self.devices[pd].ifaces[pi]).filter(|p| p.negotiate);
         match f.mode {

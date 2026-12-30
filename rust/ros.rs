@@ -34,12 +34,12 @@ static MENUS: &[Menu] = &[
     m("interface vlan", "interface name vlan-id comment disabled", true),
     m("ip address", "address interface network comment disabled", true),
     m("ip route", "dst-address gateway distance blackhole comment disabled", true),
-    m("ip firewall filter", "chain in-interface out-interface src-address dst-address protocol action comment disabled", true),
+    m("ip firewall filter", "chain in-interface out-interface src-address dst-address protocol src-port dst-port action comment disabled", true),
     m("ip pool", "name ranges comment", true),
     m("ip dhcp-server", "name interface relay address-pool lease-time comment disabled", true),
     m("ip dhcp-server network", "address gateway dns-server netmask domain comment", true),
     m("ip dhcp-relay", "name interface dhcp-server local-address comment disabled", true),
-    m("ip firewall nat", "chain out-interface src-address dst-address protocol action comment disabled", true),
+    m("ip firewall nat", "chain in-interface out-interface src-address dst-address protocol src-port dst-port action to-addresses to-ports comment disabled", true),
     m("routing ospf instance", "name version router-id originate-default redistribute comment disabled", true),
     m("routing ospf area", "name area-id instance type comment disabled", true),
     m("routing ospf interface-template", "area interfaces networks cost priority passive type comment disabled", true),
@@ -429,7 +429,11 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
             continue;
         }
         let part = |s: &str| if s.is_empty() { ANY } else { Net::parse(s).map(|n| Net::new(n.network(), n.len)).or(s.parse().ok().map(|i| Net::new(i, 32))).unwrap_or(ANY) };
-        let rule = Rule { seq: 0, permit: matches!(x.get("action"), "" | "accept"), proto: Proto::read(x.get("protocol")).unwrap_or(Proto::Any), src: part(x.get("src-address")), dst: part(x.get("dst-address")) };
+        if (!x.get("src-port").is_empty() || !x.get("dst-port").is_empty()) && !matches!(x.get("protocol"), "tcp" | "udp") {
+            bad.push((k, "ports need protocol=tcp or protocol=udp".into()));
+            continue;
+        }
+        let rule = Rule { seq: 0, permit: matches!(x.get("action"), "" | "accept"), proto: Proto::read(x.get("protocol")).unwrap_or(Proto::Any), src: part(x.get("src-address")), dst: part(x.get("dst-address")), sport: ports(x.get("src-port")), dport: ports(x.get("dst-port")) };
         // Without an interface it counts for all of them.
         let on: Vec<&String> = names.iter().filter(|i| from.is_empty() && to.is_empty() || **i == from || **i == to).collect();
         if on.is_empty() {
@@ -484,6 +488,33 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
     for (k, x) in of("ip firewall nat") {
         use crate::acl::*;
         let out = x.get("out-interface");
+        if x.get("chain") == "dstnat" {
+            let (proto, port) = (Proto::read(x.get("protocol")).filter(|p| matches!(p, Proto::Tcp | Proto::Udp)), ports(x.get("dst-port")));
+            let outside: Option<Ip> = x.get("dst-address").parse().ok();
+            let at = x.get("in-interface");
+            let (Some(inside), true, true) = (x.get("to-addresses").parse::<Ip>().ok(), x.get("action") == "dst-nat", outside.is_some() || n.iface(at).is_some()) else {
+                bad.push((k, "netzy needs action=dst-nat, to-addresses, and dst-address or in-interface".into()));
+                continue;
+            };
+            if proto.is_some() != port.is_some() || port.is_some_and(|p| p.0 != p.1) {
+                bad.push((k, "netzy needs protocol=tcp or udp together with one dst-port".into()));
+                continue;
+            }
+            let (o, i) = (port.map(|p| p.0).unwrap_or(0), ports(x.get("to-ports")).map(|p| p.0));
+            let mut door = crate::door::Door { proto, outside, oport: o, inside, iport: i.unwrap_or(o), at: at.into() };
+            if let Some(i) = n.door_iface(&door) {
+                door.at = n.ifaces[i].name.clone();
+            }
+            n.doors.push(door);
+            continue;
+        }
+        if x.get("action") == "src-nat" {
+            // The way back of a device with an address of its own.
+            if !n.doors.iter().any(|d| d.proto.is_none() && d.inside.to_string() == x.get("src-address") && d.outside.map(|o| o.to_string()).as_deref() == Some(x.get("to-addresses"))) {
+                bad.push((k, "netzy knows src-nat only as the way back of a dst-nat rule without ports".into()));
+            }
+            continue;
+        }
         if x.get("chain") != "srcnat" || !matches!(x.get("action"), "masquerade" | "accept") {
             bad.push((k, "netzy simulates chain srcnat with action masquerade or accept".into()));
             continue;
@@ -493,7 +524,7 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
             continue;
         }
         let part = |s: &str| if s.is_empty() { ANY } else { Net::parse(s).map(|n| Net::new(n.network(), n.len)).or(s.parse().ok().map(|i| Net::new(i, 32))).unwrap_or(ANY) };
-        let rule = Rule { seq: 0, permit: x.get("action") == "masquerade", proto: Proto::read(x.get("protocol")).unwrap_or(Proto::Any), src: part(x.get("src-address")), dst: part(x.get("dst-address")) };
+        let rule = Rule { seq: 0, permit: x.get("action") == "masquerade", proto: Proto::read(x.get("protocol")).unwrap_or(Proto::Any), src: part(x.get("src-address")), dst: part(x.get("dst-address")), sport: ports(x.get("src-port")), dport: ports(x.get("dst-port")) };
         let label = x.get("comment");
         let good = !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
         // Rules of one interface that carry the same comment, or none, are one list.
@@ -574,7 +605,7 @@ fn value(path: &str, k: &str, v: &str) -> Result<String, String> {
         (_, "gateway" | "dns-server" | "dhcp-server") if path.starts_with("ip dhcp") => if v.split(',').all(|x| x.parse::<Ip>().is_ok()) { ok(v) } else { Err(format!("invalid value for argument {k}")) },
         (_, "local-address" | "relay") => v.parse::<Ip>().map(|i| i.to_string()).map_err(|_| format!("invalid value for argument {k}")),
         ("ip firewall nat", "chain") if matches!(v, "srcnat" | "dstnat") => ok(v),
-        ("ip firewall nat", "action") if matches!(v, "accept" | "masquerade") => ok(v),
+        ("ip firewall nat", "action") if matches!(v, "accept" | "masquerade" | "dst-nat" | "src-nat") => ok(v),
         ("ip firewall nat", "chain" | "action") => fail(),
         (_, "address") => match Net::parse(v) {
             Some(n) if usable(n.ip) => Ok(if v.contains('/') { n.to_string() } else { format!("{}/32", n.ip) }),
@@ -582,6 +613,8 @@ fn value(path: &str, k: &str, v: &str) -> Result<String, String> {
         },
         ("ip route", "dst-address") => Net::parse(v).map(|n| Net::new(n.network(), n.len).to_string()).ok_or("invalid value for argument dst-address".into()),
         (_, "router-id" | "area-id") => v.parse::<Ip>().map(|i| i.to_string()).map_err(|_| format!("invalid value for argument {k}")),
+        (_, "to-addresses") => v.parse::<Ip>().map(|i| i.to_string()).map_err(|_| "netzy takes one address for to-addresses".into()),
+        (_, "src-port" | "dst-port" | "to-ports") => crate::acl::ports(v).map(|p| crate::acl::ports_text(p)).ok_or(format!("invalid value for argument {k}")),
         (_, "src-address" | "dst-address") => Net::parse(v).map(|n| Net::new(n.network(), n.len).to_string()).or(v.parse::<Ip>().ok().map(|i| i.to_string())).ok_or(format!("invalid value for argument {k}")),
         (_, "chain") if matches!(v, "forward" | "input" | "output") => ok(v),
         (_, "action") if matches!(v, "accept" | "drop" | "reject") => ok(v),
@@ -1203,9 +1236,9 @@ fn key(x: &Item) -> Vec<(String, String)> {
         "ip address" => &["address"],
         "ip route" => &["dst-address", "gateway"],
         "routing ospf interface-template" => &["interfaces", "networks"],
-        "ip firewall nat" => &["chain", "out-interface", "src-address", "dst-address", "protocol", "action", "comment"],
+        "ip firewall nat" => &["chain", "in-interface", "out-interface", "src-address", "dst-address", "protocol", "src-port", "dst-port", "action", "to-addresses", "to-ports", "comment"],
         "ip dhcp-server network" => &["address"],
-        "ip firewall filter" => &["chain", "in-interface", "out-interface", "src-address", "dst-address", "protocol", "action", "comment"],
+        "ip firewall filter" => &["chain", "in-interface", "out-interface", "src-address", "dst-address", "protocol", "src-port", "dst-port", "action", "comment"],
         _ => &["name"],
     };
     k.iter().map(|k| (k.to_string(), x.get(k).to_string())).filter(|x| !x.1.is_empty()).collect()

@@ -265,6 +265,15 @@ impl Packet {
             _ => Proto::Icmp,
         }
     }
+    /// The ports, where there are any.
+    pub fn ports(&self) -> Option<(u16, u16)> {
+        match &self.l4 {
+            L4::Udp { seq, .. } => Some((49152, 33433 + (*seq % 1000))),
+            L4::Dhcp(m) => Some(if matches!(m.say, crate::services::Say::Discover | crate::services::Say::Request) { (68, 67) } else { (67, 68) }),
+            L4::App(a) if a.raw == 0 => Some((a.sport, a.dport)),
+            _ => None,
+        }
+    }
     /// Not a question of ICMP: an error about it carries the head of a UDP packet.
     pub fn carries(&self) -> bool {
         matches!(self.l4, L4::Udp { .. } | L4::App(_))

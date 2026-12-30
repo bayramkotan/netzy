@@ -81,6 +81,8 @@ static JUNOS: &[Cmd] = crate::commands! {
     "1" "" "firewall family inet filter WORD term WORD from protocol icmp" "f-icmp"
     "1" "" "firewall family inet filter WORD term WORD from protocol tcp" "f-tcp"
     "1" "" "firewall family inet filter WORD term WORD from protocol udp" "f-udp"
+    "" "" "firewall family inet filter WORD term WORD from source-port WORD" "f-sport"
+    "" "" "firewall family inet filter WORD term WORD from destination-port WORD" "f-dport"
     "1" "" "firewall family inet filter WORD term WORD then accept" "f-accept"
     "1" "" "firewall family inet filter WORD term WORD then discard" "f-drop"
     "1" "" "firewall family inet filter WORD term WORD then reject" "f-drop"
@@ -102,6 +104,7 @@ static JUNOS: &[Cmd] = crate::commands! {
     "" "rl" "security nat source rule-set WORD rule WORD match protocol icmp" "x-icmp"
     "" "rl" "security nat source rule-set WORD rule WORD match protocol tcp" "x-tcp"
     "" "rl" "security nat source rule-set WORD rule WORD match protocol udp" "x-udp"
+    "" "rl" "security nat source rule-set WORD rule WORD match destination-port WORD" "x-dport"
     "1" "rl" "security nat source rule-set WORD rule WORD then source-nat interface" "x-hide"
     "1" "rl" "security nat source rule-set WORD rule WORD then source-nat off" "x-plain"
     "" "rl" "policy-options policy-statement WORD" "-"
@@ -154,6 +157,12 @@ static SRL: &[Cmd] = crate::commands! {
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match ipv4 protocol icmp" "f-icmp"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match ipv4 protocol tcp" "f-tcp"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match ipv4 protocol udp" "f-udp"
+    "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match transport source-port value WORD" "f-sport"
+    "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match transport source-port range start WORD" "f-slow"
+    "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match transport source-port range end WORD" "f-shigh"
+    "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match transport destination-port value WORD" "f-dport"
+    "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match transport destination-port range start WORD" "f-dlow"
+    "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match transport destination-port range end WORD" "f-dhigh"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> action accept" "f-accept"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> action drop" "f-drop"
     "" "" "acl interface WORD" "-"
@@ -596,6 +605,8 @@ fn filters(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], bad: &mu
         src: Vec<Net>,
         dst: Vec<Net>,
         proto: Option<Proto>,
+        sport: Vec<Ports>,
+        dport: Vec<Ports>,
         act: Option<bool>,
         line: usize,
     }
@@ -619,6 +630,22 @@ fn filters(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], bad: &mu
                     "f-icmp" => t.proto = Some(Proto::Icmp),
                     "f-tcp" => t.proto = Some(Proto::Tcp),
                     "f-udp" => t.proto = Some(Proto::Udp),
+                    "f-sport" | "f-dport" => match ports(&a[2]) {
+                        Some(p) => if *id == "f-sport" { t.sport.push(p) } else { t.dport.push(p) },
+                        None => bad.push((*k, format!("{} is no port", a[2]))),
+                    },
+                    // Start and end of a range, on two lines.
+                    "f-slow" | "f-shigh" | "f-dlow" | "f-dhigh" => {
+                        let v = if id.starts_with("f-s") { &mut t.sport } else { &mut t.dport };
+                        let Some(p) = port(&a[2]) else {
+                            bad.push((*k, format!("{} is no port", a[2])));
+                            continue;
+                        };
+                        if v.is_empty() {
+                            v.push((0, 65535));
+                        }
+                        *(if id.ends_with("low") { &mut v[0].0 } else { &mut v[0].1 }) = p;
+                    }
                     "f-accept" => t.act = Some(true),
                     "f-drop" => t.act = Some(false),
                     _ => {}
@@ -637,13 +664,22 @@ fn filters(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], bad: &mu
             bad.push((t.line, format!("entry {term} of {name} has no action")));
             continue;
         };
+        if !(t.sport.is_empty() && t.dport.is_empty() || matches!(t.proto, Some(Proto::Tcp | Proto::Udp))) {
+            bad.push((t.line, format!("{term} of {name}: ports need the protocol tcp or udp")));
+            continue;
+        }
         let base = term.parse::<u32>().ok().filter(|x| list.rules.last().is_none_or(|l| l.seq < *x)).unwrap_or_else(|| list.rules.last().map(|l| l.seq / 10 * 10 + 10).unwrap_or(10));
         let one = |v: Vec<Net>| if v.is_empty() { vec![ANY] } else { v };
+        let each = |v: &Vec<Ports>| if v.is_empty() { vec![None] } else { v.iter().map(|p| Some(*p)).collect() };
         let mut seq = base;
         for src in one(t.src) {
             for dst in one(t.dst.clone()) {
-                list.rules.push(Rule { seq, permit, proto: t.proto.unwrap_or(Proto::Any), src, dst });
-                seq += 1;
+                for sport in each(&t.sport) {
+                    for dport in each(&t.dport) {
+                        list.rules.push(Rule { seq, permit, proto: t.proto.unwrap_or(Proto::Any), src, dst, sport, dport });
+                        seq += 1;
+                    }
+                }
             }
         }
     }
@@ -671,7 +707,7 @@ fn services(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], bad: &m
     let mut every: Option<String> = None;
     let mut asks: Vec<(usize, String, String)> = vec![];
     // Rule set: where to; its rules in the order of the text: name, from, to, what, hide.
-    type Part = (String, Vec<Net>, Vec<Net>, Option<Proto>, Option<bool>);
+    type Part = (String, Vec<Net>, Vec<Net>, Option<Proto>, Option<bool>, Option<Ports>);
     let mut sets: Vec<(usize, String, Option<String>, Vec<Part>)> = vec![];
     let known = |n: &Device, name: &str| behind(n, name).filter(|i| !n.is_switchport(*i));
     for (k, id, a) in rows.iter().filter(|r| r.1.starts_with("x-")) {
@@ -709,7 +745,7 @@ fn services(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], bad: &m
                     "x-to" => set.2 = Some(a[1].clone()),
                     _ => {
                         let r = set.3.iter().position(|r| r.0 == a[1]).unwrap_or_else(|| {
-                            set.3.push((a[1].clone(), vec![], vec![], None, None));
+                            set.3.push((a[1].clone(), vec![], vec![], None, None, None));
                             set.3.len() - 1
                         });
                         let r = &mut set.3[r];
@@ -719,6 +755,7 @@ fn services(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], bad: &m
                             "x-icmp" => r.3 = Some(Proto::Icmp),
                             "x-tcp" => r.3 = Some(Proto::Tcp),
                             "x-udp" => r.3 = Some(Proto::Udp),
+                            "x-dport" => r.5 = ports(&a[2]),
                             "x-hide" => r.4 = Some(true),
                             _ => r.4 = Some(false),
                         }
@@ -747,7 +784,7 @@ fn services(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], bad: &m
             continue;
         };
         let mut list = Acl::default();
-        for (rule, src, dst, proto, hide) in parts {
+        for (rule, src, dst, proto, hide, dport) in parts {
             let Some(permit) = hide else {
                 bad.push((k, format!("NAT rule {rule} says nothing about what to do (then source-nat)")));
                 continue;
@@ -756,7 +793,7 @@ fn services(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], bad: &m
             for s in one(src) {
                 for d in one(dst.clone()) {
                     let seq = rule.trim_start_matches(|c: char| !c.is_ascii_digit()).parse::<u32>().ok().filter(|x| list.rules.last().is_none_or(|l| l.seq < *x)).unwrap_or_else(|| list.rules.last().map(|l| l.seq / 10 * 10 + 10).unwrap_or(10));
-                    list.rules.push(Rule { seq, permit, proto: proto.unwrap_or(Proto::Any), src: s, dst: d });
+                    list.rules.push(Rule { seq, permit, proto: proto.unwrap_or(Proto::Any), src: s, dst: d, sport: None, dport });
                 }
             }
         }

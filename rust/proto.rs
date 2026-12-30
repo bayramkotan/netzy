@@ -94,6 +94,7 @@ pub struct Memo {
     pub(crate) keep: usize,
     trees: BTreeMap<u16, Arc<Tree>>,
     ospf: Option<Arc<OspfState>>,
+    pub(crate) lags: Option<Arc<crate::lag::Members>>,
     pub(crate) gates: Option<Arc<crate::gate::Stands>>,
     pub(crate) bgp: Option<Arc<crate::bgp::State>>,
 }
@@ -101,6 +102,10 @@ pub struct Memo {
 pub fn stp_cost(d: &Device, i: usize) -> u32 {
     let f = &d.ifaces[i];
     f.stp_cost.unwrap_or(match (d.vendor, f.speed.as_str()) {
+        // Several cables count less than one.
+        (Vendor::Cisco, _) if f.bundle.is_some() => 3,
+        (Vendor::Comware, _) if f.bundle.is_some() => 10,
+        (_, _) if f.bundle.is_some() => 10_000,
         (Vendor::Cisco, "10") => 100,
         (Vendor::Cisco, "100") => 19,
         (Vendor::Cisco, _) => 4,
@@ -209,7 +214,7 @@ impl Lab {
     }
 
     pub fn blocked(&self, d: usize, i: usize, vlan: u16) -> bool {
-        self.devices[d].kind.switches() && self.tree(vlan).role.get(&(d, i)) == Some(&Role::Alternate)
+        self.devices[d].kind.switches() && self.tree(vlan).role.get(&(d, self.face(d, i))) == Some(&Role::Alternate)
     }
 
     /// What a bridge is known by: the lowest one becomes the root.
@@ -227,7 +232,7 @@ impl Lab {
         let n = self.devices.len();
         // Switches joined by cables, whatever the VLAN. Without a Cisco switch one tree serves every VLAN.
         let joined = |d: usize, i: usize| -> Option<(usize, usize)> {
-            let (e, j, _) = self.devices[d].ifaces[i].peer?;
+            let (e, j, _) = self.devices[d].ifaces[i].peer.filter(|_| self.face(d, i) == i)?;
             (self.devices[d].is_switchport(i) && self.devices[e].is_switchport(j) && self.up(d, i)).then_some((e, j))
         };
         let mut group: Vec<Option<usize>> = vec![None; n];
@@ -256,7 +261,7 @@ impl Lab {
         let mut links: Vec<((usize, usize), (usize, usize))> = vec![];
         for d in (0..n).filter(|&d| part(d)) {
             t.root.insert(d, (d, 0, None));
-            for i in (0..self.devices[d].ports).filter(|&i| self.devices[d].is_switchport(i) && self.up(d, i)) {
+            for i in (0..self.devices[d].ports).filter(|&i| self.devices[d].is_switchport(i) && self.up(d, i) && self.face(d, i) == i) {
                 if one(d) || self.carries(d, i, vlan) {
                     t.role.insert((d, i), Role::Designated);
                     if let Some((e, j)) = joined(d, i).filter(|x| part(x.0) && (one(d) || self.carries(x.0, x.1, vlan))) {
@@ -330,6 +335,12 @@ impl Lab {
                 }
             }
             PortKind::Svi(v) => inside.push((d, v, None)),
+            PortKind::Lag(_) => {
+                let k = self.face(d, i);
+                if k != i {
+                    send(&mut wire, d, k, None);
+                }
+            }
             PortKind::Loopback => {}
         }
         loop {
@@ -341,7 +352,7 @@ impl Lab {
                 if let Some(s) = dev.svi(vlan).filter(|&s| self.up(d, s)) {
                     out.push((d, s));
                 }
-                for p in (0..dev.ports).filter(|&p| Some(p) != from && dev.is_switchport(p) && self.carries(d, p, vlan) && !self.blocked(d, p, vlan)) {
+                for p in (0..dev.ports).filter(|&p| Some(p) != from && dev.is_switchport(p) && self.face(d, p) == p && self.carries(d, p, vlan) && !self.blocked(d, p, vlan)) {
                     send(&mut wire, d, p, self.sends_tagged(d, p, vlan).then_some(vlan));
                 }
             } else if let Some((d, p, tag)) = wire.pop() {
@@ -354,6 +365,7 @@ impl Lab {
                     }
                     continue;
                 }
+                let p = self.lag_of(d, p).unwrap_or(p);
                 let sub = (0..dev.ifaces.len()).find(|&s| {
                     let f = &dev.ifaces[s];
                     f.kind == PortKind::Sub { parent: p } && f.tag.is_some_and(|(v, native)| tag == Some(v) || (native && tag.is_none()))

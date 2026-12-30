@@ -32,6 +32,7 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
                 format!("{}.{}", blank.ifaces[parent].name, own.or(f.tag.map(|t| t.0 as u32)).unwrap_or(1))
             }
             PortKind::Svi(v) => to.vlan_iface(v),
+            PortKind::Lag(k) => to.lag_name(k, f.mode == Mode::Routed),
             PortKind::Loopback => {
                 let mut k = crate::export::number(&f.name).unwrap_or(0);
                 // Names of one's own may have the same number or none.
@@ -116,9 +117,11 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
             *name = x;
         }
     }
+    crate::lag::convert(&mut n, &mut notes);
     crate::proto_cli::convert(&mut n, from, &mut notes);
     crate::acl::convert(&mut n, from);
     crate::services::convert(&mut n, d, &mut notes);
+    crate::door::convert(&mut n, d, &mut notes);
     crate::gate::convert(&mut n, &mut notes);
     crate::bgp::convert(&mut n, &names, &mut notes);
     if to.written() && n.kind.switches() {
@@ -151,7 +154,7 @@ fn port(n: &mut Device, i: usize, from: Vendor, notes: &mut Vec<String>) {
         notes.push(format!("{}: native VLAN {v} on a subinterface has no counterpart in {}, the frames are tagged now", f.name, to.language()));
         f.tag = Some((v, false));
     }
-    if f.kind != PortKind::Physical || !switch || f.mode == Mode::Routed {
+    if !matches!(f.kind, PortKind::Physical | PortKind::Lag(_)) || !switch || f.mode == Mode::Routed {
         return;
     }
     let untouched = f.mode == Mode::Access && f.access == 1 && f.desc.is_empty() && !f.edge && f.stp_cost.is_none() && f.stp_prio.is_none();
