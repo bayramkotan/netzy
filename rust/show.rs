@@ -30,6 +30,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
     for (v, name) in d.vlans.iter().filter(|(v, n)| **v != 1 && **n != vlan_name(**v)) {
         t.extend([format!("vlan {v}"), format!(" name {name}"), "!".into()]);
     }
+    t.extend(crate::services::pools_config(d));
     t.extend(crate::proto_cli::ios_stp_config(d, compact));
     let blank = {
         let mut x = d.clone();
@@ -80,6 +81,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
         t.push("!".into());
     }
     t.extend(crate::acl::ios_config(d));
+    t.extend(crate::services::nat_config(d));
     if !d.banner.is_empty() {
         if arista {
             t.push("banner motd".into());
@@ -143,6 +145,7 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
         }
     }
     crate::acl::ios_iface(d, i).into_iter().for_each(&mut p);
+    crate::services::iface_config(d, i).into_iter().for_each(&mut p);
     crate::proto_cli::ios_iface(d, i).into_iter().for_each(&mut p);
     if f.speed != "auto" {
         p(format!("speed {}", f.speed));
@@ -782,6 +785,53 @@ static HELP: &[(&str, &str)] = &[
     ("<3000-3999>", "Number of an advanced list"),
     ("<2000-2999>", "Number of a basic list"),
     ("acl", "Access lists: which packets may pass"),
+    ("MASK", "Mask or its length, 255.255.255.0 or /24"),
+    ("dhcp", "Addresses for computers, given by this device"),
+    ("server", "The device that gives addresses"),
+    ("pool", "Addresses to give away"),
+    ("excluded-address", "Addresses that are never given away"),
+    ("excluded-address A.B.C.D", "First address that is never given away"),
+    ("binding", "Addresses that were given away"),
+    ("leases", "Addresses that were given away"),
+    ("default-router", "Gateway the computers are told"),
+    ("default-gateway", "Gateway the computers are told"),
+    ("dns-server", "Name server the computers are told"),
+    ("dns", "Name server the computers are told"),
+    ("domain-name", "Domain the computers are told"),
+    ("lease", "How long an address is lent"),
+    ("infinite", "For ever"),
+    ("<0-365>", "Days"),
+    ("service", "Services of this device"),
+    ("service dhcp", "Give addresses (is on anyway)"),
+    ("helper-address", "Pass questions for an address on to this server"),
+    ("nat", "Many computers behind one address"),
+    ("inside", "The side of your own network"),
+    ("outside", "The side of the provider"),
+    ("inside source", "Change the sender of what goes out"),
+    ("source", "Change the sender of what goes out"),
+    ("source list", "Who is translated: an access list"),
+    ("route-map", "Which packets, by a list and the way they leave"),
+    ("match", "What it looks at"),
+    ("match interface", "The way the packet leaves"),
+    ("match ip", "Something in the packet"),
+    ("ip address WORD", "Access list"),
+    ("<10-10>", "Number of the step"),
+    ("overload", "All of them share one address"),
+    ("source dynamic", "By an access list"),
+    ("dynamic access-list", "Who is translated"),
+    ("translations", "Conversations that are translated now"),
+    ("translation", "Conversations that are translated now"),
+    ("*", "All of them"),
+    ("subnet", "A network with addresses to give away"),
+    ("range", "First and last address to give away"),
+    ("prefix-len", "Length of the network"),
+    ("<1-30>", "Length of the network"),
+    ("ipv4", "Give addresses at this interface"),
+    ("dhcp-server", "Addresses for computers, given by this device"),
+    ("vrf", "A routing table; default is the usual one"),
+    ("dhcp-server vrf", "A routing table; default is the usual one"),
+    ("enable", "Switch it on"),
+    ("disable", "Switch it off"),
     ("number", "By number"),
     ("rule", "A rule: permit or deny, what, from where, to where"),
     ("<0-4294967294>", "Number of the rule, the lowest is asked first"),

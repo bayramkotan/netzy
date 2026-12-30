@@ -68,7 +68,7 @@ impl Engine {
     /// Reads a saved lab. The second part lists configuration lines that did not work.
     pub fn load(v: &Value) -> Result<(Engine, Vec<Value>), String> {
         match v["netzy"].as_u64() {
-            Some(1..=5) => {}
+            Some(1..=6) => {}
             Some(_) => return Err("this lab was written by a newer netzy".into()),
             None => return Err("this is not a netzy lab".into()),
         }
@@ -104,6 +104,7 @@ impl Engine {
             let (a, b) = (e.lab.endpoint(text(x, "a")?)?, e.lab.endpoint(text(x, "b")?)?);
             e.lab.link(a, b, delay(x)?)?;
         }
+        e.lab.give_addresses();
         e.lab.plan = v["plan"].clone();
         e.lab.drawings = v["drawings"].as_array().cloned().unwrap_or_default();
         Ok((e, notes))
@@ -154,8 +155,11 @@ impl Engine {
         let version = l
             .devices
             .iter()
-            .filter(|d| d.kind != Kind::Host)
+            .filter(|d| d.kind != Kind::Host || d.ifaces[0].client)
             .map(|d| match d.vendor {
+                _ if d.kind == Kind::Host => 6,
+                // Nor addresses from a server, nor translation.
+                _ if d.dhcp_on || !d.pools.is_empty() || !d.nat.is_empty() || d.ifaces.iter().any(|f| !f.relay.is_empty()) => 6,
                 // Older versions do not know access lists and would let everybody through.
                 _ if !d.acls.is_empty() => 5,
                 Vendor::Cisco => 1,
@@ -227,6 +231,7 @@ impl Engine {
                     "packets_in": f.count.rx, "packets_out": f.count.tx,
                     "peer": f.peer.map(|(pd, pi, _)| l.label((pd, pi))),
                     "acl_in": f.acl_in, "acl_out": f.acl_out, "kind": match f.kind { PortKind::Physical => "physical", PortKind::Sub { .. } => "sub", PortKind::Svi(_) => "vlan", PortKind::Loopback => "loopback" }, "svi": match f.kind { PortKind::Svi(v) => Some(v), _ => None },
+                    "serves": v.kind != Kind::Host && v.serves(i), "relay": f.relay.iter().map(|x| x.to_string()).collect::<Vec<_>>(), "dhcp": f.client, "nat": f.nat_side.map(|x| if x { "inside" } else { "outside" }),
                     "shutdown": f.shutdown, "speed": f.speed, "duplex": f.duplex,
                 });
                 if f.kind == PortKind::Physical && v.kind.switches() {
@@ -267,6 +272,19 @@ impl Engine {
             "statics": v.routes.iter().map(|r| json!({"network": r.net.to_string(), "via": r.via.map(|x| x.to_string()), "interface": r.out, "distance": r.distance, "name": r.name})).collect::<Vec<_>>(),
             "acls": v.acls.iter().map(|(n, a)| json!({"name": n, "basic": a.basic, "rules": a.rules.iter().map(|r| json!({"seq": r.seq, "permit": r.permit, "protocol": r.proto.name(),
                 "from": r.src.to_string(), "to": r.dst.to_string(), "hits": v.hits.get(&(n.clone(), r.seq)).copied().unwrap_or(0)})).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+            "dhcp": {
+                "on": v.dhcp_on || !v.pools.is_empty() && matches!(v.vendor, Vendor::Cisco | Vendor::Arista),
+                "pools": v.pools.iter().map(|(n, p)| json!({
+                    "name": n, "network": p.net.map(|x| x.to_string()), "gateway": p.gateway.map(|x| x.to_string()), "dns": p.dns.iter().map(|x| x.to_string()).collect::<Vec<_>>(),
+                    "free": v.free(p).iter().map(|s| json!([s.0.to_string(), s.1.to_string()])).collect::<Vec<_>>(),
+                    "used": v.leases.values().filter(|l| l.1 == *n).count(),
+                })).collect::<Vec<_>>(),
+                "leases": v.leases.iter().map(|(ip, x)| json!({"address": ip.to_string(), "mac": x.0.to_string(), "pool": x.1,
+                    "device": l.devices.iter().find(|d| d.ifaces.iter().any(|f| f.mac == x.0)).map(|d| d.name.clone())})).collect::<Vec<_>>(),
+            },
+            "can": {"pools": v.vendor.leases(), "nat": v.vendor.translates()},
+            "nat": v.nat.iter().map(|r| json!({"list": r.list, "out": r.out, "map": r.map})).collect::<Vec<_>>(),
+            "translations": v.nat_table.iter().rev().take(100).map(|x| json!({"inside": x.inside.to_string(), "outside": x.outside.to_string(), "to": x.to.to_string(), "protocol": if x.udp { "udp" } else { "icmp" }})).collect::<Vec<_>>(),
             "arp": v.arp.iter().map(|(ip, a)| json!({"address": ip.to_string(), "mac": a.mac.to_string(), "interface": v.ifaces[a.iface].name})).collect::<Vec<_>>(),
             "macs": v.macs.iter().map(|((n, m), a)| json!({"vlan": n, "mac": m.to_string(), "interface": v.ifaces[a.iface].name})).collect::<Vec<_>>(),
         })
@@ -366,7 +384,13 @@ impl Engine {
 
     /// `{"op": "ping", "from": "PC1", "to": "PC2"}` gives `{"ok": true, "result": ...}` or `{"ok": false, "error": "..."}`.
     pub fn call(&mut self, q: &Value) -> Value {
-        match self.answer(q) {
+        let r = self.answer(q);
+        // Who asks for an address gets one as soon as somebody can give it.
+        let still = ["state", "events", "help", "complete", "prompt", "ping", "traceroute", "dump", "config", "talk", "capture", "advance"];
+        if r.is_ok() && !still.contains(&q["op"].as_str().unwrap_or("")) {
+            self.lab.give_addresses();
+        }
+        match r {
             Ok(r) => json!({"ok": true, "result": r}),
             Err(e) => json!({"ok": false, "error": e}),
         }
@@ -634,10 +658,65 @@ impl Engine {
                     json!({"to": dst.to_string(), "reached": end, "hops": hops.iter().map(|h| h.iter().map(probe).collect::<Vec<_>>()).collect::<Vec<_>>()})
                 };
                 out["storm"] = json!(self.lab.sim.storm);
+                out["since"] = json!(since);
                 if q["trace"].as_bool() == Some(true) {
                     out["events"] = json!(self.events(since, KEEP_EVENTS));
                 }
                 Ok(out)
+            }
+            // What devices say to each other: ospf, stp or dhcp. "brief": only what they say all the time.
+            "talk" => {
+                let since = self.lab.next_seq - 1;
+                let only = match q["device"].as_str() {
+                    Some(n) => Some(self.lab.find(n)?),
+                    None => None,
+                };
+                let vlan = q["vlan"].as_u64().filter(|v| (1..4095).contains(v)).unwrap_or(1) as u16;
+                let brief = q["brief"].as_bool() == Some(true);
+                match text(q, "protocol")? {
+                    "ospf" if brief => self.lab.say_hello(only, true),
+                    "ospf" => self.lab.talk_ospf(only),
+                    "stp" if brief => self.lab.say_bpdu(vlan),
+                    "stp" => self.lab.talk_stp(vlan),
+                    "dhcp" => {
+                        let ask: Vec<usize> = (0..self.lab.devices.len()).filter(|&d| only.is_none_or(|o| o == d) && self.lab.devices[d].kind == Kind::Host && self.lab.devices[d].ifaces[0].client && self.lab.devices[d].on && self.lab.up(d, 0)).take(if brief { 1 } else { 40 }).collect();
+                        for d in ask {
+                            let _ = self.lab.ask_address(d);
+                        }
+                    }
+                    p => return Err(format!("\"protocol\" is ospf, stp or dhcp, not {p}")),
+                }
+                Ok(json!({"events": self.events(since, KEEP_EVENTS), "since": since, "storm": self.lab.sim.storm}))
+            }
+            // Addresses for the computers behind an interface, or one address for all: what to say, in Cisco's words, for "wish".
+            "offer" | "share" => {
+                let d = &self.lab.devices[dev(self)?];
+                let iface = |n: &str| d.iface(n).ok_or(format!("{} has no interface {n}", d.name));
+                if q["op"] == "share" {
+                    let outs: Vec<usize> = q["interfaces"].as_array().into_iter().flatten().filter_map(Value::as_str).map(iface).collect::<Result<_, _>>()?;
+                    return Ok(json!(crate::services::share(d, &outs)));
+                }
+                let i = iface(text(q, "interface")?)?;
+                let range = ip_of(q, "from")?.zip(ip_of(q, "to")?);
+                let dns: Vec<Ip> = ip_of(q, "dns")?.into_iter().collect();
+                Ok(json!(crate::services::offer(d, i, range, ip_of(q, "gateway")?, &dns)?))
+            }
+            // Frames for Wireshark: of one device, one port, or each frame once.
+            "capture" => {
+                let at = match q["device"].as_str() {
+                    None => None,
+                    Some(n) => {
+                        let d = &self.lab.devices[self.lab.find(n)?];
+                        let i = match q["interface"].as_str() {
+                            Some(i) => d.iface_name(i).ok_or(format!("{} has no interface {i}", d.name))?,
+                            None => String::new(),
+                        };
+                        Some((d.name.clone(), i))
+                    }
+                };
+                let (from, to) = (q["since"].as_u64().unwrap_or(0), q["until"].as_u64().unwrap_or(u64::MAX));
+                let (b, n) = crate::chat::pcap(self.lab.events.iter().filter(|e| e.seq > from && e.seq <= to), at.as_ref().map(|a| (a.0.as_str(), a.1.as_str())));
+                Ok(json!({"pcap": crate::chat::base64(&b), "frames": n}))
             }
             "events" => {
                 let limit = q["limit"].as_u64().unwrap_or(1000) as usize;
@@ -664,6 +743,8 @@ pub const OPS: &[(&str, &str)] = &[
     ("vendors", ""), ("wish", "device text (in Cisco's words)"), ("recipes", ""), ("recipe", "name values? to? ports? count?"), ("fill", "text values?"), ("whose", "text"), ("compare", "old new"), ("config", "device compact? to? ports?"), ("configure", "device text replace?"),
     ("plan", "answers words? try?"), ("touched", ""), ("forget-plan", ""), ("goals", ""), ("risks", ""), ("whatif", "risk all?"), ("check", ""),
     ("ping", "from to count? size? source? trace?"), ("traceroute", "from to size? source? trace?"),
+    ("offer", "device interface from? to? gateway? dns? (Cisco's words for wish)"), ("share", "device interfaces (Cisco's words for wish)"),
+    ("talk", "protocol (ospf, stp or dhcp) device? vlan? brief?"), ("capture", "since? until? device? interface?"),
     ("events", "since? limit?"), ("advance", "seconds"),
 ];
 
@@ -678,8 +759,8 @@ pub fn commands(kind: Kind, vendor: Vendor) -> Vec<Value> {
         return crate::tree::commands(vendor, kind).iter().map(|(m, c)| json!({"mode": m, "command": c})).collect();
     }
     let modes: &[(char, &str)] = match vendor.family() {
-        Vendor::Cisco => &[('U', "user"), ('P', "privileged"), ('C', "config"), ('I', "interface"), ('V', "vlan"), ('R', "router"), ('L', "access list")],
-        _ => &[('U', "user"), ('S', "system"), ('I', "interface"), ('V', "vlan"), ('R', "ospf"), ('A', "ospf area"), ('L', "access list")],
+        Vendor::Cisco => &[('U', "user"), ('P', "privileged"), ('C', "config"), ('I', "interface"), ('V', "vlan"), ('R', "router"), ('L', "access list"), ('D', "dhcp pool"), ('M', "route map")],
+        _ => &[('U', "user"), ('S', "system"), ('I', "interface"), ('V', "vlan"), ('R', "ospf"), ('A', "ospf area"), ('L', "access list"), ('D', "address pool")],
     };
     let mut out = vec![];
     for (k, (m, name)) in modes.iter().enumerate().filter(|x| match x.1 .0 {

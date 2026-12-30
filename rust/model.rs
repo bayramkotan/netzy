@@ -236,6 +236,14 @@ pub struct Iface {
     /// Names of the lists that packets are checked against, coming in and going out.
     pub acl_in: Option<String>,
     pub acl_out: Option<String>,
+    /// Gives addresses to who asks here, where a vendor wants that said.
+    pub serve: bool,
+    /// Servers that questions for an address are passed on to.
+    pub relay: Vec<Ip>,
+    /// A computer that asks for its address.
+    pub client: bool,
+    /// Inside (true) or outside of the address translation.
+    pub nat_side: Option<bool>,
     pub count: Counters,
     /// The other end of the cable: device, port, one-way delay in microseconds.
     pub peer: Option<(usize, usize, u64)>,
@@ -283,6 +291,14 @@ pub struct Device {
     pub acls: BTreeMap<String, crate::acl::Acl>,
     /// How many packets a rule decided about: list and number of the rule.
     pub hits: BTreeMap<(String, u32), u64>,
+    pub dhcp_on: bool,
+    pub pools: BTreeMap<String, crate::services::Pool>,
+    /// Addresses no pool gives away.
+    pub excluded: Vec<crate::services::Span>,
+    pub leases: BTreeMap<Ip, (Mac, String)>,
+    pub nat: Vec<crate::services::Nat>,
+    pub maps: BTreeMap<String, crate::services::Choice>,
+    pub nat_table: Vec<crate::services::Talk>,
     /// The configuration, statement by statement, where it is what the device keeps.
     pub text: Vec<String>,
     /// Changes that wait for a commit.
@@ -334,6 +350,13 @@ impl Device {
             ospf: None,
             acls: BTreeMap::new(),
             hits: BTreeMap::new(),
+            dhcp_on: false,
+            pools: BTreeMap::new(),
+            excluded: vec![],
+            leases: BTreeMap::new(),
+            nat: vec![],
+            nat_table: vec![],
+            maps: BTreeMap::new(),
             text: vec![],
             draft: None,
             past: vec![],
@@ -383,6 +406,8 @@ impl Device {
         self.stp = crate::proto::Stp::new(self.vendor);
         self.ospf = None;
         self.acls.clear();
+        self.no_services();
+        self.leases.clear();
         self.forget();
     }
 
@@ -418,7 +443,21 @@ impl Device {
         }
     }
 
+    pub fn no_services(&mut self) {
+        self.dhcp_on = false;
+        self.ifaces.iter_mut().for_each(|f| {
+            f.serve = false;
+            f.relay.clear();
+            f.nat_side = None;
+        });
+        self.pools.clear();
+        self.excluded.clear();
+        self.nat.clear();
+        self.maps.clear();
+    }
+
     pub fn forget(&mut self) {
+        self.nat_table.clear();
         self.arp.clear();
         self.macs.clear();
         self.waiting.clear();
@@ -451,6 +490,10 @@ impl Device {
             acl_in: None,
             acl_out: None,
             edge: false,
+            serve: false,
+            relay: vec![],
+            client: false,
+            nat_side: None,
             ospf_cost: None,
             ospf_prio: None,
             ospf_area: None,
@@ -482,6 +525,7 @@ impl Device {
         }
         n.routes.clear();
         n.acls.clear();
+        n.no_services();
         n.gateway = None;
         n.ip_routing = self.kind != Kind::Switch;
         n.banner.clear();
@@ -694,6 +738,8 @@ pub struct Lab {
     pub drawings: Vec<serde_json::Value>,
     /// What a planned network was planned from, see `plan`.
     pub plan: serde_json::Value,
+    /// Number of the last question for an address.
+    pub(crate) dhcp_id: u32,
     pub(crate) memo: std::sync::Mutex<crate::proto::Memo>,
 }
 
@@ -712,6 +758,7 @@ impl Lab {
             sim: Default::default(),
             drawings: vec![],
             plan: serde_json::Value::Null,
+            dhcp_id: 0,
             memo: Default::default(),
         }
     }

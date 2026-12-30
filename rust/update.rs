@@ -298,8 +298,12 @@ fn aside(h: &mut dyn Host, p: &Place, c: &Copy, before: bool) {
 pub fn lab_version(h: &mut dyn Host) -> Option<String> {
     let p = place(h);
     let f = p.join(&[&p.lab(), "data", "flutter_assets", "version.json"]);
-    let v: Value = serde_json::from_str(&h.read(&f).ok()?).ok()?;
-    v["version"].as_str().map(String::from)
+    let v = h.read(&f).ok().and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).ok());
+    match v.as_ref().and_then(|v| v["version"].as_str()) {
+        Some(v) => Some(v.into()),
+        // The program is there, but half: "?" is older than everything, so it is put in order.
+        None => h.exists(&p.lab_program()).then(|| "?".into()),
+    }
 }
 
 /// The newest Netzy Lab this account can get.
@@ -424,6 +428,9 @@ pub fn update(h: &mut dyn Host, check: bool, as_json: bool) -> Result<i32, Strin
         let first = p.short(&list[0].at[0]);
         h.print(&format!("There are {} copies of netzy; the command starts the first: {first}\n", list.len()));
     }
+    if lab.is_none() && p.lab_asset(MINE).is_some() {
+        h.print("Netzy Lab, the graphical program, is not on this computer. This gets it: nz gui\n");
+    }
     let todo: Vec<&Copy> = list.iter().filter(|c| old(c)).collect();
     if todo.is_empty() && !lab_old {
         return Ok(i32::from(list.iter().any(|c| c.latest.is_err())));
@@ -485,6 +492,7 @@ pub fn gui(h: &mut dyn Host, file: Option<&str>) -> Result<i32, String> {
     if behind {
         h.print(&match &have {
             None => "Netzy Lab is not installed here yet. Getting it...\n".to_string(),
+            Some(v) if v == "?" => "Netzy Lab is not complete here. Installing it again...\n".to_string(),
             Some(v) => format!("Netzy Lab is {v}, netzy is {MINE}. Updating Netzy Lab...\n"),
         });
         let r = lab_latest(h).and_then(|v| match &have {

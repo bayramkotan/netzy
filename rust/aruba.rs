@@ -192,6 +192,17 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
     away.sort_by_key(|l| (!l.starts_with("no interface"), !l.starts_with("no ip route"), l.starts_with("no vlan")));
     for (h, own) in &new {
         let was = old.iter().find(|o| o.0 == *h);
+        if h.starts_with("dhcp") && h.contains("server") && !h.contains("ipv4") {
+            // Pools lie inside pools of words: the whole server is written anew.
+            if was.is_none_or(|w| w.1 != *own) {
+                if was.is_some() {
+                    out.push(format!("no {h}"));
+                }
+                out.push(h.clone());
+                out.extend(own.iter().map(|l| l.trim_start().to_string()));
+            }
+            continue;
+        }
         let none = vec![];
         let had = was.map(|o| &o.1).unwrap_or(&none);
         let mut c: Vec<String> = vec![];

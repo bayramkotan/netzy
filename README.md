@@ -10,7 +10,7 @@ npm install -g netzy-js
 cargo install netzy
 ```
 
-Later, `netzy update` brings every copy on the computer to the newest version, whichever way it was installed: pip, pipx, uv, npm, cargo or a release file. `netzy update --check` only looks.
+Later, `netzy update` brings every copy on the computer to the newest version, whichever way it was installed: pip, pipx, uv, npm, cargo or a release file. `netzy update --check` only looks. Netzy Lab, when it is installed, is updated with it.
 
 Two commands are installed, `netzy` and the short `nz`. They are the same. No device images, no virtual machines and no administrator rights are needed.
 
@@ -20,6 +20,8 @@ Two commands are installed, `netzy` and the short `nz`. They are the same. No de
 nz new two-routers          a ready-made lab in this folder (nz templates lists them)
 nz show                     devices, addresses, cables
 nz trace PC1 PC2            one packet, step by step
+nz talk ospf                what the devices say to each other: ospf, stp or dhcp
+nz capture a.pcap PC1 PC2   record it for Wireshark
 nz R1 "show ip route"       a command on a device
 nz console R1               sit down at the device: Tab, ? and history work
 nz gui                      the same lab in Netzy Lab, the graphical program (not public yet)
@@ -76,7 +78,7 @@ stops          SW1 fails: SALES-1 -x-> INTERNET, ...
 keeps working  cable EDGE1:ge-0/0/0 - ISP1:GigabitEthernet0/0
 ```
 
-`nz check` and `nz whatif` work in every lab, planned or not. The provider and the internet are played by a few routers with routes back; address translation (NAT) is not simulated yet, a real network needs it there.
+`nz check` and `nz whatif` work in every lab, planned or not. Computers get their addresses from the gateways (DHCP), and the way out translates them (NAT), where the vendor can do that. The provider and the internet are played by a few routers.
 
 ## Templates for any vendor
 
@@ -123,13 +125,15 @@ This part was tested against the simulated devices on a serial line, not yet aga
 | OSPF | areas and border routers, router IDs, costs, passive interfaces, designated routers, default route, redistribution; all vendors as neighbours. A missing neighbour is explained: `no neighbour R2: area 0 here, area 1 there` |
 | IPv4 | ARP and proxy ARP, longest match, static, default and floating static routes, subinterfaces (802.1Q), VLAN interfaces, loopbacks, secondary addresses, TTL |
 | Access lists | permit and deny by source, destination and protocol (ip, icmp, tcp, udp), in or out at interfaces with an address: Cisco, Arista and Aruba lists, Huawei and HPE `acl`, Junos firewall filters, SR Linux ACLs, RouterOS `/ip firewall filter` in the forward chain. A dropped packet names the rule. Ports and logging are not simulated |
+| DHCP | address pools with exclusions, gateway and name server, relays, and computers that ask (`ip dhcp`); in the words of every vendor. SR Linux has only the relay. Lease times are read and not simulated |
+| NAT | many computers behind the address of an interface (overload, masquerade): Cisco with inside, outside and route-maps for two lines, Arista, Huawei, HPE, Junos (as on SRX) and RouterOS. AOS-CX and SR Linux do not translate, and say so. Static translation and port forwarding are not simulated |
 | ICMP | ping, traceroute, unreachable, time exceeded |
 | Command language | Cisco IOS: about 185 commands with abbreviations, `?`, Tab, `do`, `no`, `interface range`, output filters (`\| include`) and the messages of the device. `nz commands router` lists them, `--vendor` those of the others. Huawei VRP: about 170 commands with views, `display`, `undo`, `display this` and hybrid ports; `nz add router R1 --vendor huawei`, `nz commands router --vendor huawei`. Arista EOS (about 185) and HPE Comware (about 170) have their own forms: `ip address 10.0.0.1/24`, `port access vlan 10`; their tables look like those of Cisco and Huawei. Aruba AOS-CX (about 140) has its own commands and tables |
 | A draft first | Juniper Junos and Nokia SR Linux change a draft: `set`, `delete`, `edit`, `show \| compare`, `commit check`, `commit confirmed`, `rollback 1`; `enter candidate`, `diff`, `commit now`, `save startup`. A mistake stops the commit and says where it is. Configurations are read as `set` lines or as blocks |
 | Menus | MikroTik RouterOS 7: `/ip address add`, `set [find interface=ether1]`, `remove`, `print`, `/export`. Bridges with VLAN filtering, VLAN interfaces, routes, OSPF; every change works at once and is kept |
 | Between vendors | `nz convert FILE` translates a configuration and lists every line it could not carry over. `nz vendor R1 huawei` exchanges a device in the lab; cables and configuration stay |
 
-A command that exists on real devices but not here says so (`% netzy does not simulate this command yet.`) instead of pretending. Spanning tree and OSPF are always in the state they settle in: their own messages are not sent as packets, and convergence takes no time. A loop of switches without spanning tree ends as a reported broadcast storm. BGP, IS-IS, IPv6 and real devices over SSH are planned on the same engine.
+A command that exists on real devices but not here says so (`% netzy does not simulate this command yet.`) instead of pretending. Spanning tree and OSPF are always in the state they settle in, and convergence takes no time. Their messages can be watched and recorded: `nz talk ospf` tells the way from the first hello to the full neighbour, with real hello, database, request, update and acknowledge packets, and `nz talk stp` the election of the root. A loop of switches without spanning tree ends as a reported broadcast storm. BGP, IS-IS, IPv6 and real devices over SSH are planned on the same engine.
 
 ## Python
 
@@ -180,6 +184,8 @@ Every operation is a JSON request, `{"op": "ping", "from": "PC1", "to": "PC2"}`,
 | `vendors` `recipes` `recipe` `fill` | templates with values |
 | `plan` `goals` `check` `risks` `whatif` | a network from answers; who should reach whom; mistakes with a repair; what fails when something breaks |
 | `wish` | configuration lines in Cisco's words, as the commands of a device of any vendor |
+| `offer` `share` | DHCP for a network and NAT for a device, as lines for `wish` |
+| `talk` `capture` | the messages of OSPF, spanning tree and DHCP, as steps like those of a ping; the frames of any of it as a pcap file in base64 |
 | `ping` `traceroute` `events` `advance` | send packets and receive every step with time, device, port and frame, ready to animate |
 
 The state of a lab contains nothing vendor specific. Command languages sit on top of it.

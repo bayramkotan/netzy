@@ -88,6 +88,9 @@ impl Host for Js {
     fn write(&mut self, path: &str, text: &str) -> Result<(), String> {
         result(ask(json!({"do": "write", "path": path, "text": text}))).map(|_| ())
     }
+    fn bytes(&mut self, path: &str, b: &[u8]) -> Result<(), String> {
+        result(ask(json!({"do": "write", "path": path, "base64": crate::chat::base64(b)}))).map(|_| ())
+    }
     fn exists(&mut self, path: &str) -> bool {
         ask(json!({"do": "exists", "path": path})) == true
     }

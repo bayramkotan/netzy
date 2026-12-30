@@ -12,6 +12,10 @@ use serde_json::{json, Value};
 pub trait Host {
     fn read(&mut self, path: &str) -> Result<String, String>;
     fn write(&mut self, path: &str, text: &str) -> Result<(), String>;
+    /// A file that is not text.
+    fn bytes(&mut self, _path: &str, _b: &[u8]) -> Result<(), String> {
+        Err("this netzy writes only text files".into())
+    }
     fn exists(&mut self, path: &str) -> bool;
     fn print(&mut self, text: &str);
     fn error(&mut self, text: &str);
@@ -82,6 +86,8 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("ping", "FROM TO [--count N] [--size N]", "TO is an address or a device"),
     ("traceroute", "FROM TO", "the routers on the way"),
     ("trace", "FROM TO [--cold] [--all]", "follow one packet through every device; --cold: before anybody has learned an address"),
+    ("talk", "ospf|stp|dhcp [DEVICE] [--all]", "what the devices say to each other, message by message: hellos, the election of the root, addresses"),
+    ("capture", "FILE FROM TO | FILE ospf|stp|dhcp [DEVICE]", "record a ping or a talk for Wireshark (.pcap)"),
     ("config", "DEVICE [--to V]", "print the configuration, also in the language of another vendor"),
     ("vendors", "", "whose devices there are"),
     ("load", "DEVICE FILE [--replace]", "type a configuration file into a device (- reads standard input)"),
@@ -727,6 +733,35 @@ impl App<'_> {
                 }
                 return Ok(!good as i32);
             }
+            ("talk", [p, rest @ ..]) if rest.len() < 2 => {
+                result = self.call(json!({"op": "talk", "protocol": p, "device": rest.first()}))?;
+                if a.json {
+                    self.json(&result);
+                } else if result["events"].as_array().is_none_or(|e| e.is_empty()) {
+                    self.say(match *p {
+                        "ospf" => "No device speaks OSPF here.",
+                        "stp" => "No switch speaks spanning tree here.",
+                        _ => "No computer asks for its address here (ip dhcp).",
+                    });
+                    return Ok(1);
+                } else {
+                    self.events(&result, a.all || *p == "stp");
+                }
+            }
+            ("capture", [file, what @ ..]) if (1..=2).contains(&what.len()) => {
+                let talks = ["ospf", "stp", "dhcp"].contains(&what[0]);
+                let r = if talks { self.call(json!({"op": "talk", "protocol": what[0], "device": what.get(1)}))? } else {
+                    let [x, y] = what else { return Err("say from where to where: nz capture ping.pcap PC1 PC2".into()) };
+                    self.call(json!({"op": "ping", "from": x, "to": y, "count": a.count.unwrap_or(5), "trace": true}))?
+                };
+                let since = r["since"].as_u64().unwrap_or(0);
+                let (b, n) = crate::chat::pcap(self.lab()?.lab.events.iter().filter(|e| e.seq > since), None);
+                if n == 0 {
+                    return Err("nothing was sent, there is nothing to record".into());
+                }
+                self.h.bytes(file, &b)?;
+                self.say(&format!("{n} frames are in {file}; Wireshark opens it"));
+            }
             ("config", [d]) => {
                 result = self.call(json!({"op": "config", "device": d, "compact": true, "to": a.to}))?;
                 if let Some(c) = result["config"].as_str().map(String::from).filter(|_| !a.json) {
@@ -977,10 +1012,23 @@ impl App<'_> {
     }
 
     fn steps(&mut self, from: &str, r: &Value, all: bool) {
+        self.say(&format!("{from} to {}\n", r["to"].as_str().unwrap_or("")));
+        self.events(r, all);
+        let p = &r["probes"][0];
+        let end = match p["result"].as_str().unwrap_or("") {
+            "reply" => self.paint("32", &format!("answered in {} ms", num(&p["ms"]))),
+            "unreachable" => self.paint("31", &format!("{} says: unreachable", p["from"].as_str().unwrap_or(""))),
+            "no-route" => self.paint("31", "no route"),
+            _ => self.paint("31", "no answer"),
+        };
+        self.say(&format!("\n{end}"));
+        self.storm(r);
+    }
+
+    fn events(&mut self, r: &Value, all: bool) {
         let events = r["events"].as_array().cloned().unwrap_or_default();
         let start = events.first().map(|e| e["time_us"].as_u64().unwrap_or(0)).unwrap_or(0);
         let kinds: Vec<(String, bool)> = self.lab().map(|e| e.lab.devices.iter().map(|d| (d.name.clone(), d.kind.switches())).collect()).unwrap_or_default();
-        self.say(&format!("{from} to {}\n", r["to"].as_str().unwrap_or("")));
         let mut shown = 0;
         for e in &events {
             let (k, dev) = (e["kind"].as_str().unwrap_or(""), e["device"].as_str().unwrap_or(""));
@@ -997,10 +1045,12 @@ impl App<'_> {
             let port = Device::short(e["interface"].as_str().unwrap_or(""));
             let text = e["text"].as_str().unwrap_or("");
             let vlan = e["frame"]["vlan"].as_u64().filter(|_| k == "send").map(|v| format!("  [VLAN {v}]")).unwrap_or_default();
-            let proto = if k == "send" { format!("{} ", e["frame"]["protocol"].as_str().unwrap_or("").to_uppercase()) } else { String::new() };
+            let word = e["frame"]["protocol"].as_str().unwrap_or("").to_uppercase();
+            let proto = if k == "send" && !text.starts_with(&word) { format!("{word} ") } else { String::new() };
             let color = match k {
                 "drop" | "storm" | "conflict" => "31",
-                "route" => "35",
+                "route" | "nat" => "35",
+                "ospf" | "stp" | "dhcp" => "33",
                 "learn" | "arp" => "2",
                 "deliver" => "32",
                 _ => "36",
@@ -1009,15 +1059,6 @@ impl App<'_> {
             let k = self.paint(color, &format!("{k:<8}"));
             self.say(&format!("{at:>8} ms  {dev:<10} {port:<11} {k} {proto}{text}{vlan}"));
         }
-        let p = &r["probes"][0];
-        let end = match p["result"].as_str().unwrap_or("") {
-            "reply" => self.paint("32", &format!("answered in {} ms", num(&p["ms"]))),
-            "unreachable" => self.paint("31", &format!("{} says: unreachable", p["from"].as_str().unwrap_or(""))),
-            "no-route" => self.paint("31", "no route"),
-            _ => self.paint("31", "no answer"),
-        };
-        self.say(&format!("\n{end}"));
-        self.storm(r);
     }
 
     // ---- device sessions ----
@@ -1285,7 +1326,12 @@ fn said(key: &str, args: &Value) -> String {
         "lines" => "Two lines to the internet, best from two providers. When the first one fails, the second takes over.",
         "lines_edges" => "Two lines to the internet at two routers. One line or one router may fail.",
         "mixed" => "Several vendors work together here, because all of them speak the same standards.",
-        "world" => "The provider and the internet are played by a few devices, so that everything can be tested. Real networks also need address translation (NAT) there; it comes in a later version.",
+        "world" => "The provider and the internet are played by a few devices, so that everything can be tested.",
+        "dhcp" => "Computers get their address by themselves (DHCP), here {first} to {last}. Nobody types addresses; the first nine stay free for printers and servers.",
+        "nat" => "Private addresses do not exist on the internet. The router lets everybody out with its one public address and brings the answers back (NAT).",
+        "nat_none" => "This router does not translate addresses (NAT), so the provider knows the private networks here. In a real network a firewall or another router has to do that.",
+        "host_dhcp" => "asks for an address, and nobody gives one",
+        "nat_sides" => "translates addresses, but its interfaces do not say what is inside and what is outside",
         "twice" => "{address} is also used by {other}",
         "loose" => "has no cable",
         "host_address" => "has no address",

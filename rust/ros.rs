@@ -35,14 +35,19 @@ static MENUS: &[Menu] = &[
     m("ip address", "address interface network comment disabled", true),
     m("ip route", "dst-address gateway distance blackhole comment disabled", true),
     m("ip firewall filter", "chain in-interface out-interface src-address dst-address protocol action comment disabled", true),
+    m("ip pool", "name ranges comment", true),
+    m("ip dhcp-server", "name interface relay address-pool lease-time comment disabled", true),
+    m("ip dhcp-server network", "address gateway dns-server netmask domain comment", true),
+    m("ip dhcp-relay", "name interface dhcp-server local-address comment disabled", true),
+    m("ip firewall nat", "chain out-interface src-address dst-address protocol action comment disabled", true),
     m("routing ospf instance", "name version router-id originate-default redistribute comment disabled", true),
     m("routing ospf area", "name area-id instance type comment disabled", true),
     m("routing ospf interface-template", "area interfaces networks cost priority passive type comment disabled", true),
 ];
 /// Menus that only show something.
-static VIEWS: &[&str] = &["interface", "interface bridge host", "ip arp", "ip neighbor", "routing ospf neighbor", "routing ospf interface", "system resource"];
+static VIEWS: &[&str] = &["interface", "interface bridge host", "ip arp", "ip dhcp-server lease", "ip firewall connection", "ip neighbor", "routing ospf neighbor", "routing ospf interface", "system resource"];
 const LATER: &str = "caps-man certificate console disk dude file log mpls partitions port ppp queue radius snmp special-login tool user zerotier wifi container ipv6 \
-    routing/bgp routing/filter ip/firewall/nat ip/firewall/mangle ip/firewall/address-list ip/firewall/raw ip/dhcp-server ip/dhcp-client ip/pool ip/dns ip/service ip/settings ip/ssh interface/bonding interface/list interface/wireguard interface/eoip system/ntp system/clock system/package system/scheduler system/script system/user system/logging system/routerboard";
+    routing/bgp routing/filter ip/firewall/mangle ip/firewall/address-list ip/firewall/raw ip/dhcp-client ip/dns ip/service ip/settings ip/ssh interface/bonding interface/list interface/wireguard interface/eoip system/ntp system/clock system/package system/scheduler system/script system/user system/logging system/routerboard";
 
 #[derive(Clone, PartialEq, Debug)]
 struct Item {
@@ -58,7 +63,8 @@ impl Item {
     }
     fn set(&mut self, k: &str, v: &str) {
         // What is so anyway is not written down.
-        let usual = matches!((k, v), ("originate-default", "never") | ("note", "") | ("show-at-login", "no") | ("redistribute" | "tagged" | "untagged", "") | ("disabled" | "edge" | "vlan-filtering" | "blackhole" | "passive", "no") | ("pvid", "1") | ("frame-types", "admit-all") | ("comment", "") | ("edge", "auto"))
+        let usual = matches!((k, v), ("originate-default", "never") | ("note", "") | ("show-at-login", "no") | ("redistribute" | "tagged" | "untagged", "") | ("edge" | "vlan-filtering" | "blackhole" | "passive", "no") | ("pvid", "1") | ("frame-types", "admit-all") | ("comment", "") | ("edge", "auto"))
+            || (k, v) == ("disabled", "no") && !self.path.starts_with("ip dhcp-")
             || self.path == "ip route" && (k, v) == ("distance", "1")
             || self.path == "interface bridge" && matches!((k, v), ("protocol-mode", "rstp") | ("priority", "0x8000"));
         match self.kv.iter_mut().find(|x| x.0 == k) {
@@ -448,6 +454,61 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
             }
         }
     }
+    // ---- addresses to give away, translation ----
+    let ips = |s: &str| -> Vec<Ip> { s.split(',').filter_map(|x| x.parse().ok()).collect() };
+    for (k, x) in of("ip dhcp-server") {
+        let (Some(i), Some((_, p))) = (n.iface(x.get("interface")), all("ip pool").find(|p| p.1.get("name") == x.get("address-pool"))) else {
+            bad.push((k, format!("DHCP server {} needs an interface and an address-pool that exist", x.get("name"))));
+            continue;
+        };
+        let ranges: Vec<(Ip, Ip)> = p.get("ranges").split(',').filter_map(|r| r.split('-').next()?.parse().ok().zip(r.rsplit('-').next()?.parse().ok())).collect();
+        let Some(first) = ranges.first().map(|r| r.0) else { continue };
+        let net = of("ip dhcp-server network").find_map(|w| Net::parse(w.1.get("address")).filter(|a| a.contains(first)).map(|a| (a, w.1)));
+        let pool = crate::services::Pool {
+            net: net.map(|a| a.0).or(n.ifaces[i].ips.iter().find(|a| a.contains(first)).map(|a| Net::new(a.network(), a.len))),
+            gateway: net.and_then(|w| ips(w.1.get("gateway")).first().copied()),
+            dns: net.map(|w| ips(w.1.get("dns-server"))).unwrap_or_default(),
+            ranges,
+            skip: vec![],
+        };
+        n.pools.insert(p.get("name").into(), pool);
+        n.ifaces[i].serve = true;
+        n.dhcp_on = true;
+    }
+    for (k, x) in of("ip dhcp-relay") {
+        match n.iface(x.get("interface")) {
+            Some(i) => n.ifaces[i].relay = ips(x.get("dhcp-server")),
+            None => bad.push((k, format!("there is no interface {}", x.get("interface")))),
+        }
+    }
+    for (k, x) in of("ip firewall nat") {
+        use crate::acl::*;
+        let out = x.get("out-interface");
+        if x.get("chain") != "srcnat" || !matches!(x.get("action"), "masquerade" | "accept") {
+            bad.push((k, "netzy simulates chain srcnat with action masquerade or accept".into()));
+            continue;
+        }
+        if n.iface(out).is_none() {
+            bad.push((k, "netzy needs the out-interface of a srcnat rule".into()));
+            continue;
+        }
+        let part = |s: &str| if s.is_empty() { ANY } else { Net::parse(s).map(|n| Net::new(n.network(), n.len)).or(s.parse().ok().map(|i| Net::new(i, 32))).unwrap_or(ANY) };
+        let rule = Rule { seq: 0, permit: x.get("action") == "masquerade", proto: Proto::read(x.get("protocol")).unwrap_or(Proto::Any), src: part(x.get("src-address")), dst: part(x.get("dst-address")) };
+        let label = x.get("comment");
+        let good = !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
+        // Rules of one interface that carry the same comment, or none, are one list.
+        let name = if good && !n.nat.iter().any(|r| r.list == label && r.out != out) { label.to_string() } else { format!("NAT-{out}") };
+        let mine = n.nat.iter().any(|r| r.list == name);
+        if !mine {
+            n.nat.push(crate::services::Nat { list: name.clone(), out: out.into(), map: String::new() });
+        }
+        let filter = [&n.ifaces].into_iter().flatten().any(|f| f.acl_in.as_deref() == Some(&name) || f.acl_out.as_deref() == Some(&name));
+        if !filter {
+            let l = n.acls.entry(name).or_default();
+            l.add(None, rule, 10);
+            l.basic = l.rules.iter().all(|r| r.dst.len == 0 && r.proto == Proto::Any);
+        }
+    }
     // ---- OSPF ----
     if let Some((_, x)) = of("routing ospf instance").next().filter(|_| n.kind != Kind::Switch) {
         let mut o = crate::proto::Ospf::new(1);
@@ -507,6 +568,14 @@ fn value(path: &str, k: &str, v: &str) -> Result<String, String> {
         (_, "edge") => fail(),
         (_, "pvid" | "vlan-id") => v.parse::<u16>().ok().filter(|v| (1..=4094).contains(v)).map(|v| v.to_string()).ok_or(format!("value of {k} out of range (1..4094)")),
         (_, "vlan-ids") => Vlans::parse(v).map(|_| v.to_string()).ok_or(format!("input does not match any value of {k}")),
+        ("ip dhcp-server network", "address") => Net::parse(v).map(|n| Net::new(n.network(), n.len).to_string()).ok_or("invalid value for argument address".into()),
+        (_, "ranges") if v.split(',').all(|r| r.split('-').count() <= 2 && r.split('-').all(|x| x.parse::<Ip>().is_ok())) => ok(v),
+        (_, "ranges") => Err("invalid value for argument ranges".into()),
+        (_, "gateway" | "dns-server" | "dhcp-server") if path.starts_with("ip dhcp") => if v.split(',').all(|x| x.parse::<Ip>().is_ok()) { ok(v) } else { Err(format!("invalid value for argument {k}")) },
+        (_, "local-address" | "relay") => v.parse::<Ip>().map(|i| i.to_string()).map_err(|_| format!("invalid value for argument {k}")),
+        ("ip firewall nat", "chain") if matches!(v, "srcnat" | "dstnat") => ok(v),
+        ("ip firewall nat", "action") if matches!(v, "accept" | "masquerade") => ok(v),
+        ("ip firewall nat", "chain" | "action") => fail(),
         (_, "address") => match Net::parse(v) {
             Some(n) if usable(n.ip) => Ok(if v.contains('/') { n.to_string() } else { format!("{}/32", n.ip) }),
             _ => Err("invalid value for argument address".into()),
@@ -668,6 +737,14 @@ impl Lab {
                 self.devices[d].arp.clear();
                 return ok("");
             }
+            ("ip dhcp-server lease", "remove") => {
+                self.devices[d].leases.clear();
+                return ok("");
+            }
+            ("ip firewall connection", "remove") => {
+                self.devices[d].nat_table.clear();
+                return ok("");
+            }
             ("interface" | "interface ethernet", "reset-counters") => {
                 self.devices[d].ifaces.iter_mut().for_each(|f| f.count = Counters::default());
                 return ok("");
@@ -719,7 +796,7 @@ impl Lab {
         for (k, v) in &new {
             let known = |x: &str| dev.iface(x).is_some() || items(&dev.text).iter().any(|i| i.path == "interface bridge" && i.get("name") == x);
             let names: Vec<&str> = match (path, k.as_str()) {
-                ("interface bridge port" | "interface vlan" | "ip address", "interface") | ("ip firewall filter", "in-interface" | "out-interface") | ("interface bridge port" | "interface bridge vlan", "bridge") => vec![v],
+                ("interface bridge port" | "interface vlan" | "ip address", "interface") | ("ip dhcp-server" | "ip dhcp-relay", "interface") | ("ip firewall filter" | "ip firewall nat", "in-interface" | "out-interface") | ("interface bridge port" | "interface bridge vlan", "bridge") => vec![v],
                 ("interface bridge vlan", "tagged" | "untagged") => v.split(',').filter(|x| !x.is_empty()).collect(),
                 _ => vec![],
             };
@@ -734,7 +811,11 @@ impl Lab {
                     "interface bridge vlan" => &["bridge", "vlan-ids"],
                     "interface vlan" => &["interface", "vlan-id"],
                     "ip address" => &["address", "interface"],
-                    "ip firewall filter" => &["chain"],
+                    "ip firewall filter" | "ip firewall nat" => &["chain"],
+                    "ip pool" => &["ranges"],
+                    "ip dhcp-server" => &["interface"],
+                    "ip dhcp-server network" => &["address"],
+                    "ip dhcp-relay" => &["interface", "dhcp-server"],
                     "routing ospf area" => &["instance", "name"],
                     "routing ospf interface-template" => &["area"],
                     _ => &[],
@@ -924,7 +1005,9 @@ impl Lab {
                 t.push("Flags: D - DYNAMIC".into());
                 t.push(table(&["#", "", "MAC-ADDRESS", "VID", "ON-INTERFACE"], dev.macs.iter().filter(|(_, l)| self.now - l.at < MAC_AGE && up(l.iface)).enumerate().map(|(n, ((v, m), l))| vec![n.to_string(), "D".into(), m.to_string().to_uppercase(), v.to_string(), dev.ifaces[l.iface].name.clone()]).collect()));
             }
-            "ip firewall filter" | "routing ospf instance" | "routing ospf area" | "routing ospf interface-template" => {
+            "ip dhcp-server lease" => t.push(table(&["#", "", "ADDRESS", "MAC-ADDRESS", "SERVER", "STATUS"], dev.leases.iter().enumerate().map(|(n, (ip, l))| vec![n.to_string(), "D".into(), ip.to_string(), l.0.to_string().to_uppercase(), l.1.clone(), "bound".into()]).collect())),
+            "ip firewall connection" => t.push(table(&["#", "", "PROTOCOL", "SRC-ADDRESS", "DST-ADDRESS", "REPLY-DST-ADDRESS"], dev.nat_table.iter().enumerate().map(|(n, x)| vec![n.to_string(), "s".into(), if x.udp { "udp" } else { "icmp" }.into(), x.inside.to_string(), x.to.to_string(), x.outside.to_string()]).collect())),
+            "ip pool" | "ip dhcp-server" | "ip dhcp-server network" | "ip dhcp-relay" | "ip firewall nat" | "ip firewall filter" | "routing ospf instance" | "routing ospf area" | "routing ospf interface-template" => {
                 t.push("Flags: X - disabled".into());
                 t.extend(self.ros_items(d, path).iter().enumerate().map(|(n, x)| format!("{n:>2} {} {}", flag(x), x.kv.iter().filter(|x| x.0 != "disabled").map(|(k, v)| format!("{k}={}", quote(v))).collect::<Vec<_>>().join(" "))));
             }
@@ -1018,6 +1101,9 @@ impl Lab {
                                 "area" => items(&dev.text).iter().filter(|x| x.path == "routing ospf area").map(|x| x.get("name").to_string()).collect(),
                                 "instance" => items(&dev.text).iter().filter(|x| x.path == "routing ospf instance").map(|x| x.get("name").to_string()).collect(),
                                 "disabled" | "vlan-filtering" | "edge" => vec!["yes".into(), "no".into()],
+                                "chain" if p == "ip firewall nat" => vec!["srcnat".into()],
+                                "action" if p == "ip firewall nat" => ["masquerade", "accept"].map(String::from).to_vec(),
+                                "address-pool" => items(&dev.text).iter().filter(|x| x.path == "ip pool").map(|x| x.get("name").to_string()).collect(),
                                 "chain" => ["forward", "input", "output"].map(String::from).to_vec(),
                                 "action" => ["accept", "drop", "reject"].map(String::from).to_vec(),
                                 "protocol" => ["icmp", "tcp", "udp"].map(String::from).to_vec(),
@@ -1117,6 +1203,8 @@ fn key(x: &Item) -> Vec<(String, String)> {
         "ip address" => &["address"],
         "ip route" => &["dst-address", "gateway"],
         "routing ospf interface-template" => &["interfaces", "networks"],
+        "ip firewall nat" => &["chain", "out-interface", "src-address", "dst-address", "protocol", "action", "comment"],
+        "ip dhcp-server network" => &["address"],
         "ip firewall filter" => &["chain", "in-interface", "out-interface", "src-address", "dst-address", "protocol", "action", "comment"],
         _ => &["name"],
     };
@@ -1135,13 +1223,16 @@ pub(crate) fn between(old: &[String], goal: &[String], gone: &[String]) -> Vec<S
         out.push("/system note set show-at-login=no note=\"\"".into());
     }
     // Filter rules are asked one after the other: when the order changes, all of them are written anew.
-    let rules = |t: &[Item]| -> Vec<Item> { t.iter().filter(|x| x.path == "ip firewall filter").cloned().collect() };
-    let left: Vec<Item> = rules(&now).into_iter().filter(|x| !gone.contains(x) || want.contains(x)).chain(rules(&want).into_iter().filter(|x| !now.contains(x))).collect();
-    let anew = !rules(&want).is_empty() && left != rules(&want) && rules(&now).iter().all(|x| gone.contains(x) || want.contains(x));
-    if anew {
-        out.push("/ip firewall filter remove [find]".into());
+    let (mut now, mut gone) = (now, gone);
+    for path in ["ip firewall filter", "ip firewall nat"] {
+        let rules = |t: &[Item]| -> Vec<Item> { t.iter().filter(|x| x.path == path).cloned().collect() };
+        let left: Vec<Item> = rules(&now).into_iter().filter(|x| !gone.contains(x) || want.contains(x)).chain(rules(&want).into_iter().filter(|x| !now.contains(x))).collect();
+        if !rules(&want).is_empty() && left != rules(&want) && rules(&now).iter().all(|x| gone.contains(x) || want.contains(x)) {
+            out.push(format!("/{path} remove [find]"));
+            now.retain(|x| x.path != path);
+            gone.retain(|x| x.path != path);
+        }
     }
-    let (now, gone): (Vec<Item>, Vec<Item>) = if anew { (now.into_iter().filter(|x| x.path != "ip firewall filter").collect(), gone.into_iter().filter(|x| x.path != "ip firewall filter").collect()) } else { (now, gone) };
     // Backwards: what stands on something else goes first.
     for x in now.iter().rev().filter(|x| gone.contains(x) && !want.contains(x)) {
         if twin(x, &want).is_none() && MENUS.iter().any(|m| m.path == x.path && m.list) {

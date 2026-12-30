@@ -259,26 +259,31 @@ pub fn vrp_iface(d: &Device, i: usize) -> Vec<String> {
 }
 
 /// Another vendor: names that are allowed there, and the same answer for packets no rule mentions.
+/// What a list is called at another vendor.
+pub fn new_name(to: Vendor, name: &str, basic: bool) -> String {
+    match plain_number(name) {
+        Some(k) if to.family() == Vendor::Huawei && (2000..=3999).contains(&k) => name.into(),
+        Some(k) if to == Vendor::Cisco && (if basic { 1..=99 } else { 100..=199 }).contains(&k) => name.into(),
+        Some(_) => format!("ACL{name}"),
+        None => {
+            // A word that starts with a letter is a name everywhere.
+            let x: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
+            if x.starts_with(|c: char| c.is_ascii_alphabetic()) { x } else { format!("ACL{x}") }
+        }
+    }
+}
+
 pub fn convert(n: &mut Device, from: Vendor) {
     let to = n.vendor;
     let huawei = to.family() == Vendor::Huawei;
     let old = std::mem::take(&mut n.acls);
     n.hits.clear();
-    let new = |name: &str, basic: bool| -> String {
-        match plain_number(name) {
-            Some(k) if huawei && (2000..=3999).contains(&k) => name.into(),
-            Some(k) if to == Vendor::Cisco && (if basic { 1..=99 } else { 100..=199 }).contains(&k) => name.into(),
-            Some(_) => format!("ACL{name}"),
-            None => {
-                // A word that starts with a letter is a name everywhere.
-                let x: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
-                if x.starts_with(|c: char| c.is_ascii_alphabetic()) { x } else { format!("ACL{x}") }
-            }
-        }
-    };
+    let new = |name: &str, basic: bool| new_name(to, name, basic);
     let names: Vec<(String, String)> = old.iter().map(|(k, a)| (k.clone(), new(k, a.basic))).collect();
     for (k, mut a) in old {
-        if from.acl_rest() != to.acl_rest() && !a.rules.is_empty() && !a.rules.iter().any(Rule::all) {
+        // What translation does not find in its list it leaves alone, at every vendor.
+        let for_nat = n.nat.iter().any(|r| r.list == k) && !n.ifaces.iter().any(|f| f.acl_in.as_ref() == Some(&k) || f.acl_out.as_ref() == Some(&k));
+        if !for_nat && from.acl_rest() != to.acl_rest() && !a.rules.is_empty() && !a.rules.iter().any(Rule::all) {
             a.add(None, Rule { seq: 0, permit: from.acl_rest(), proto: Proto::Any, src: ANY, dst: ANY }, if from.family() == Vendor::Huawei { 5 } else { 10 });
         }
         // Only the Huawei family counts from 0.
@@ -289,6 +294,11 @@ pub fn convert(n: &mut Device, from: Vendor) {
             a.basic = false;
         }
         n.acls.insert(new(&k, a.basic), a);
+    }
+    for r in n.nat.iter_mut().map(|r| &mut r.list).chain(n.maps.values_mut().map(|m| &mut m.list)) {
+        if let Some(x) = names.iter().find(|x| x.0 == *r) {
+            *r = x.1.clone();
+        }
     }
     for f in &mut n.ifaces {
         for x in [&mut f.acl_in, &mut f.acl_out] {
@@ -487,7 +497,7 @@ impl Lab {
         if dev.acls.get(&name).is_none_or(|a| a.rules.is_empty()) {
             return true;
         }
-        let proto = if matches!(p.l4, L4::Udp { .. }) { Proto::Udp } else { Proto::Icmp };
+        let proto = if matches!(p.l4, L4::Udp { .. } | L4::Dhcp(_)) { Proto::Udp } else { Proto::Icmp };
         let (good, what) = match dev.verdict(&name, proto, p.src, p.dst).cloned() {
             Some(r) => {
                 *self.devices[d].hits.entry((name.clone(), r.seq)).or_default() += 1;
@@ -500,7 +510,7 @@ impl Lab {
             if matches!(self.devices[d].vendor, Vendor::Cisco | Vendor::Arista) && inbound {
                 let me = self.devices[d].ifaces[i].ips.first().map(|n| n.ip);
                 let (id, seq) = p.probe();
-                self.complain(d, me, p, L4::Unreachable { code: 13, id, seq });
+                self.complain(d, me, p, L4::Unreachable { code: 13, id, seq, to: p.dst, probe: matches!(p.l4, L4::Udp { .. }) });
             }
         }
         good

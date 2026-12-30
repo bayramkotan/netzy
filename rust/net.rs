@@ -160,9 +160,12 @@ pub enum L4 {
     /// Traceroute probe: UDP to a port nobody listens on.
     Udp { id: u16, seq: u16 },
     /// ICMP time exceeded, about the probe (id, seq).
-    Exceeded { id: u16, seq: u16 },
+    /// `to` and `probe`: where the packet it is about went, and whether that was UDP.
+    Exceeded { id: u16, seq: u16, to: Ip, probe: bool },
     /// ICMP destination unreachable: code 1 host, 3 port.
-    Unreachable { code: u8, id: u16, seq: u16 },
+    Unreachable { code: u8, id: u16, seq: u16, to: Ip, probe: bool },
+    /// An address is asked for or given.
+    Dhcp(Box<crate::services::Dhcp>),
 }
 
 #[derive(Clone, Debug)]
@@ -178,6 +181,8 @@ pub struct Packet {
 pub enum Payload {
     Arp(Arp),
     Ip(Packet),
+    /// A message between devices themselves.
+    Say(Box<crate::chat::Said>),
 }
 
 #[derive(Clone, Debug)]
@@ -194,20 +199,24 @@ impl Frame {
         let body = match &self.payload {
             Payload::Arp(_) => 28,
             Payload::Ip(p) => p.size as u64,
+            Payload::Say(s) => s.body.len() as u64 + if s.proto == "ospf" { 20 } else { 3 },
         };
         (body + 14).max(60) + if self.vlan.is_some() { 4 } else { 0 }
     }
     pub fn proto(&self) -> &'static str {
         match &self.payload {
             Payload::Arp(_) => "arp",
+            Payload::Ip(Packet { l4: L4::Dhcp(_), .. }) => "dhcp",
             Payload::Ip(Packet { l4: L4::Udp { .. }, .. }) => "udp",
             Payload::Ip(_) => "icmp",
+            Payload::Say(s) => s.proto,
         }
     }
     pub fn ends(&self) -> (Ip, Ip) {
         match &self.payload {
             Payload::Arp(a) => (a.sip, a.tip),
             Payload::Ip(p) => (p.src, p.dst),
+            Payload::Say(s) => (s.src, s.dst),
         }
     }
     pub fn info(&self) -> String {
@@ -215,6 +224,7 @@ impl Frame {
             Payload::Arp(a) if a.request => format!("who has {}? tell {}", a.tip, a.sip),
             Payload::Arp(a) => format!("{} is at {}", a.sip, a.smac),
             Payload::Ip(p) => p.info(),
+            Payload::Say(s) => s.text.clone(),
         }
     }
 }
@@ -222,6 +232,7 @@ impl Frame {
 impl Packet {
     pub fn info(&self) -> String {
         match &self.l4 {
+            L4::Dhcp(m) => format!("DHCP {}{}", m.say.name(), if m.yours.len > 0 { format!(" {}", m.yours.ip) } else { String::new() }),
             L4::Echo { seq, .. } => format!("echo request {seq}"),
             L4::Reply { seq, .. } => format!("echo reply {seq}"),
             L4::Udp { seq, .. } => format!("traceroute probe {seq}"),
@@ -232,8 +243,9 @@ impl Packet {
     }
     pub fn probe(&self) -> (u16, u16) {
         match self.l4 {
+            L4::Dhcp(_) => (0, 0),
             L4::Echo { id, seq } | L4::Reply { id, seq } | L4::Udp { id, seq }
-            | L4::Exceeded { id, seq } | L4::Unreachable { id, seq, .. } => (id, seq),
+            | L4::Exceeded { id, seq, .. } | L4::Unreachable { id, seq, .. } => (id, seq),
         }
     }
     pub fn is_error(&self) -> bool {

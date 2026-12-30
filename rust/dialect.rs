@@ -12,6 +12,7 @@ pub(crate) fn settle(d: &mut Device, text: Vec<String>) {
         // What was learned points at interfaces by their position.
         n.forget();
     }
+    n.leases.retain(|_, l| n.pools.contains_key(&l.1));
     n.text = text;
     if n.vendor == Vendor::Mikrotik {
         // Every change is kept, nothing has to be saved.
@@ -172,7 +173,7 @@ impl Lab {
                         t.starts_with("Building configuration")
                             || t.starts_with("Current configuration")
                             || t.starts_with("version ")
-                            || matches!(t, "end" | "configure terminal" | "conf t" | "enable" | "en")
+                            || matches!(t, "end" | "configure terminal" | "conf t") || matches!(t, "enable" | "en") && !l.starts_with(' ')
                     }
                     _ => t.starts_with("version ") || t.starts_with(['!', '<']) || t.starts_with("[V") || matches!(t, "return" | "system-view" | "sys"),
                 };

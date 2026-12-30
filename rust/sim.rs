@@ -156,7 +156,7 @@ impl Lab {
     }
 
     /// Runs until no frame is under way.
-    fn settle(&mut self) {
+    pub(crate) fn settle(&mut self) {
         let mut left = BUDGET;
         while let Some(((at, _), (d, i, frame))) = self.sim.frames.pop_first() {
             self.now = at;
@@ -189,7 +189,7 @@ impl Lab {
 
     // ---- sending ----
 
-    fn send_ip(&mut self, d: usize, p: Packet) {
+    pub(crate) fn send_ip(&mut self, d: usize, p: Packet) {
         if let Some(i) = self.owns(d, p.dst) {
             self.log(d, Some(i), "deliver", format!("{} for this device: {}", p.dst, p.info()), None);
             return self.deliver(d, i, p);
@@ -224,7 +224,7 @@ impl Lab {
         self.l2_out(d, i, Mac::BROADCAST, Payload::Arp(Arp { request: true, smac, sip, tip: next }));
     }
 
-    fn l2_out(&mut self, d: usize, i: usize, dst: Mac, payload: Payload) {
+    pub(crate) fn l2_out(&mut self, d: usize, i: usize, dst: Mac, payload: Payload) {
         let f = &self.devices[d].ifaces[i];
         let mut frame = Frame { src: f.mac, dst, vlan: None, hops: 0, payload };
         match f.kind {
@@ -241,7 +241,7 @@ impl Lab {
         }
     }
 
-    fn emit(&mut self, d: usize, i: usize, mut frame: Frame) {
+    pub(crate) fn emit(&mut self, d: usize, i: usize, mut frame: Frame) {
         let peer = self.devices[d].ifaces[i].peer;
         let Some((pd, pi, us)) = peer.filter(|_| self.up(d, i)) else {
             return self.log(d, Some(i), "drop", "the port is down".into(), Some(&frame));
@@ -262,6 +262,10 @@ impl Lab {
         c.rx += 1;
         c.rx_bytes += frame.size();
         self.log(d, Some(i), "receive", frame.info(), Some(&frame));
+        if matches!(&frame.payload, Payload::Say(s) if s.proto == "stp") {
+            // Meant for the next device, never passed on.
+            return;
+        }
         let dev = &self.devices[d];
         if dev.is_switchport(i) {
             let f = &dev.ifaces[i];
@@ -354,11 +358,14 @@ impl Lab {
 
     fn l3_in(&mut self, d: usize, i: usize, frame: Frame) {
         match frame.payload {
+            // Routers listen; computers do not mind.
+            Payload::Say(_) => {}
             Payload::Arp(a) => self.arp_in(d, i, a),
-            Payload::Ip(p) => {
+            Payload::Ip(mut p) => {
                 if !self.passes(d, i, true, &p) {
                     return;
                 }
+                self.unhide(d, i, &mut p);
                 let f = &self.devices[d].ifaces[i];
                 let all = p.dst == Ip::BROADCAST || f.ips.iter().any(|n| n.len < 31 && n.broadcast() == p.dst);
                 if all || self.owns(d, p.dst).is_some() {
@@ -413,13 +420,14 @@ impl Lab {
         let (id, seq) = p.probe();
         if p.ttl <= 1 {
             self.log(d, Some(i), "drop", format!("TTL of the packet to {} ran out", p.dst), None);
-            return self.complain(d, me, &p, L4::Exceeded { id, seq });
+            return self.complain(d, me, &p, L4::Exceeded { id, seq, to: p.dst, probe: matches!(p.l4, L4::Udp { .. }) });
         }
         p.ttl -= 1;
         match self.lookup(d, p.src, p.dst) {
             Some(Route { net, code, sub, hop: Some((o, via)), .. }) => {
                 let next = via.map(|v| format!("next hop {v}")).unwrap_or("directly connected".into());
                 self.log(d, Some(o), "route", format!("{} matches {code}{}{sub} {net}, {next}", p.dst, if sub.is_empty() { "" } else { " " }), None);
+                self.hide(d, i, o, &mut p);
                 if !self.passes(d, o, false, &p) {
                     return;
                 }
@@ -428,7 +436,7 @@ impl Lab {
             r => {
                 let why = if r.is_some() { format!("{} is routed to the null interface", p.dst) } else { format!("no route to {}", p.dst) };
                 self.log(d, Some(i), "drop", why, None);
-                self.complain(d, me, &p, L4::Unreachable { code: 1, id, seq })
+                self.complain(d, me, &p, L4::Unreachable { code: 1, id, seq, to: p.dst, probe: matches!(p.l4, L4::Udp { .. }) })
             }
         }
     }
@@ -447,7 +455,11 @@ impl Lab {
         let me = if self.owns(d, p.dst).is_some() { Some(p.dst) } else { self.devices[d].ifaces[i].ips.first().map(|n| n.ip) };
         let ttl = self.first_ttl(d);
         let back = |l4, size| me.map(|src| Packet { src, dst: p.src, ttl, size, l4 });
+        if let L4::Dhcp(m) = p.l4.clone() {
+            return self.dhcp_in(d, i, p, *m);
+        }
         let answer = match p.l4 {
+            L4::Dhcp(_) => return,
             L4::Echo { id, seq } => {
                 if let Some(r) = back(L4::Reply { id, seq }, p.size) {
                     self.send_ip(d, r);
@@ -455,7 +467,7 @@ impl Lab {
                 return;
             }
             L4::Udp { id, seq } => {
-                if let Some(r) = back(L4::Unreachable { code: 3, id, seq }, 56) {
+                if let Some(r) = back(L4::Unreachable { code: 3, id, seq, to: p.dst, probe: true }, 56) {
                     self.send_ip(d, r);
                 }
                 return;

@@ -24,6 +24,9 @@ impl Host for Native {
         }
         std::fs::write(p, text).map_err(|e| format!("{path}: {e}"))
     }
+    fn bytes(&mut self, path: &str, b: &[u8]) -> Result<(), String> {
+        std::fs::write(path, b).map_err(|e| format!("{path}: {e}"))
+    }
     fn exists(&mut self, path: &str) -> bool {
         std::path::Path::new(path).exists()
     }

@@ -94,9 +94,9 @@ impl<'a> Table<'a> {
                     "A.B.C.D" => t.text.parse::<Ip>().ok().and(one),
                     "PREFIX" => t.text.split_once('/').filter(|(a, m)| a.parse::<Ip>().is_ok() && m.parse::<u8>().is_ok_and(|m| m <= 32)).and(one),
                     // 255.255.255.0 or 24
-                    "MASK" => match t.text.parse::<Ip>() {
+                    "MASK" => match t.text.trim_start_matches('/').parse::<Ip>() {
                         Ok(m) => crate::net::len_of(m).and(one),
-                        Err(_) => t.text.parse::<u8>().ok().filter(|n| *n <= 32).and(one),
+                        Err(_) => t.text.trim_start_matches('/').parse::<u8>().ok().filter(|n| *n <= 32).and(one),
                     },
                     "<" => {
                         let (a, b) = full[1..full.len() - 1].split_once('-').unwrap();

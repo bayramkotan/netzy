@@ -167,7 +167,7 @@ fn routeros_works_at_once() {
     has(&fails(&mut e, "R", "/ip address add address=10.0.0.9/30 interface=ether99", "rejected"), &["input does not match any value of interface"]);
     has(&fails(&mut e, "R", "/ip adress print", "invalid"), &["bad command name"]);
     has(&fails(&mut e, "R", "/ip address add interface=ether2", "incomplete"), &["missing value"]);
-    fails(&mut e, "R", "/ip firewall nat print", "unsupported");
+    fails(&mut e, "R", "/ip firewall raw print", "unsupported");
     has(&fails(&mut e, "R", "/ip address remove 7", "rejected"), &["no such item"]);
     // Names of ports, switching off, and nothing has to be saved.
     ok(&mut e, "R", &["/interface ethernet set ether1 name=wan comment=\"to M\"", "/ip address print"]);

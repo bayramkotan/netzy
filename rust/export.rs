@@ -66,6 +66,8 @@ pub(crate) fn write(n: &Device, compact: bool) -> (Vec<String>, Vec<String>) {
                 && !f.edge
                 && !n.ifaces.iter().any(|s| s.kind == PortKind::Sub { parent: i })
                 && (&f.acl_in, &f.acl_out) == (&None, &None)
+                && !f.serve
+                && f.relay.is_empty()
                 && (f.stp_cost, f.stp_prio, f.ospf_cost, f.ospf_prio, f.ospf_area) == (None, None, None, None, None);
             Port { f, name: f.name.clone(), area: area_of(n, i), quiet: passive(n, i), touched: !compact || !(plain || matches!(f.kind, PortKind::Svi(1)) && f.ips.is_empty()) }
         })
@@ -92,7 +94,7 @@ pub(crate) fn rename(d: &mut Device, names: &[String]) {
         for f in d.ifaces.iter_mut().filter(|f| matches!(f.kind, PortKind::Sub { parent } if parent == i)) {
             f.name = f.name.replacen(&old, new, 1);
         }
-        for o in d.routes.iter_mut().filter_map(|r| r.out.as_mut()) {
+        for o in d.routes.iter_mut().filter_map(|r| r.out.as_mut()).chain(d.nat.iter_mut().map(|r| &mut r.out)).chain(d.maps.values_mut().map(|m| &mut m.out)) {
             if *o == old || o.starts_with(&format!("{old}.")) {
                 *o = o.replacen(&old, new, 1);
             }
@@ -243,6 +245,54 @@ fn mikrotik(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
                 }
                 t.push(format!("{l} action={} comment={name}", if r.permit { "accept" } else { "drop" }));
             }
+        }
+    }
+    for (k, p) in list.iter().enumerate().filter(|p| !p.1.f.relay.is_empty() && !p.1.f.ips.is_empty()) {
+        let to = p.f.relay.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(",");
+        t.push(format!("/ip dhcp-relay add name=relay{} interface={} dhcp-server={to} local-address={} disabled=no", k + 1, iface(p.f), p.f.ips[0].ip));
+    }
+    // What is asked from far away belongs to the first interface that serves.
+    let mut far = false;
+    for (name, p) in &d.pools {
+        let r = p.ranges.iter().map(|(a, b)| format!("{a}-{b}")).collect::<Vec<_>>().join(",");
+        t.push(format!("/ip pool add name={} ranges={r}", quoted(name)));
+        if let Some(n) = p.net {
+            let mut l = format!("/ip dhcp-server network add address={n}");
+            l += &p.gateway.map(|g| format!(" gateway={g}")).unwrap_or_default();
+            if !p.dns.is_empty() {
+                l += &format!(" dns-server={}", p.dns.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","));
+            }
+            t.push(l);
+            let near = |f: &Iface| f.ips.first().is_some_and(|x| n.contains(x.ip));
+            let to = list.iter().find(|q| near(q.f)).or(list.iter().find(|q| q.f.serve && !d.pools.values().any(|p| p.net.is_some_and(|n| q.f.ips.first().is_some_and(|x| n.contains(x.ip))))));
+            match to {
+                Some(q) if near(q.f) => t.push(format!("/ip dhcp-server add name={} interface={} address-pool={}{}", quoted(name), iface(q.f), quoted(name), if d.dhcp_on && q.f.serve { " disabled=no" } else { " disabled=yes" })),
+                Some(q) => {
+                    far = true;
+                    // The relay is told apart by its address.
+                    let relay = p.gateway.unwrap_or(Ip::UNSPECIFIED);
+                    t.push(format!("/ip dhcp-server add name={} interface={} address-pool={} relay={relay} disabled=no", quoted(name), iface(q.f), quoted(name)));
+                }
+                None => {}
+            }
+        }
+    }
+    if far {
+        notes.push("DHCP: RouterOS needs the address of the relay for each server; the gateway of the network was taken".into());
+    }
+    for r in &d.nat {
+        for x in d.acls.get(&r.list).map(|a| a.rules.as_slice()).unwrap_or(&[]) {
+            let mut l = format!("/ip firewall nat add chain=srcnat out-interface={}", named(&r.out));
+            if x.src.len > 0 {
+                l += &format!(" src-address={}", x.src);
+            }
+            if x.dst.len > 0 {
+                l += &format!(" dst-address={}", x.dst);
+            }
+            if x.proto != crate::acl::Proto::Any {
+                l += &format!(" protocol={}", x.proto.name());
+            }
+            t.push(format!("{l} action={} comment={}", if x.permit { "masquerade" } else { "accept" }, r.list));
         }
     }
     if !d.banner.is_empty() {
@@ -398,7 +448,8 @@ fn juniper(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             }
         }
     }
-    for (name, a) in &d.acls {
+    services_junos(d, list, &unit, &mut t, notes);
+    for (name, a) in d.acls.iter().filter(|a| !for_nat(d, a.0)) {
         for r in &a.rules {
             let head = format!("set firewall family inet filter {name} term {}", r.seq);
             if r.src.len > 0 {
@@ -425,6 +476,62 @@ fn juniper(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
     }
     speed_note(list, notes);
     t
+}
+
+/// A list that only says who is translated.
+fn for_nat(d: &Device, name: &str) -> bool {
+    d.nat.iter().any(|r| r.list == name) && !d.ifaces.iter().any(|f| [&f.acl_in, &f.acl_out].into_iter().any(|a| a.as_deref() == Some(name)))
+}
+
+fn services_junos(d: &Device, list: &[Port], unit: &dyn Fn(&Iface) -> String, t: &mut Vec<String>, notes: &mut Vec<String>) {
+    for (name, p) in &d.pools {
+        let head = format!("set access address-assignment pool {} family inet", no_dash(name));
+        t.extend(p.net.map(|n| format!("{head} network {n}")));
+        for (k, (a, b)) in p.ranges.iter().enumerate() {
+            t.push(format!("{head} range r{} low {a}", k + 1));
+            t.push(format!("{head} range r{} high {b}", k + 1));
+        }
+        t.extend(p.gateway.map(|g| format!("{head} dhcp-attributes router {g}")));
+        t.extend(p.dns.iter().map(|x| format!("{head} dhcp-attributes name-server {x}")));
+    }
+    t.extend(list.iter().filter(|p| p.f.serve).map(|p| format!("set system services dhcp-local-server group lan interface {}", unit(p.f))));
+    let mut groups: Vec<&Vec<Ip>> = vec![];
+    for p in list.iter().filter(|p| !p.f.relay.is_empty()) {
+        let k = groups.iter().position(|g| **g == p.f.relay).unwrap_or_else(|| {
+            groups.push(&p.f.relay);
+            let k = groups.len();
+            t.extend(p.f.relay.iter().map(|s| format!("set forwarding-options dhcp-relay server-group servers{k} {s}")));
+            t.push(format!("set forwarding-options dhcp-relay group relay{k} active-server-group servers{k}"));
+            k - 1
+        }) + 1;
+        t.push(format!("set forwarding-options dhcp-relay group relay{k} interface {}", unit(p.f)));
+    }
+    let mut used: Vec<String> = vec![];
+    for r in &d.nat {
+        let (Some(a), Some(out)) = (d.acls.get(&r.list), list.iter().find(|p| p.f.name == r.out)) else { continue };
+        let mut name = r.list.clone();
+        while used.contains(&name) {
+            name += "-2";
+        }
+        used.push(name.clone());
+        let head = format!("set security nat source rule-set {name}");
+        t.extend(list.iter().filter(|p| !p.f.ips.is_empty() && p.f.name != r.out && p.f.kind != PortKind::Loopback).map(|p| format!("{head} from interface {}", unit(p.f))));
+        t.push(format!("{head} to interface {}", unit(out.f)));
+        for x in &a.rules {
+            let head = format!("{head} rule r{}", x.seq);
+            t.push(format!("{head} match source-address {}", x.src));
+            if x.dst.len > 0 {
+                t.push(format!("{head} match destination-address {}", x.dst));
+            }
+            if x.proto != crate::acl::Proto::Any {
+                t.push(format!("{head} match protocol {}", x.proto.name()));
+            }
+            t.push(format!("{head} then source-nat {}", if x.permit { "interface" } else { "off" }));
+        }
+    }
+    if !d.nat.is_empty() {
+        notes.push("NAT: written for Juniper SRX; an MX router needs a services card and other words".into());
+    }
 }
 
 fn nokia(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
@@ -581,6 +688,9 @@ fn nokia(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             }
         }
     }
+    for p in list.iter().filter(|p| !p.f.ips.is_empty()) {
+        t.extend(p.f.relay.iter().map(|s| format!("{} ipv4 dhcp-relay server {s}", set(&unit(p.f)))));
+    }
     for (name, a) in d.acls.iter().filter(|a| !a.1.rules.is_empty()) {
         for r in &a.rules {
             let head = format!("set / acl acl-filter {name} type ipv4 entry {}", r.seq.clamp(1, 65535));
@@ -616,6 +726,7 @@ fn aruba(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
         t.extend(format!("banner motd ^\n{}\n^", d.banner).split('\n').map(String::from));
     }
     t.extend(crate::acl::ios_config(d));
+    t.extend(crate::services::pools_config(d));
     if d.kind.switches() {
         for (v, n) in d.vlans.iter().filter(|v| *v.0 != 1) {
             t.push(format!("vlan {v}"));
@@ -696,6 +807,7 @@ fn aruba(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
         own.extend(f.ips.iter().enumerate().map(|(k, n)| format!("ip address {n}{}", if k > 0 { " secondary" } else { "" })));
         if let Some(i) = d.iface(&p.name) {
             own.extend(crate::acl::ios_iface(d, i));
+            own.extend(crate::services::iface_config(d, i));
         }
         if let Some(a) = p.area {
             own.push(format!("ip ospf {process} area {}", area_text(a)));

@@ -140,6 +140,8 @@ struct Site {
     next: Vec<usize>,
     pairs: u32,
     loops: u32,
+    /// Gateways: device, interface, network.
+    nets: Vec<(usize, String, Net)>,
 }
 
 /// How wide devices are drawn in Netzy Lab, with air around them.
@@ -213,6 +215,7 @@ impl Site {
     }
     /// A gateway: the interface of a network, and the rule for guests.
     fn gateway(&mut self, d: usize, iface: &str, net: Net, guest: bool, area: Option<u32>) {
+        self.nets.push((d, iface.into(), net));
         self.say(d, &[&format!("interface {iface}"), &format!(" ip address {} {}", Ip::from(u32::from(net.network()) + 1), net.mask())]);
         if guest {
             self.say(d, &[" ip access-group GUEST in"]);
@@ -223,6 +226,30 @@ impl Site {
         self.say(d, &[" no shutdown"]);
         if area.is_some() {
             self.say(d, &["router ospf 1", &format!(" passive-interface {iface}")]);
+        }
+    }
+    /// The gateway hands out addresses too, where its vendor can.
+    fn pools(&mut self, parts: &[(usize, Vendor)]) {
+        for (d, iface, n) in std::mem::take(&mut self.nets) {
+            if !parts.iter().any(|p| p.0 == d && p.1.leases()) {
+                continue;
+            }
+            let base = u32::from(n.network());
+            let vlan = iface.trim_start_matches("Vlan").rsplit('.').next().unwrap_or("1").to_string();
+            self.say(d, &[
+                &format!("ip dhcp excluded-address {} {}", Ip::from(base + 1), Ip::from(base + 9)),
+                &format!("ip dhcp pool LAN{vlan}"),
+                &format!(" network {} {}", n.network(), n.mask()),
+                &format!(" default-router {}", Ip::from(base + 1)),
+                " dns-server 1.1.1.1",
+            ]);
+            for x in &mut self.lab.devices {
+                if x.kind == Kind::Host && x.ifaces[0].ips.first().is_some_and(|i| n.contains(i.ip)) {
+                    x.ifaces[0].client = true;
+                    x.ifaces[0].ips.clear();
+                    x.gateway = None;
+                }
+            }
         }
     }
     fn guest_rule(&mut self, d: usize) {
@@ -260,7 +287,7 @@ pub struct Plan {
 /// `words`: what the coloured areas are called: office, internet.
 pub fn plan(q: &Answers, words: &Value) -> Result<Plan, String> {
     let name = if q.name.is_empty() { "network" } else { &q.name };
-    let mut s = Site { lab: Lab::new(name), text: vec![], next: vec![], pairs: 0, loops: 0 };
+    let mut s = Site { lab: Lab::new(name), text: vec![], next: vec![], pairs: 0, loops: 0, nets: vec![] };
     let mut used = vec![];
     let groups: Vec<(String, u32, u16)> = q.groups.iter().enumerate().map(|(k, g)| (plain(&g.0, "DEPT", k, &mut used), g.1, (k as u16 + 1) * 10)).collect();
     let branches: Vec<(String, u32)> = q.branches.iter().enumerate().map(|(k, b)| (plain(&b.0, "BRANCH", k, &mut used), b.1)).collect();
@@ -314,6 +341,7 @@ pub fn plan(q: &Answers, words: &Value) -> Result<Plan, String> {
         })
         .collect();
     let isps: Vec<usize> = (0..q.lines).map(|k| s.device(&if q.lines == 1 { "ISP".into() } else { format!("ISP{}", k + 1) }, Kind::Router, 4, if q.lines == 1 { mid } else { mid + gap.min(330.0) * (k as f64 - 0.5) }, y_isp)).collect();
+    let mut outside: Vec<(usize, String)> = vec![];
     for (k, isp) in isps.iter().enumerate() {
         let edge = edges[if double { k } else { 0 }];
         let (a, b) = (s.take(edge), s.take(*isp));
@@ -324,7 +352,19 @@ pub fn plan(q: &Answers, words: &Value) -> Result<Plan, String> {
         // SR Linux knows one entry for a network: both lines share the work there.
         s.say(edge, &[&format!("ip route 0.0.0.0 0.0.0.0 {peer}{}", if k == 1 && !double && role(0) != Vendor::Nokia { " 200" } else { "" })]);
         s.say(*isp, &[&format!("interface {o}"), &format!(" ip address {peer} 255.255.255.252"), " no shutdown"]);
-        s.say(*isp, &[&format!("ip route 10.0.0.0 255.0.0.0 {me}"), &format!("ip route 172.16.0.0 255.240.0.0 {me}")]);
+        if role(0).translates() {
+            // Private addresses stay inside: outside there is only the address of the line.
+            let list = if k == 1 && !double { "INSIDE2" } else { "INSIDE" };
+            s.say(edge, &[&format!("ip access-list standard {list}"), " permit 10.0.0.0 0.255.255.255", " permit 172.16.0.0 0.15.255.255"]);
+            if q.lines == 2 && !double {
+                s.say(edge, &[&format!("route-map OUT{} permit 10", k + 1), &format!(" match ip address {list}"), &format!(" match interface {p}"), &format!("ip nat inside source route-map OUT{} interface {p} overload", k + 1)]);
+            } else {
+                s.say(edge, &[&format!("ip nat inside source list {list} interface {p} overload")]);
+            }
+            outside.push((edge, p.clone()));
+        } else {
+            s.say(*isp, &[&format!("ip route 10.0.0.0 255.0.0.0 {me}"), &format!("ip route 172.16.0.0 255.240.0.0 {me}")]);
+        }
         s.wire((edge, a), (*isp, b));
     }
     // The world: one address that stands for all of it.
@@ -336,7 +376,7 @@ pub fn plan(q: &Answers, words: &Value) -> Result<Plan, String> {
                 let p = s.port(d, i);
                 s.say(d, &[&format!("interface {p}"), &format!(" ip address 192.0.2.{} 255.255.255.252", 4 * k + n + 1), " ip ospf 1 area 0", &format!(" ip ospf cost {}", if k == 0 { 1 } else { 50 }), " no shutdown"]);
             }
-            s.say(*isp, &["router ospf 1", &format!(" router-id 192.0.2.10{}", k + 1), " redistribute static subnets"]);
+            s.say(*isp, &["router ospf 1", &format!(" router-id 192.0.2.10{}", k + 1), " redistribute static subnets", " redistribute connected subnets"]);
             s.wire((hub, a), (*isp, b));
         }
         s.say(hub, &["router ospf 1", " router-id 192.0.2.100"]);
@@ -537,6 +577,10 @@ pub fn plan(q: &Answers, words: &Value) -> Result<Plan, String> {
     why(shape, json!({"people": people, "switches": switches, "ports": size}), names(&s, &floor.iter().chain(&cores).copied().collect::<Vec<_>>()), "ports");
     why("groups", json!({"count": groups.len()}), names(&s, &floor), "vlans");
     why("addresses", json!({"example": subnets[0]["network"], "gateway": subnets[0]["network"].as_str().unwrap().replace(".0/24", ".1")}), names(&s, &gate), "addresses");
+    let give: Vec<usize> = gate.iter().copied().chain(far.iter().map(|f| f.0)).filter(|d| parts.iter().any(|p| p.0 == *d && p.1.leases())).collect();
+    if !give.is_empty() {
+        why("dhcp", json!({"first": subnets[0]["network"].as_str().unwrap().replace(".0/24", ".10"), "last": subnets[0]["network"].as_str().unwrap().replace(".0/24", ".254")}), names(&s, &give), "dhcp");
+    }
     if q.guests {
         let mut l = if double { vec![floor[0]] } else { gate.clone() };
         l.extend(far.iter().map(|f| f.0));
@@ -554,6 +598,11 @@ pub fn plan(q: &Answers, words: &Value) -> Result<Plan, String> {
     }
     let out = if q.lines == 1 { "line" } else if double { "lines_edges" } else { "lines" };
     why(out, json!({}), names(&s, &edges[..if double { isps.len() } else { 1 }]), "routes");
+    if role(0).translates() {
+        why("nat", json!({}), names(&s, &edges[..if double { isps.len() } else { 1 }]), "internet");
+    } else {
+        why("nat_none", json!({"vendor": role(0).name()}), names(&s, &edges[..if double { isps.len() } else { 1 }]), "");
+    }
     if parts.iter().any(|p| p.1 != parts[0].1) {
         why("mixed", json!({}), vec![], "");
     }
@@ -621,6 +670,7 @@ pub fn plan(q: &Answers, words: &Value) -> Result<Plan, String> {
     }
 
     // ---- in the vendors' words ----
+    s.pools(&parts);
     let mut notes = vec![];
     let text = std::mem::take(&mut s.text);
     let mut lab = s.lab;
@@ -634,6 +684,12 @@ pub fn plan(q: &Answers, words: &Value) -> Result<Plan, String> {
         for (_, line, _, why) in lab.load_config(d, &all.join("\n"), true) {
             notes.push(format!("{host}: {line}: {why}"));
         }
+        let outs: Vec<&String> = outside.iter().filter(|o| o.0 == d).map(|o| &o.1).collect();
+        if !outs.is_empty() {
+            for f in lab.devices[d].ifaces.iter_mut().filter(|f| !f.ips.is_empty() && f.kind != PortKind::Loopback) {
+                f.nat_side = Some(!outs.contains(&&f.name));
+            }
+        }
         if let Some((_, v)) = parts.iter().find(|p| p.0 == d) {
             // Its remarks are about small differences between vendors; this design does not depend on them.
             lab.change_vendor(d, *v);
@@ -644,6 +700,7 @@ pub fn plan(q: &Answers, words: &Value) -> Result<Plan, String> {
             d.startup = Some(crate::dialect::config(d, true));
         }
     }
+    lab.give_addresses();
     lab.events.clear();
     let word = |k: &str, or: &str| words[k].as_str().unwrap_or(or).to_string();
     let mut area = |x: f64, y: f64, w: f64, h: f64, text: String, color: usize| {
@@ -807,6 +864,10 @@ impl Lab {
                     say("warn", "loose", name, json!({}), none.clone());
                     continue;
                 }
+                if dev.ifaces[0].client && dev.ifaces[0].ips.is_empty() {
+                    say("bad", "host_dhcp", name, json!({}), none.clone());
+                    continue;
+                }
                 let Some(ip) = dev.ifaces[0].ips.first() else {
                     say("bad", "host_address", name, json!({}), none.clone());
                     continue;
@@ -855,6 +916,12 @@ impl Lab {
             }
             for (i, why) in self.ospf().problems.get(&d).into_iter().flatten() {
                 say("warn", "ospf_problem", name, json!({"port": dev.ifaces[*i].name, "why": why}), none.clone());
+            }
+            if !dev.nat.is_empty() && dev.vendor == Vendor::Cisco && !dev.nat.iter().all(|r| dev.iface(&r.out).is_some_and(|i| dev.ifaces[i].nat_side == Some(false)) && dev.ifaces.iter().any(|f| f.nat_side == Some(true))) {
+                say("bad", "nat_sides", name, json!({"port": dev.nat[0].out}), none.clone());
+            }
+            for r in dev.nat.iter().filter(|r| dev.acls.get(&r.list).is_none_or(|x| x.rules.is_empty())) {
+                say("warn", "empty_rules", name, json!({"port": r.out, "list": r.list}), none.clone());
             }
             for (f, a) in dev.ifaces.iter().flat_map(|f| [&f.acl_in, &f.acl_out].into_iter().flatten().map(move |a| (f, a))) {
                 if dev.acls.get(a).is_none_or(|x| x.rules.is_empty()) {

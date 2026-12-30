@@ -6,6 +6,7 @@ use crate::sim::*;
 
 pub static HOST_CMDS: &[(&str, &str)] = &[
     ("ip ADDRESS/LENGTH [GATEWAY]", "set the address, for example: ip 192.168.1.10/24 192.168.1.1"),
+    ("ip dhcp", "ask a server for the address; again: a new one"),
     ("no ip", "remove the address and the gateway"),
     ("ipconfig", "show the address, gateway and MAC address"),
     ("ping ADDRESS [-n COUNT]", "send echo requests"),
@@ -29,7 +30,9 @@ pub fn help() -> String {
 pub fn host_config(d: &Device) -> Vec<String> {
     let f = &d.ifaces[0];
     let mut t = vec![];
-    if let Some(n) = f.ips.first() {
+    if f.client {
+        t.push("ip dhcp".into());
+    } else if let Some(n) = f.ips.first() {
         t.push(match d.gateway {
             Some(g) => format!("ip {n} {g}"),
             None => format!("ip {n}"),
@@ -56,17 +59,31 @@ impl Lab {
                 let n = f.ips.first();
                 let or = |x: Option<String>| x.unwrap_or("not set".into());
                 ok(format!(
-                    "Interface   : {} ({})\nMAC address : {}\nAddress     : {}\nSubnet mask : {}\nGateway     : {}",
+                    "Interface   : {} ({})\nDHCP        : {}\nMAC address : {}\nAddress     : {}\nSubnet mask : {}\nGateway     : {}",
                     f.name,
                     self.status(d, 0),
+                    if f.client { "on" } else { "off" },
                     f.mac,
                     or(n.map(|n| n.to_string())),
                     or(n.map(|n| n.mask().to_string())),
                     or(dev.gateway.map(|g| g.to_string()))
                 ))
             }
-            ["no", "ip"] => {
+            ["ip", "dhcp"] | ["ipconfig", "/renew"] | ["dhcp"] => {
+                self.devices[d].ifaces[0].client = true;
+                self.devices[d].ifaces[0].ips.clear();
+                if !self.up(d, 0) {
+                    return ok("The card is on, but there is no connection yet. The address comes with it.");
+                }
+                match self.ask_address(d) {
+                    Ok(n) => ok(format!("Address {n}, gateway {}", self.devices[d].gateway.map(|g| g.to_string()).unwrap_or("not set".into()))),
+                    // It goes on asking.
+                    Err(e) => ok(format!("No address yet: {e}")),
+                }
+            }
+            ["no", "ip"] | ["ipconfig", "/release"] => {
                 let dev = &mut self.devices[d];
+                dev.ifaces[0].client = false;
                 dev.ifaces[0].ips.clear();
                 dev.gateway = None;
                 dev.arp.clear();
@@ -95,6 +112,7 @@ impl Lab {
                     _ => return bad("invalid", "usage: ip ADDRESS/LENGTH [GATEWAY]"),
                 };
                 let dev = &mut self.devices[d];
+                dev.ifaces[0].client = false;
                 dev.ifaces[0].ips = vec![net];
                 dev.gateway = gw;
                 dev.arp.clear();

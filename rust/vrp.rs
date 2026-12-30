@@ -21,8 +21,8 @@ pub const NOT_YET: &str = "Error: netzy does not simulate this command yet.";
 // Devices: r router, s layer 2 switch, l layer 3 switch.
 pub static CMDS: &[Cmd] = crate::commands! {
     "U" "" "system-view" "system"
-    "USIVRAL" "" "quit" "quit"
-    "SIVRAL" "" "return" "return"
+    "USIVRALD" "" "quit" "quit"
+    "SIVRALD" "" "return" "return"
     "U" "" "save" "save"
     "U" "" "reset saved-configuration" "erase"
     "U" "" "reboot" "reboot"
@@ -33,43 +33,43 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "U" "" "terminal monitor" "nothing"
     "U" "" "undo terminal monitor" "nothing"
     "U" "" "screen-length <0-512> temporary" "nothing"
-    "USIVRAL" "" "ping LINE" "ping"
-    "USIVRAL" "" "tracert A.B.C.D" "tracert"
-    "USIVRAL" "" "display version" "d-ver"
-    "USIVRAL" "" "display clock" "d-clock"
-    "USIVRAL" "" "display history-command" "d-hist"
-    "USIVRAL" "" "display current-configuration" "d-cur"
-    "USIVRAL" "" "display current-configuration interface IFACE" "d-cur-if"
-    "USIVRAL" "" "display saved-configuration" "d-saved"
-    "SIVRAL" "" "display this" "d-this"
-    "USIVRAL" "" "display interface" "d-int"
-    "USIVRAL" "" "display interface IFACE" "d-int"
-    "USIVRAL" "" "display interface brief" "d-int-brief"
-    "USIVRAL" "" "display interface description" "d-int-desc"
-    "USIVRAL" "" "display ip interface brief" "d-ip-brief"
-    "USIVRAL" "" "display ip routing-table" "d-route"
-    "USIVRAL" "" "display ip routing-table A.B.C.D" "d-route-to"
-    "USIVRAL" "" "display ip routing-table protocol static" "d-route-s"
-    "USIVRAL" "" "display ip routing-table protocol direct" "d-route-d"
-    "USIVRAL" "rl" "display ip routing-table protocol ospf" "d-route-o"
-    "USIVRAL" "rl" "display ospf peer" "d-ospf-peer"
-    "USIVRAL" "rl" "display ospf peer brief" "d-ospf-brief"
-    "USIVRAL" "rl" "display ospf interface" "d-ospf-if"
-    "USIVRAL" "rl" "display ospf routing" "d-ospf-route"
-    "USIVRAL" "sl" "display stp" "d-stp"
-    "USIVRAL" "sl" "display stp brief" "d-stp-brief"
-    "USIVRAL" "" "display arp" "d-arp"
-    "USIVRAL" "" "display arp all" "d-arp"
-    "USIVRAL" "sl" "display vlan" "d-vlan"
-    "USIVRAL" "sl" "display vlan <1-4094>" "d-vlan"
-    "USIVRAL" "sl" "display port vlan" "d-port"
-    "USIVRAL" "sl" "display port vlan IFACE" "d-port"
-    "USIVRAL" "sl" "display mac-address" "d-mac"
-    "USIVRAL" "sl" "display mac-address dynamic" "d-mac"
-    "USIVRAL" "sl" "display mac-address vlan <1-4094>" "d-mac-vlan"
-    "USIVRAL" "sl" "display mac-address IFACE" "d-mac-if"
+    "USIVRALD" "" "ping LINE" "ping"
+    "USIVRALD" "" "tracert A.B.C.D" "tracert"
+    "USIVRALD" "" "display version" "d-ver"
+    "USIVRALD" "" "display clock" "d-clock"
+    "USIVRALD" "" "display history-command" "d-hist"
+    "USIVRALD" "" "display current-configuration" "d-cur"
+    "USIVRALD" "" "display current-configuration interface IFACE" "d-cur-if"
+    "USIVRALD" "" "display saved-configuration" "d-saved"
+    "SIVRALD" "" "display this" "d-this"
+    "USIVRALD" "" "display interface" "d-int"
+    "USIVRALD" "" "display interface IFACE" "d-int"
+    "USIVRALD" "" "display interface brief" "d-int-brief"
+    "USIVRALD" "" "display interface description" "d-int-desc"
+    "USIVRALD" "" "display ip interface brief" "d-ip-brief"
+    "USIVRALD" "" "display ip routing-table" "d-route"
+    "USIVRALD" "" "display ip routing-table A.B.C.D" "d-route-to"
+    "USIVRALD" "" "display ip routing-table protocol static" "d-route-s"
+    "USIVRALD" "" "display ip routing-table protocol direct" "d-route-d"
+    "USIVRALD" "rl" "display ip routing-table protocol ospf" "d-route-o"
+    "USIVRALD" "rl" "display ospf peer" "d-ospf-peer"
+    "USIVRALD" "rl" "display ospf peer brief" "d-ospf-brief"
+    "USIVRALD" "rl" "display ospf interface" "d-ospf-if"
+    "USIVRALD" "rl" "display ospf routing" "d-ospf-route"
+    "USIVRALD" "sl" "display stp" "d-stp"
+    "USIVRALD" "sl" "display stp brief" "d-stp-brief"
+    "USIVRALD" "" "display arp" "d-arp"
+    "USIVRALD" "" "display arp all" "d-arp"
+    "USIVRALD" "sl" "display vlan" "d-vlan"
+    "USIVRALD" "sl" "display vlan <1-4094>" "d-vlan"
+    "USIVRALD" "sl" "display port vlan" "d-port"
+    "USIVRALD" "sl" "display port vlan IFACE" "d-port"
+    "USIVRALD" "sl" "display mac-address" "d-mac"
+    "USIVRALD" "sl" "display mac-address dynamic" "d-mac"
+    "USIVRALD" "sl" "display mac-address vlan <1-4094>" "d-mac-vlan"
+    "USIVRALD" "sl" "display mac-address IFACE" "d-mac-if"
     "U" "sl" "reset mac-address" "reset-mac"
-    "SIVRAL" "sl" "undo mac-address dynamic" "reset-mac"
+    "SIVRALD" "sl" "undo mac-address dynamic" "reset-mac"
 
     "S" "" "sysname WORD" "name"
     "S" "" "undo sysname" "no-name"
@@ -77,7 +77,7 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "S" "" "undo header shell" "no-header"
     "S" "" "info-center enable" "nothing"
     "S" "" "undo info-center enable" "nothing"
-    "SIVRAL" "" "interface IFACE" "int"
+    "SIVRALD" "" "interface IFACE" "int"
     "S" "" "undo interface IFACE" "no-int"
     "S" "sl" "port-group group-member LINE" "group"
     "SV" "sl" "vlan <1-4094>" "vlan"
@@ -151,9 +151,41 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "I" "" "traffic-filter outbound acl name WORD" "acl-out"
     "I" "" "undo traffic-filter inbound" "acl-no-in"
     "I" "" "undo traffic-filter outbound" "acl-no-out"
-    "USIVRAL" "" "display acl all" "acl-show"
-    "USIVRAL" "" "display acl <2000-3999>" "acl-show"
-    "USIVRAL" "" "display acl name WORD" "acl-show"
+    "USIVRALD" "" "display acl all" "acl-show"
+    "S" "" "dhcp enable" "sv-on"
+    "S" "" "undo dhcp enable" "sv-off"
+    "S" "" "ip pool WORD" "sv-pool"
+    "S" "" "undo ip pool WORD" "sv-no-pool"
+    "D" "" "network A.B.C.D mask A.B.C.D" "sv-net"
+    "D" "" "network A.B.C.D mask <8-30>" "sv-net"
+    "D" "" "undo network" "sv-no-net"
+    "D" "" "gateway-list A.B.C.D" "sv-gw"
+    "D" "" "undo gateway-list" "sv-no-gw"
+    "D" "" "undo gateway-list A.B.C.D" "sv-no-gw"
+    "D" "" "dns-list A.B.C.D" "sv-dns"
+    "D" "" "dns-list A.B.C.D A.B.C.D" "sv-dns"
+    "D" "" "undo dns-list" "sv-no-dns"
+    "D" "" "excluded-ip-address A.B.C.D" "sv-skip"
+    "D" "" "excluded-ip-address A.B.C.D A.B.C.D" "sv-skip"
+    "D" "" "undo excluded-ip-address A.B.C.D" "sv-no-skip"
+    "D" "" "undo excluded-ip-address A.B.C.D A.B.C.D" "sv-no-skip"
+    "D" "" "lease day <0-999>" "nothing"
+    "D" "" "domain-name WORD" "nothing"
+    "I" "" "dhcp select global" "sv-serve"
+    "I" "" "undo dhcp select global" "sv-no-serve"
+    "I" "" "dhcp select relay" "sv-select-relay"
+    "I" "" "undo dhcp select relay" "sv-no-relays"
+    "I" "" "dhcp relay server-ip A.B.C.D" "sv-relay"
+    "I" "" "undo dhcp relay server-ip A.B.C.D" "sv-no-relay"
+    "I" "rl" "nat outbound <2000-3999>" "sv-out"
+    "I" "rl" "undo nat outbound <2000-3999>" "sv-no-out"
+    "USIVRALD" "" "display ip pool" "sv-show-pool"
+    "USIVRALD" "" "display ip pool name WORD used" "sv-show-lease"
+    "USIVRALD" "rl" "display nat session all" "sv-show-nat"
+    "U" "" "reset ip pool" "sv-clear-lease"
+    "U" "rl" "reset nat session all" "sv-clear-nat"
+    "USIVRALD" "" "display acl <2000-3999>" "acl-show"
+    "USIVRALD" "" "display acl name WORD" "acl-show"
     "A" "rl" "network A.B.C.D A.B.C.D" "p-net"
     "A" "rl" "undo network A.B.C.D A.B.C.D" "p-no-net"
 
@@ -266,6 +298,7 @@ fn letter(at: &At) -> char {
         At::Router(_) => 'R',
         At::Area(..) => 'A',
         At::Acl(_) => 'L',
+        At::Pool(_) | At::Map(_) => 'D',
     }
 }
 
@@ -288,10 +321,31 @@ static COMWARE: &[Cmd] = crate::commands! {
     "I" "" "undo packet-filter name WORD inbound" "acl-no-in"
     "I" "" "undo packet-filter name WORD outbound" "acl-no-out"
     "U" "" "save force" "save"
-    "USIVRAL" "" "display ip routing-table statistics" "later"
-    "USIVRAL" "sl" "display vlan brief" "d-vlan-brief"
-    "USIVRAL" "sl" "display vlan all" "d-vlan"
-    "USIVRAL" "sl" "display port trunk" "d-port"
+    "S" "" "dhcp server ip-pool WORD" "sv-pool"
+    "S" "" "undo dhcp server ip-pool WORD" "sv-no-pool"
+    "S" "" "dhcp server forbidden-ip A.B.C.D" "sv-excl"
+    "S" "" "dhcp server forbidden-ip A.B.C.D A.B.C.D" "sv-excl"
+    "S" "" "undo dhcp server forbidden-ip A.B.C.D" "sv-no-excl"
+    "S" "" "undo dhcp server forbidden-ip A.B.C.D A.B.C.D" "sv-no-excl"
+    "D" "" "forbidden-ip A.B.C.D" "sv-skip"
+    "D" "" "undo forbidden-ip A.B.C.D" "sv-no-skip"
+    "D" "" "expired day <0-365>" "nothing"
+    "D" "" "expired unlimited" "nothing"
+    "I" "" "dhcp select server" "nothing"
+    "I" "" "undo dhcp select" "sv-no-relays"
+    "I" "" "dhcp relay server-address A.B.C.D" "sv-relay"
+    "I" "" "undo dhcp relay server-address A.B.C.D" "sv-no-relay"
+    "I" "rl" "nat outbound name WORD" "sv-out"
+    "I" "rl" "undo nat outbound name WORD" "sv-no-out"
+    "USIVRALD" "" "display dhcp server ip-in-use" "sv-show-lease"
+    "USIVRALD" "" "display dhcp server pool" "sv-show-pool"
+    "USIVRALD" "rl" "display nat session" "sv-show-nat"
+    "U" "" "reset dhcp server ip-in-use" "sv-clear-lease"
+    "U" "rl" "reset nat session" "sv-clear-nat"
+    "USIVRALD" "" "display ip routing-table statistics" "later"
+    "USIVRALD" "sl" "display vlan brief" "d-vlan-brief"
+    "USIVRALD" "sl" "display vlan all" "d-vlan"
+    "USIVRALD" "sl" "display port trunk" "d-port"
     "SV" "sl" "vlan <1-4094> to <1-4094>" "vlan-to"
     "S" "sl" "undo vlan <1-4094> to <1-4094>" "no-vlan-to"
     "S" "sl" "stp global enable" "p-stp-on"
@@ -317,6 +371,7 @@ static COMWARE: &[Cmd] = crate::commands! {
 static NOT_COMWARE: &[&str] = &[
     "vlan batch", "stp enable", "stp disable", "negotiation", "dot1q termination", "arp broadcast", "portswitch", "port link-type access ", "port default", "port trunk allow-pass",
     "port hybrid tagged", "port hybrid untagged", "stp edged-port enable", "stp edged-port disable", "ospf enable", "port-group", "display port vlan", "traffic-filter",
+    "ip pool", "dhcp select global", "dhcp relay server-ip", "excluded-ip-address", "lease", "display ip pool", "display nat session all", "reset ip pool", "reset nat session all",
 ];
 
 pub fn available(kind: Kind, view: char, vendor: Vendor) -> Vec<&'static Cmd> {
@@ -350,6 +405,7 @@ pub fn prompt(d: &Device, s: &Session) -> String {
         At::Router(p) => format!("[{h}-ospf-{p}]"),
         At::Area(p, a) => format!("[{h}-ospf-{p}-area-{}]", crate::proto::area_text(*a)),
         At::Acl(n) => format!("[{h}-acl-{}{}-{n}]", if d.vendor == Vendor::Comware { "ipv4-" } else { "" }, if d.acls.get(n).is_some_and(|a| a.basic) { "basic" } else { "adv" }),
+        At::Pool(n) | At::Map(n) => format!("[{h}-{}-{n}]", if d.vendor == Vendor::Comware { "dhcp-pool" } else { "ip-pool" }),
         At::Skip(p) => format!("[{h}-{p}]"),
     }
 }
@@ -477,6 +533,7 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
         p(format!("ip address {} {}{}", n.ip, n.mask(), if k > 0 { " sub" } else { "" }));
     }
     crate::acl::vrp_iface(d, i).into_iter().for_each(&mut p);
+    crate::services::iface_config(d, i).into_iter().for_each(&mut p);
     crate::proto_cli::vrp_iface(d, i).into_iter().for_each(&mut p);
     if f.tag.is_some() && !hp {
         p("arp broadcast enable".into());
@@ -514,6 +571,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
         t.extend([format!("vlan {v}"), format!(" description {name}"), "#".into()]);
     }
     t.extend(crate::acl::vrp_config(d));
+    t.extend(crate::services::pools_config(d));
     for i in d.ordered() {
         let lines = iface_config(d, i);
         let plain = matches!(d.ifaces[i].kind, PortKind::Physical | PortKind::Svi(1)) && lines.len() == 2;
@@ -600,14 +658,14 @@ impl Lab {
         let table = |view| Table { cmds: available(dev.kind, view, dev.vendor), iface: &name, types: dev.iface_types() };
         let view = letter(&s.at);
         let mut m = table(view).find(line);
-        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Area(..) | At::Acl(_)) {
+        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Area(..) | At::Acl(_) | At::Pool(_)) {
             let up = table('R').find(line);
             if let (At::Area(p, _), Match::Ok(..)) = (&s.at, &up) {
                 s.at = At::Router(*p);
                 m = up;
             }
         }
-        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Area(..) | At::Acl(_)) {
+        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Area(..) | At::Acl(_) | At::Pool(_)) {
             let system = table('S').find(line);
             if matches!(system, Match::Ok(..)) {
                 s.at = At::Config;
@@ -681,7 +739,7 @@ impl Lab {
         let dev = &self.devices[d];
         let name = |x: &str| dev.iface_name(x);
         let go = |view| Table { cmds: available(dev.kind, view, dev.vendor), iface: &name, types: dev.iface_types() }.complete(line);
-        go(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Area(..) | At::Acl(_)).then(|| go('S')).flatten())
+        go(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Area(..) | At::Acl(_) | At::Pool(_)).then(|| go('S')).flatten())
     }
 
     fn vrp_run(&mut self, d: usize, s: &mut Session, id: &str, a: &[String]) -> Reply {
@@ -749,6 +807,7 @@ impl Lab {
                 };
                 return ok(format!("#\n{}\nreturn", t.join("\n")));
             }
+            _ if id.starts_with("sv-") => return self.service_run(d, s, id, a),
             _ if id.starts_with("acl-") => return self.acl_run(d, s, id, a),
             _ if id.starts_with("p-") && !matches!(id, "p-access" | "p-trunk" | "p-hybrid" | "p-vlan") => return self.proto_run(d, s, id, a),
             _ if id.starts_with("d-stp") || id.starts_with("d-ospf") => return self.vrp_proto_display(d, id),
@@ -1509,6 +1568,34 @@ static HELP: &[(&str, &str)] = &[
     ("GigabitEthernet", "Gigabit Ethernet interface"), ("LoopBack", "Loopback interface"), ("NULL", "Discards everything"), ("Vlanif", "Layer 3 interface of a VLAN"),
     ("<1-4094>", "VLAN number"), ("<1-255>", "Preference"), ("<0-512>", "Lines, 0 for no limit"), ("<10-1000>", "10, 100 or 1000"),
     ("acl", "Access lists: which packets may pass"),
+    ("dhcp", "Addresses for computers, given by this device"),
+    ("enable", "Switch it on"),
+    ("pool", "Addresses to give away"),
+    ("ip-pool", "Addresses to give away"),
+    ("mask", "Mask of the network"),
+    ("<8-30>", "Length of the mask"),
+    ("gateway-list", "Gateway the computers are told"),
+    ("dns-list", "Name server the computers are told"),
+    ("excluded-ip-address", "Addresses that are never given away"),
+    ("forbidden-ip", "Addresses that are never given away"),
+    ("lease", "How long an address is lent"),
+    ("expired", "How long an address is lent"),
+    ("day", "Days"),
+    ("<0-999>", "Days"),
+    ("<0-365>", "Days"),
+    ("unlimited", "For ever"),
+    ("domain-name", "Domain the computers are told"),
+    ("select", "Who answers questions for an address here"),
+    ("global", "The address pools of this device"),
+    ("relay", "Another server; questions are passed on"),
+    ("server", "The device that gives addresses"),
+    ("server-ip", "Address of the server"),
+    ("server-address", "Address of the server"),
+    ("nat", "Many computers behind one address"),
+    ("nat outbound", "Who is translated: an access list"),
+    ("session", "Conversations that are translated now"),
+    ("used", "Addresses that were given away"),
+    ("ip-in-use", "Addresses that were given away"),
     ("number", "By number"),
     ("rule", "A rule: permit or deny, what, from where, to where"),
     ("rule permit", "Let packets through"),
@@ -1566,12 +1653,13 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
             "acl" => format!("acl {}", l.rsplit(' ').next().unwrap_or("")),
             "sysname" | "header" => words(l, 1),
             "stp" => words(l, if l.contains(" instance ") { 4 } else { 2 }),
+            "ip" if l.starts_with("ip pool ") => words(l, 3),
             "ip" => words(l, 4),
             _ => l.to_string(),
         }
     };
     let stem = |l: &str| -> String {
-        for s in ["description", "name", "speed", "duplex", "port link-type", "port default vlan", "port access vlan", "port trunk pvid vlan", "port hybrid pvid vlan", "stp cost", "stp port priority", "stp edged-port", "ospf cost", "ospf dr-priority", "traffic-filter inbound", "traffic-filter outbound", "default-route-advertise", "import-route static", "import-route direct"] {
+        for s in ["gateway-list", "network", "dns-list", "description", "name", "speed", "duplex", "port link-type", "port default vlan", "port access vlan", "port trunk pvid vlan", "port hybrid pvid vlan", "stp cost", "stp port priority", "stp edged-port", "ospf cost", "ospf dr-priority", "traffic-filter inbound", "traffic-filter outbound", "default-route-advertise", "import-route static", "import-route direct"] {
             if l == s || l.starts_with(&format!("{s} ")) {
                 return s.into();
             }
@@ -1633,6 +1721,7 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
                 late.push(undo(&k));
                 continue;
             }
+            "ip" if h.starts_with("ip pool ") => undo(&k),
             "ip" => {
                 // The next hop belongs to it, what follows does not.
                 let w: Vec<&str> = h.split(' ').collect();
@@ -1682,7 +1771,7 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
         if !told && had.is_none_or(|x| x.0 != *h) || !c.is_empty() {
             out.push(h.clone());
             out.extend(c);
-            if h.split(' ').next().is_some_and(|w| ["interface", "vlan", "acl", "ospf"].contains(&w)) {
+            if h.split(' ').next().is_some_and(|w| ["interface", "vlan", "acl", "ospf"].contains(&w)) || h.starts_with("ip pool ") || h.starts_with("dhcp server ip-pool ") {
                 out.push("quit".into());
             }
         }

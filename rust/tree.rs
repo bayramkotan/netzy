@@ -84,6 +84,26 @@ static JUNOS: &[Cmd] = crate::commands! {
     "1" "" "firewall family inet filter WORD term WORD then accept" "f-accept"
     "1" "" "firewall family inet filter WORD term WORD then discard" "f-drop"
     "1" "" "firewall family inet filter WORD term WORD then reject" "f-drop"
+    "" "" "system services dhcp-local-server group WORD interface WORD" "x-serve"
+    "1" "" "access address-assignment pool WORD family inet network PREFIX" "x-net"
+    "1" "" "access address-assignment pool WORD family inet range WORD low A.B.C.D" "x-low"
+    "1" "" "access address-assignment pool WORD family inet range WORD high A.B.C.D" "x-high"
+    "" "" "access address-assignment pool WORD family inet dhcp-attributes router A.B.C.D" "x-gw"
+    "" "" "access address-assignment pool WORD family inet dhcp-attributes name-server A.B.C.D" "x-dns"
+    "1" "" "access address-assignment pool WORD family inet dhcp-attributes maximum-lease-time <60-4294967295>" "-"
+    "" "" "forwarding-options dhcp-relay server-group WORD A.B.C.D" "x-server"
+    "1" "" "forwarding-options dhcp-relay group WORD active-server-group WORD" "x-active"
+    "1" "" "forwarding-options dhcp-relay active-server-group WORD" "x-active-all"
+    "" "" "forwarding-options dhcp-relay group WORD interface WORD" "x-relay"
+    "" "rl" "security nat source rule-set WORD from interface WORD" "x-from"
+    "" "rl" "security nat source rule-set WORD to interface WORD" "x-to"
+    "" "rl" "security nat source rule-set WORD rule WORD match source-address PREFIX" "x-src"
+    "" "rl" "security nat source rule-set WORD rule WORD match destination-address PREFIX" "x-dst"
+    "" "rl" "security nat source rule-set WORD rule WORD match protocol icmp" "x-icmp"
+    "" "rl" "security nat source rule-set WORD rule WORD match protocol tcp" "x-tcp"
+    "" "rl" "security nat source rule-set WORD rule WORD match protocol udp" "x-udp"
+    "1" "rl" "security nat source rule-set WORD rule WORD then source-nat interface" "x-hide"
+    "1" "rl" "security nat source rule-set WORD rule WORD then source-nat off" "x-plain"
     "" "rl" "policy-options policy-statement WORD" "-"
     "" "rl" "policy-options policy-statement WORD from protocol static" "p-static"
     "" "rl" "policy-options policy-statement WORD from protocol direct" "p-direct"
@@ -123,6 +143,8 @@ static SRL: &[Cmd] = crate::commands! {
     "1" "" "interface IFACE subinterface <0-9999> ipv4 admin-state enable" "unit"
     "1" "" "interface IFACE subinterface <0-9999> ipv4 admin-state disable" "u-no-ip"
     "" "" "interface IFACE subinterface <0-9999> ipv4 address PREFIX" "u-addr"
+    "1" "" "interface IFACE subinterface <0-9999> ipv4 dhcp-relay admin-state enable" "-"
+    "" "" "interface IFACE subinterface <0-9999> ipv4 dhcp-relay server A.B.C.D" "x-at"
     "" "" "network-instance WORD" "ni"
     "1" "" "network-instance WORD type default" "ni"
     "" "" "acl acl-filter WORD type ipv4" "-"
@@ -385,7 +407,7 @@ fn flatten(v: Vendor, text: &str) -> Vec<(usize, String)> {
 }
 
 /// Words that name one of several: `unit 0`, `area 0.0.0.0`.
-const KEYED: &[&str] = &["unit", "area", "route", "policy-statement", "term", "family", "qualified-next-hop", "subinterface", "network-instance", "group", "nexthop", "instance", "address", "interface", "filter", "acl-filter", "entry", "prefix-set", "policy", "statement"];
+const KEYED: &[&str] = &["unit", "area", "route", "policy-statement", "term", "pool", "range", "rule-set", "rule", "server-group", "family", "qualified-next-hop", "subinterface", "network-instance", "group", "nexthop", "instance", "address", "interface", "filter", "acl-filter", "entry", "prefix-set", "policy", "statement"];
 
 /// Statements as nested blocks. `end`: what closes a statement.
 fn blocks(lines: &[&str], pad: usize, end: &str, out: &mut Vec<String>) {
@@ -561,6 +583,7 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
     }
     if v == Vendor::Juniper { junos(&mut n, &rows, f, &mut bad) } else { srl(&mut n, &rows, f, &mut bad) }
     filters(&mut n, &rows, &mut bad);
+    services(&mut n, &rows, &mut bad);
     bad.sort();
     (n, bad)
 }
@@ -634,6 +657,117 @@ fn filters(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], bad: &mu
         };
         let f = &mut n.ifaces[i];
         *(if inbound { &mut f.acl_in } else { &mut f.acl_out }) = Some(name);
+    }
+}
+
+/// Address pools, relays and translation.
+fn services(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], bad: &mut Bad) {
+    use crate::acl::*;
+    use crate::services::*;
+    let ip = |s: &str| s.parse::<Ip>().unwrap_or(Ip::UNSPECIFIED);
+    let mut ranges: BTreeMap<(String, String), (Option<Ip>, Option<Ip>)> = BTreeMap::new();
+    let mut servers: BTreeMap<String, Vec<Ip>> = BTreeMap::new();
+    let mut active: BTreeMap<String, String> = BTreeMap::new();
+    let mut every: Option<String> = None;
+    let mut asks: Vec<(usize, String, String)> = vec![];
+    // Rule set: where to; its rules in the order of the text: name, from, to, what, hide.
+    type Part = (String, Vec<Net>, Vec<Net>, Option<Proto>, Option<bool>);
+    let mut sets: Vec<(usize, String, Option<String>, Vec<Part>)> = vec![];
+    let known = |n: &Device, name: &str| behind(n, name).filter(|i| !n.is_switchport(*i));
+    for (k, id, a) in rows.iter().filter(|r| r.1.starts_with("x-")) {
+        let k = *k;
+        match *id {
+            "x-serve" => match known(n, &a[1]) {
+                Some(i) => n.ifaces[i].serve = true,
+                None => bad.push((k, format!("{}: this device has no such interface with an address", a[1]))),
+            },
+            "x-net" => {
+                let x = net(&a[1]);
+                n.pools.entry(a[0].clone()).or_default().net = Some(Net::new(x.network(), x.len));
+            }
+            "x-low" => ranges.entry((a[0].clone(), a[1].clone())).or_default().0 = Some(ip(&a[2])),
+            "x-high" => ranges.entry((a[0].clone(), a[1].clone())).or_default().1 = Some(ip(&a[2])),
+            "x-gw" => n.pools.entry(a[0].clone()).or_default().gateway = Some(ip(&a[1])),
+            "x-dns" => n.pools.entry(a[0].clone()).or_default().dns.push(ip(&a[1])),
+            "x-server" => servers.entry(a[0].clone()).or_default().push(ip(&a[1])),
+            "x-active" => drop_it(active.insert(a[0].clone(), a[1].clone()), 0),
+            "x-active-all" => every = Some(a[0].clone()),
+            "x-relay" => asks.push((k, a[0].clone(), a[1].clone())),
+            "x-at" => {
+                if let Some(i) = known(n, &format!("{}.{}", a[0], a[1])) {
+                    n.ifaces[i].relay.push(ip(&a[2]));
+                }
+            }
+            _ => {
+                let at = sets.iter().position(|s| s.1 == a[0]).unwrap_or_else(|| {
+                    sets.push((k, a[0].clone(), None, vec![]));
+                    sets.len() - 1
+                });
+                let set = &mut sets[at];
+                match *id {
+                    "x-from" => {}
+                    "x-to" => set.2 = Some(a[1].clone()),
+                    _ => {
+                        let r = set.3.iter().position(|r| r.0 == a[1]).unwrap_or_else(|| {
+                            set.3.push((a[1].clone(), vec![], vec![], None, None));
+                            set.3.len() - 1
+                        });
+                        let r = &mut set.3[r];
+                        match *id {
+                            "x-src" => r.1.push(Net::new(net(&a[2]).network(), net(&a[2]).len)),
+                            "x-dst" => r.2.push(Net::new(net(&a[2]).network(), net(&a[2]).len)),
+                            "x-icmp" => r.3 = Some(Proto::Icmp),
+                            "x-tcp" => r.3 = Some(Proto::Tcp),
+                            "x-udp" => r.3 = Some(Proto::Udp),
+                            "x-hide" => r.4 = Some(true),
+                            _ => r.4 = Some(false),
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for ((pool, _), r) in ranges {
+        if let (Some(p), (Some(a), Some(b))) = (n.pools.get_mut(&pool), r) {
+            p.ranges.push((a, b));
+        }
+    }
+    n.dhcp_on = n.ifaces.iter().any(|f| f.serve) && !n.pools.is_empty();
+    for (k, group, name) in asks {
+        let list = active.get(&group).or(every.as_ref()).and_then(|g| servers.get(g)).cloned();
+        match (known(n, &name), list) {
+            (Some(i), Some(l)) => n.ifaces[i].relay = l,
+            (None, _) => bad.push((k, format!("{name}: this device has no such interface with an address"))),
+            (_, None) => bad.push((k, format!("DHCP relay group {group} has no active-server-group"))),
+        }
+    }
+    for (k, name, to, parts) in sets {
+        let Some(out) = to.as_ref().and_then(|t| known(n, t)) else {
+            bad.push((k, format!("NAT rule-set {name}: netzy needs \"to interface\" with an interface of this device")));
+            continue;
+        };
+        let mut list = Acl::default();
+        for (rule, src, dst, proto, hide) in parts {
+            let Some(permit) = hide else {
+                bad.push((k, format!("NAT rule {rule} says nothing about what to do (then source-nat)")));
+                continue;
+            };
+            let one = |v: Vec<Net>| if v.is_empty() { vec![ANY] } else { v };
+            for s in one(src) {
+                for d in one(dst.clone()) {
+                    let seq = rule.trim_start_matches(|c: char| !c.is_ascii_digit()).parse::<u32>().ok().filter(|x| list.rules.last().is_none_or(|l| l.seq < *x)).unwrap_or_else(|| list.rules.last().map(|l| l.seq / 10 * 10 + 10).unwrap_or(10));
+                    list.rules.push(Rule { seq, permit, proto: proto.unwrap_or(Proto::Any), src: s, dst: d });
+                }
+            }
+        }
+        list.basic = list.rules.iter().all(|r| r.dst.len == 0 && r.proto == Proto::Any);
+        let mut own = name.clone();
+        if n.acls.get(&own).is_some_and(|a| a.rules != list.rules) {
+            own += "-nat";
+        }
+        n.acls.entry(own.clone()).or_insert(list);
+        let out = n.ifaces[out].name.clone();
+        n.nat.push(Nat { list: own, out, map: String::new() });
     }
 }
 
@@ -1163,6 +1297,11 @@ static JUNOS_CLI: &[Cmd] = crate::commands! {
     "U" "rl" "show ospf interface" "sh-ospf-if"
     "U" "rl" "show ospf overview" "sh-ospf"
     "U" "rl" "show ospf database" "later"
+    "U" "" "show dhcp server binding" "sv-show-lease"
+    "U" "" "clear dhcp server binding all" "sv-clear-lease"
+    "U" "rl" "show security nat source summary" "sv-show-nat"
+    "U" "rl" "show security flow session" "sv-show-nat"
+    "U" "rl" "clear security flow session all" "sv-clear-nat"
     "U" "" "show log messages" "later"
     "U" "" "show chassis hardware" "later"
     "U" "" "monitor interface traffic" "later"
@@ -1714,6 +1853,9 @@ impl Lab {
             "clear-count" => self.devices[d].ifaces.iter_mut().for_each(|f| f.count = Counters::default()),
             "sh-hist" => return ok(s.history.iter().map(|h| format!("  {h}")).collect::<Vec<_>>().join("\n")),
             "ping" | "trace" => return self.unix_probe(d, id, a),
+            "sv-clear-lease" => self.devices[d].leases.clear(),
+            "sv-clear-nat" => self.devices[d].nat_table.clear(),
+            _ if id.starts_with("sv-") => return self.service_show(d, id),
             _ => return self.tree_show(d, id, a),
         }
         ok("")

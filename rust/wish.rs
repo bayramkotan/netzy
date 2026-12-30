@@ -49,7 +49,13 @@ impl Lab {
         if dev.kind == Kind::Host {
             return Err(format!("{} takes its commands as they are", dev.name));
         }
-        if !wished(dev.vendor) {
+        // Arista has its own words for addresses from a server and for translation.
+        let services = |l: &String| {
+            let l = l.trim_start().strip_prefix("no ").unwrap_or(l.trim_start());
+            ["ip dhcp ", "ip nat ", "service dhcp"].iter().any(|w| l.starts_with(w))
+        };
+        let arista = dev.vendor == Vendor::Arista && lines.iter().any(services);
+        if !wished(dev.vendor) && !arista {
             // Cisco and Arista are spoken to as they are; only tried out.
             let mut lab = self.copy();
             let mut s = Session { at: At::Config, ..Default::default() };
@@ -106,6 +112,9 @@ impl Lab {
             }
         }
         names.extend(loops(dev).iter().map(|n| n.to_lowercase()).zip(loops(&before)));
+        // The same for lists and pools, where a line is about them.
+        let lists: Vec<(String, String)> = dev.acls.iter().map(|(n, a)| (n.clone(), crate::acl::new_name(Vendor::Cisco, n, a.basic))).collect();
+        let pools: Vec<(String, String)> = dev.pools.keys().cloned().zip(before.pools.keys().cloned()).collect();
         let mut lab = self.copy();
         lab.devices[d] = cisco;
         let mut s = Session { at: At::Config, ..Default::default() };
@@ -114,6 +123,11 @@ impl Lab {
             let words: Vec<String> = l
                 .split(' ')
                 .map(|w| {
+                    let about = |x: &[&str]| x.iter().any(|x| l.trim_start().trim_start_matches("no ").starts_with(x));
+                    let own = if about(&["ip dhcp pool"]) { &pools[..] } else if about(&["ip nat", "ip access"]) { &lists[..] } else { &[] };
+                    if let Some(x) = own.iter().find(|x| x.0 == w) {
+                        return x.1.clone();
+                    }
                     let low = w.to_lowercase();
                     if let Some(x) = names.iter().find(|x| x.0 == low) {
                         return x.1.clone();
@@ -150,6 +164,20 @@ impl Lab {
         let mut notes: Vec<String> = notes.into_iter().filter(|n| !old_notes.contains(n)).collect();
         if dev.vendor == Vendor::Nokia && lines.iter().any(|l| l.contains("spanning-tree")) {
             notes.push("SR Linux has no spanning tree".into());
+        }
+        if arista {
+            let full = |x: &Device| -> Vec<String> {
+                let wide = |l: String| {
+                    let n = l.len() - l.trim_start().len();
+                    " ".repeat(n / 3 * 4) + l.trim_start()
+                };
+                dialect::config(x, false).into_iter().filter(|l| l != "!").map(wide).collect()
+            };
+            let mut commands = crate::aruba::between(&full(&a), &full(&b));
+            if !commands.is_empty() {
+                commands.insert(0, "enable".into());
+            }
+            return Ok(Wish { commands, refused, notes });
         }
         if dev.vendor == Vendor::Aruba {
             let full = |x: &Device| crate::export::write(x, false).0;
