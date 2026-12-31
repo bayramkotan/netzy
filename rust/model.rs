@@ -44,6 +44,10 @@ impl Kind {
         match self {
             Kind::Host => format!("eth{i}"),
             _ if vendor == Vendor::Arista => format!("Ethernet{}", i + 1),
+            _ if vendor == Vendor::Dell => format!("ethernet1/1/{}", i + 1),
+            Kind::Router if vendor == Vendor::Zte => format!("gei-0/1/0/{}", i + 1),
+            _ if vendor == Vendor::Zte => format!("gei-0/1/1/{}", i + 1),
+            Kind::L3Switch if vendor == Vendor::Ruijie => format!("GigabitEthernet0/{}", i + 1),
             _ if vendor == Vendor::Aruba => format!("1/1/{}", i + 1),
             _ if vendor == Vendor::Juniper => format!("ge-0/0/{i}"),
             _ if vendor == Vendor::Mikrotik => format!("ether{}", i + 1),
@@ -73,10 +77,14 @@ pub enum Vendor {
     Mikrotik,
     /// Nokia SR Linux.
     Nokia,
+    /// Ruijie RGOS, Dell OS10 and ZTE ZXR10: relatives of Cisco IOS, see kin.rs.
+    Ruijie,
+    Dell,
+    Zte,
 }
 
 impl Vendor {
-    pub const ALL: [Vendor; 8] = [Vendor::Cisco, Vendor::Huawei, Vendor::Arista, Vendor::Aruba, Vendor::Comware, Vendor::Juniper, Vendor::Mikrotik, Vendor::Nokia];
+    pub const ALL: [Vendor; 11] = [Vendor::Cisco, Vendor::Huawei, Vendor::Arista, Vendor::Aruba, Vendor::Comware, Vendor::Juniper, Vendor::Mikrotik, Vendor::Nokia, Vendor::Ruijie, Vendor::Dell, Vendor::Zte];
     pub fn parse(s: &str) -> Option<Vendor> {
         match s.to_lowercase().as_str() {
             "hp" | "hpe" | "h3c" => Some(Vendor::Comware),
@@ -88,6 +96,9 @@ impl Vendor {
             "junos" => Some(Vendor::Juniper),
             "routeros" => Some(Vendor::Mikrotik),
             "srlinux" | "sr-linux" => Some(Vendor::Nokia),
+            "rgos" | "reyee" => Some(Vendor::Ruijie),
+            "os10" | "dell-emc" | "smartfabric" => Some(Vendor::Dell),
+            "zxr10" | "rosng" => Some(Vendor::Zte),
             s => Vendor::ALL.into_iter().find(|v| v.name() == s),
         }
     }
@@ -119,6 +130,9 @@ impl Vendor {
             Vendor::Juniper => "juniper",
             Vendor::Mikrotik => "mikrotik",
             Vendor::Nokia => "nokia",
+            Vendor::Ruijie => "ruijie",
+            Vendor::Dell => "dell",
+            Vendor::Zte => "zte",
         }
     }
     pub fn language(self) -> &'static str {
@@ -131,6 +145,9 @@ impl Vendor {
             Vendor::Juniper => "Juniper Junos",
             Vendor::Mikrotik => "MikroTik RouterOS 7",
             Vendor::Nokia => "Nokia SR Linux",
+            Vendor::Ruijie => "Ruijie RGOS",
+            Vendor::Dell => "Dell SmartFabric OS10",
+            Vendor::Zte => "ZTE ZXR10",
         }
     }
     /// How much a static route is trusted when nothing is said about it.
@@ -145,7 +162,8 @@ impl Vendor {
         let word = match self {
             Vendor::Huawei => "Vlanif",
             Vendor::Comware => "Vlan-interface",
-            Vendor::Aruba | Vendor::Mikrotik => "vlan",
+            Vendor::Aruba | Vendor::Mikrotik | Vendor::Dell | Vendor::Zte => "vlan",
+            Vendor::Ruijie => "VLAN",
             Vendor::Juniper => "irb.",
             Vendor::Nokia => "irb0.",
             _ => "Vlan",
@@ -156,6 +174,8 @@ impl Vendor {
         match self {
             Vendor::Huawei | Vendor::Comware => "NULL0",
             Vendor::Aruba => "nullroute",
+            Vendor::Dell => "null0",
+            Vendor::Zte => "null1",
             Vendor::Juniper => "discard",
             Vendor::Mikrotik | Vendor::Nokia => "blackhole",
             _ => "Null0",
@@ -164,7 +184,7 @@ impl Vendor {
     pub fn loopback(self) -> &'static str {
         match self {
             Vendor::Huawei | Vendor::Comware => "LoopBack",
-            Vendor::Aruba | Vendor::Mikrotik => "loopback",
+            Vendor::Aruba | Vendor::Mikrotik | Vendor::Dell | Vendor::Zte => "loopback",
             Vendor::Juniper => "lo0.",
             Vendor::Nokia => "lo",
             _ => "Loopback",
@@ -487,7 +507,7 @@ impl Device {
                 f.shutdown = self.kind == Kind::Router;
                 f.mode = if switch { Mode::Auto } else { Mode::Routed };
             }
-            Vendor::Arista | Vendor::Comware | Vendor::Aruba => {
+            Vendor::Arista | Vendor::Comware | Vendor::Aruba | Vendor::Ruijie | Vendor::Dell | Vendor::Zte => {
                 f.negotiate = self.vendor != Vendor::Comware;
                 f.mode = if switch { Mode::Access } else { Mode::Routed };
             }
@@ -667,7 +687,7 @@ impl Device {
         for f in self.ifaces.iter().filter(|f| f.kind == PortKind::Physical) {
             let w = f.name.trim_end_matches(|c: char| !c.is_ascii_alphabetic());
             // Aruba's ports are only numbers.
-            let w = if w.is_empty() { "1/1/1" } else { w };
+            let w = if w.is_empty() { "1/1/1" } else if self.vendor == Vendor::Zte { "gei-" } else { w };
             if !t.iter().any(|x| x == w) {
                 t.push(w.into());
             }
@@ -684,9 +704,11 @@ impl Device {
         if matches!(self.kind, Kind::Router | Kind::L3Switch) || self.vendor != Vendor::Cisco && self.kind == Kind::Switch {
             t.push(self.vendor.loopback().into());
             if self.kind != Kind::Switch {
-                t.push(if self.vendor == Vendor::Aruba { "tunnel" } else { "Tunnel" }.into());
+                if self.vendor != Vendor::Zte {
+                    t.push(if matches!(self.vendor, Vendor::Aruba | Vendor::Dell) { "tunnel" } else { "Tunnel" }.into());
+                }
             }
-            t.push(self.vendor.null().trim_end_matches('0').into());
+            t.push(self.vendor.null().trim_end_matches(['0', '1']).into());
         }
         t
     }
@@ -718,12 +740,12 @@ impl Device {
         match t.to_lowercase().as_str() {
             "vlan" | "vlanif" | "vlan-interface" => number(num, 4094).filter(|n| *n > 0).map(|n| self.vendor.vlan_iface(n as u16)),
             "loopback" => number(num, if self.vendor.family() == Vendor::Cisco { i32::MAX as u32 } else { 1023 }).map(|n| format!("{t}{n}")),
-            "port-channel" | "eth-trunk" | "bridge-aggregation" | "route-aggregation" => number(num, 128).filter(|n| *n > 0).map(|n| format!("{t}{n}")),
+            "port-channel" | "aggregateport" | "smartgroup" | "eth-trunk" | "bridge-aggregation" | "route-aggregation" => number(num, 128).filter(|n| *n > 0).map(|n| format!("{t}{n}")),
             "tunnel" => {
                 let huawei = self.vendor == Vendor::Huawei;
                 number(if huawei { num.strip_prefix("0/0/").unwrap_or(num) } else { num }, if huawei { 511 } else { 65535 }).and_then(|n| self.vendor.tunnel_name(n))
             }
-            "null" => (num == "0").then(|| self.vendor.null().into()),
+            "null" => (num == if self.vendor == Vendor::Zte { "1" } else { "0" }).then(|| self.vendor.null().into()),
             _ => {
                 let (port, sub) = match num.split_once('.') {
                     Some((p, s)) => (p, Some(s)),

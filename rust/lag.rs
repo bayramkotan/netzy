@@ -42,6 +42,9 @@ impl Vendor {
         match self {
             Vendor::Cisco => &["Port-channel"],
             Vendor::Arista => &["Port-Channel"],
+            Vendor::Ruijie => &["AggregatePort"],
+            Vendor::Dell => &["port-channel"],
+            Vendor::Zte => &["smartgroup"],
             Vendor::Huawei => &["Eth-Trunk"],
             Vendor::Comware => &["Bridge-Aggregation", "Route-Aggregation"],
             _ => &[],
@@ -56,7 +59,7 @@ impl Vendor {
 /// The number in a bundle's name, whoever gave it.
 pub fn number_of(name: &str) -> Option<u16> {
     let low = name.to_lowercase();
-    ["port-channel", "eth-trunk", "bridge-aggregation", "route-aggregation"].iter().find_map(|w| low.strip_prefix(w)).and_then(|n| n.parse().ok())
+    ["port-channel", "aggregateport", "smartgroup", "eth-trunk", "bridge-aggregation", "route-aggregation"].iter().find_map(|w| low.strip_prefix(w)).and_then(|n| n.parse().ok())
 }
 
 impl Device {

@@ -17,6 +17,7 @@ pub mod acl;
 pub mod apps;
 pub mod decode;
 mod door;
+mod kin;
 mod lag;
 pub mod six;
 mod both;

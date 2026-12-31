@@ -30,7 +30,7 @@ fn steps(dev: &Device, goal: &[String], gone: &[String]) -> Vec<String> {
 
 /// Whose simple mode speaks through Cisco's words.
 fn wished(v: Vendor) -> bool {
-    v.written() || v == Vendor::Aruba || v.family() == Vendor::Huawei
+    v.written() || v == Vendor::Aruba || v.is_kin() || v.family() == Vendor::Huawei
 }
 
 impl Lab {
@@ -197,6 +197,9 @@ impl Lab {
         if dev.vendor == Vendor::Aruba {
             let full = |x: &Device| crate::export::write(x, false).0;
             return Ok(Wish { commands: crate::aruba::between(&full(&a), &full(&b)), refused, notes });
+        }
+        if dev.vendor.is_kin() {
+            return Ok(Wish { commands: crate::kin::between(dev.vendor, &dialect::config(&a, true), &dialect::config(&b, true)), refused, notes });
         }
         if dev.vendor.family() == Vendor::Huawei {
             return Ok(Wish { commands: crate::vrp::between(&dialect::config(&a, true), &dialect::config(&b, true)), refused, notes });

@@ -53,6 +53,8 @@ fn speech(t: Vendor) -> Speech {
     match t {
         Vendor::Cisco => s("terminal length 0", "show running-config", "configure terminal", "end"),
         Vendor::Arista => s("terminal length 0", "show running-config", "configure terminal", "end"),
+        Vendor::Ruijie | Vendor::Zte => s("terminal length 0", "show running-config", "configure terminal", "end"),
+        Vendor::Dell => s("terminal length 0", "show running-configuration", "configure terminal", "end"),
         Vendor::Huawei => s("screen-length 0 temporary", "display current-configuration", "system-view", "return"),
         Vendor::Comware => s("screen-length disable", "display current-configuration", "system-view", "return"),
         Vendor::Aruba => s("no page", "show running-config", "configure terminal", "end"),
@@ -285,7 +287,7 @@ impl<'a> Talk<'a> {
                     self.wire.send(b"cli\r")?;
                     continue;
                 }
-                if matches!(self.to, Vendor::Cisco | Vendor::Arista | Vendor::Aruba) && l.ends_with('>') {
+                if matches!(self.to.kin(), Vendor::Cisco | Vendor::Arista | Vendor::Aruba) && l.ends_with('>') {
                     if state == Ask::Enable {
                         return Err("the device did not open its privileged mode".into());
                     }
@@ -533,7 +535,7 @@ pub fn ports(to: Vendor, config: &str) -> Vec<String> {
                     && n.contains(|c: char| c.is_ascii_digit())
                     && !n.contains('.')
                     // Ports for the management alone are not part of the network.
-                    && !["vlan", "loopback", "null", "tunnel", "port-channel", "bridge-aggregation", "route-aggregation", "eth-trunk", "meth", "m-gigabit", "m-ethernet", "management", "mgmt", "bvi", "dialer", "virtual", "nve", "vbdif", "appgigabit", "bluetooth", "wlan", "cellular", "inloopback", "register-tunnel", "stack-port"].iter().any(|w| low.starts_with(w))
+                    && !["vlan", "loopback", "null", "tunnel", "port-channel", "aggregateport", "smartgroup", "bridge-aggregation", "route-aggregation", "eth-trunk", "meth", "m-gigabit", "m-ethernet", "management", "mgmt", "bvi", "dialer", "virtual", "nve", "vbdif", "appgigabit", "bluetooth", "wlan", "cellular", "inloopback", "register-tunnel", "stack-port"].iter().any(|w| low.starts_with(w))
             }
         };
         fresh = port && !out.contains(&n);

@@ -2,7 +2,7 @@
 
 **Build a network, type the commands of the real devices, and follow every packet.**
 
-netzy is a network engine in one small program. Routers and switches of eight vendors stand side by side, understand their own command languages, and forward real packets to each other. No device images, no virtual machines, no administrator rights.
+netzy is a network engine in one small program. Routers and switches of eleven vendors stand side by side, understand their own command languages, and forward real packets to each other. No device images, no virtual machines, no administrator rights.
 
 [![PyPI](https://img.shields.io/pypi/v/netzy)](https://pypi.org/project/netzy/) [![npm](https://img.shields.io/npm/v/netzy-js)](https://www.npmjs.com/package/netzy-js) [![crates.io](https://img.shields.io/crates/v/netzy)](https://crates.io/crates/netzy) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/bayramkotan/netzy/blob/main/LICENSE)
 
@@ -50,34 +50,34 @@ When a packet does not arrive, the trace names the reason: `VLAN 10 is not allow
 
 ## Contents
 
-[Eight vendors](#eight-vendors) · [Your own lab](#your-own-lab) · [Commands](#commands) · [Ready-made labs](#ready-made-labs) · [A network from answers](#a-network-from-answers) · [Templates for any vendor](#templates-for-any-vendor) · [Watching protocols](#watching-protocols) · [A real device](#a-real-device) · [The real network](#the-real-network) · [What is simulated](#what-is-simulated) · [What is not](#what-is-not) · [As a library](#as-a-library) · [For a user interface](#for-a-user-interface)
+[Eleven vendors](#eleven-vendors) · [Your own lab](#your-own-lab) · [Commands](#commands) · [Ready-made labs](#ready-made-labs) · [A network from answers](#a-network-from-answers) · [Templates for any vendor](#templates-for-any-vendor) · [Watching protocols](#watching-protocols) · [A real device](#a-real-device) · [The real network](#the-real-network) · [What is simulated](#what-is-simulated) · [What is not](#what-is-not) · [As a library](#as-a-library) · [For a user interface](#for-a-user-interface)
 
-## Eight vendors
+## Eleven vendors
 
 ![The same OSPF network asked on a Cisco, a Huawei and a MikroTik router, each in its own language](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/vendors.png)
 
-Every device answers in its own language, and all of them work in one network. `nz new eight-vendors` puts one of each into a ring.
+Every device answers in its own language, and all of them work in one network. `nz new eight-vendors` puts eight of them into a ring.
 
-| | Cisco IOS | Arista EOS | Aruba AOS-CX | Juniper Junos | Huawei VRP | H3C / HPE Comware | Nokia SR Linux | MikroTik RouterOS 7 |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| VLANs, trunks, static routes | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Spanning tree | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✓ |
-| OSPF | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| BGP | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| BGP with prefix lists, route policies, passwords, groups, summaries, route reflectors | ✓ | ✓ | – | – | ✓ | ✓ | – | – |
-| LLDP neighbours | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| VRRP | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| IPv6 addresses and routes | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| OSPFv3 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | – |
-| Access lists with ports | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| DHCP server | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | relay only | ✓ |
-| NAT behind one address | ✓ | ✓ | – | ✓ | ✓ | ✓ | – | ✓ |
-| Port forwarding, static NAT | ✓ | ✓ | – | – | ✓ | ✓ | – | ✓ |
-| Several cables as one (LACP) | ✓ | ✓ | – | – | ✓ | ✓ | – | – |
-| GRE tunnel | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✓ |
-| IPsec | ✓ | – | – | – | ✓ | ✓ | – | ✓ |
+| | Cisco IOS | Arista EOS | Aruba AOS-CX | Juniper Junos | Huawei VRP | H3C / HPE Comware | Nokia SR Linux | MikroTik RouterOS 7 | Ruijie RGOS | Dell OS10 | ZTE ZXR10 |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| VLANs, trunks, static routes | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Spanning tree | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✓ | ✓ | ✓ | ✓ |
+| OSPF | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| BGP | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| BGP with prefix lists, route policies, passwords, groups, summaries, route reflectors | ✓ | ✓ | – | – | ✓ | ✓ | – | – | ✓ | ✓ | – |
+| LLDP neighbours | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| VRRP | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| IPv6 addresses and routes | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| OSPFv3 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | – | ✓ | ✓ | ✓ |
+| Access lists with ports | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| DHCP server | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | relay only | ✓ | ✓ | ✓ | – |
+| NAT behind one address | ✓ | ✓ | – | ✓ | ✓ | ✓ | – | ✓ | ✓ | – | – |
+| Port forwarding, static NAT | ✓ | ✓ | – | – | ✓ | ✓ | – | ✓ | ✓ | – | – |
+| Several cables as one (LACP) | ✓ | ✓ | – | – | ✓ | ✓ | – | – | ✓ | ✓ | ✓ |
+| GRE tunnel | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✓ | ✓ | ✓ | – |
+| IPsec | ✓ | – | – | – | ✓ | ✓ | – | ✓ | – | – | – |
 
-Some gaps are those of the device itself (SR Linux has no spanning tree), the others are still to come here. H3C and HPE share one system, Comware: `--vendor h3c` and `--vendor hpe` are the same. HSRP and CDP exist on Cisco.
+Some gaps are those of the device itself (SR Linux has no spanning tree), the others are still to come here. H3C and HPE share one system, Comware: `--vendor h3c` and `--vendor hpe` are the same. HSRP and CDP exist on Cisco. The texts of Ruijie, Dell and ZTE follow their manuals; none of them has been compared with a device yet.
 
 ## Your own lab
 
@@ -154,7 +154,7 @@ The lab is one readable file, `lab.netzy.json`, that fits in Git. `nz load R1 ro
 
 ## A network from answers
 
-Say who works where. The network is designed, addressed, configured and explained, in the language of any of the eight vendors or a mix of them.
+Say who works where. The network is designed, addressed, configured and explained, in the language of any of the eleven vendors or a mix of them.
 
 ```
 $ nz plan Sales=30 IT=8 --branch Izmir=12 --guests --two-lines --sturdy --vendor mixed
@@ -185,9 +185,9 @@ set interfaces ge-0/0/0 unit 0 family inet address 10.7.0.1/24
 
 `nz recipes` lists them: floor switch, core switch, office router, two internet lines, router on a stick, OSPF router, OSPF with internet, OSPF switch. Your own file works too, with `{{name}}` or `{{name=example}}` where a value belongs.
 
-The eight: Cisco IOS, Huawei VRP, Juniper Junos, Nokia SR Linux, Arista EOS, Aruba AOS-CX, HPE Comware (H3C) and MikroTik RouterOS 7. All of them can stand in a lab as well.
+The eleven: Cisco IOS, Huawei VRP, Juniper Junos, Nokia SR Linux, Arista EOS, Aruba AOS-CX, H3C and HPE Comware, MikroTik RouterOS 7, Ruijie RGOS, Dell SmartFabric OS10 and ZTE ZXR10. All of them can stand in a lab as well.
 
-`nz convert FILE --to V` and `nz config DEVICE --to V` read and write all eight. What does not carry over is said in a note.
+`nz convert FILE --to V` and `nz config DEVICE --to V` read and write all of them. What does not carry over is said in a note.
 
 ## Watching protocols
 
@@ -259,11 +259,11 @@ It asks who is there, which of ten usual ports are open, and, where a device ans
 | NAT | many computers behind the address of an interface (overload, masquerade): Cisco with inside, outside and route-maps for two lines, Arista, Huawei, HPE, Junos (as on SRX) and RouterOS. AOS-CX and SR Linux do not translate, and say so. Port forwarding and fixed addresses (static NAT) on Cisco, Arista, Huawei, HPE and RouterOS; `nz talk http OUT 203.0.113.1:8080` knocks at another port |
 | Bundles | several cables as one: LACP (active, passive) or without asking (on); `channel-group`, `eth-trunk`, `port link-aggregation group`, as switch port or with an address. Every conversation stays on one cable, and when a cable fails the others go on. A member that does not fit is not used, and says why. Cisco, Arista, Huawei and HPE |
 | Programs | DNS, HTTP, HTTPS (TLS 1.3), SMTP, IMAP, FTP, SIP with voice, SSH, NTP, SNMP, syslog, TFTP, RADIUS and plain TCP from one device to another, as real packets that take the ways of the lab, with its lists and its translation. The device asked plays the server; a server that has the service switched off refuses |
-| BGP | `router bgp`, `bgp`: sessions inside and between AS, several hops, source interface, next-hop-self, weight, default-originate, networks and redistribution; the shortest path wins, and another one takes over when a line fails. A session that does not come up is explained: `R2 is AS 65002, not 65009`. On Cisco, Arista, Huawei and H3C/HPE also prefix lists and route-maps (`route-policy`) for each neighbour and direction, with local preference, MED, weight, AS path and next hop; passwords, peer groups, summary networks, route reflectors, `address-family ipv4`, and what a neighbour is told and says. For IPv4 only; communities, several equal paths and BFD are not simulated. In the words of all eight vendors; a weight for a neighbour exists on Cisco, Arista, Huawei, HPE and Aruba |
-| IPv6 | addresses by hand, EUI-64 or by themselves (SLAAC with router advertisements), neighbour discovery, static routes, ping and traceroute on all eight vendors; OSPFv3 with areas on Cisco, Arista, Huawei, HPE, Aruba and Junos. Access lists, NAT and `ip inspect` look at IPv4 only: `nz check` says where IPv6 passes them by, and `nz six` leaves such networks out |
+| BGP | `router bgp`, `bgp`: sessions inside and between AS, several hops, source interface, next-hop-self, weight, default-originate, networks and redistribution; the shortest path wins, and another one takes over when a line fails. A session that does not come up is explained: `R2 is AS 65002, not 65009`. On Cisco, Arista, Huawei and H3C/HPE also prefix lists and route-maps (`route-policy`) for each neighbour and direction, with local preference, MED, weight, AS path and next hop; passwords, peer groups, summary networks, route reflectors, `address-family ipv4`, and what a neighbour is told and says. For IPv4 only; communities, several equal paths and BFD are not simulated. In the words of all eleven vendors; a weight for a neighbour exists on Cisco, Arista, Huawei, HPE and Aruba |
+| IPv6 | addresses by hand, EUI-64 or by themselves (SLAAC with router advertisements), neighbour discovery, static routes, ping and traceroute on all eleven vendors; OSPFv3 with areas on Cisco, Arista, Huawei, HPE, Aruba and Junos. Access lists, NAT and `ip inspect` look at IPv4 only: `nz check` says where IPv6 passes them by, and `nz six` leaves such networks out |
 | VPN | tunnels between two routers: GRE on Cisco, Huawei, HPE, MikroTik, Arista, Aruba and Juniper, encrypted with IPsec on Cisco, Huawei, HPE and MikroTik (a shared key, AES, SHA-2, Diffie-Hellman groups), also without GRE on the first three. Packets really go through: wrapped, sent by the route of the outer address, unwrapped at the other end; OSPF runs over them. A tunnel that does not work says why: another key, another cipher, no route. The agreement on the key is worked out from both configurations and not played as packets; IPv6 does not go through a tunnel. SR Linux has none here |
 | LLDP, CDP | who is at the other end of a cable. As on real devices LLDP is off on Cisco, Huawei and H3C/HPE until somebody switches it on (`lldp run`, `lldp enable`, `lldp global enable`); a silent neighbour is named with the command that is missing there. CDP on Cisco |
-| Shared gateway | VRRP, and HSRP on Cisco: priority, preemption, one hardware address for the group; when the first router fails the other takes over and the computers go on. VRRP in the words of all eight vendors |
+| Shared gateway | VRRP, and HSRP on Cisco: priority, preemption, one hardware address for the group; when the first router fails the other takes over and the computers go on. VRRP in the words of all eleven vendors |
 | To watch only | the messages of IKEv2, WireGuard and the four messages of a Wi-Fi password: played as real packets between the devices of the lab. WireGuard and Wi-Fi cannot be configured yet, and change no route |
 | ICMP | ping, traceroute, unreachable, time exceeded |
 | Command language | Cisco IOS: about 360 commands with abbreviations, `?`, Tab, `do`, `no`, `interface range`, output filters (`\| include`) and the messages of the device. `nz commands router` lists them, `--vendor` those of the others. Huawei VRP: about 360 commands with views, `display`, `undo`, `display this` and hybrid ports; `nz add router R1 --vendor huawei`, `nz commands router --vendor huawei`. Arista EOS (about 310) and HPE Comware (about 350) have their own forms: `ip address 10.0.0.1/24`, `port access vlan 10`; their tables look like those of Cisco and Huawei. Aruba AOS-CX (about 170) has its own commands and tables |

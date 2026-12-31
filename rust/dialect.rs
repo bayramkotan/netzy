@@ -65,7 +65,7 @@ pub fn leave(d: &Device, s: &Session) -> Option<&'static str> {
 /// Messages a device writes to its console when an interface changes.
 pub fn link_log(v: Vendor, name: &str, old: &str, now: &str) -> Vec<String> {
     let mut log = vec![];
-    if v.written() || v == Vendor::Aruba {
+    if v.written() || v == Vendor::Aruba || v.is_kin() {
         return log;
     }
     let flips = (now == "up") != (old == "up");
@@ -168,7 +168,7 @@ impl Lab {
             self.devices[d].factory();
             if !host {
                 for l in text.lines() {
-                    let name = l.strip_prefix("interface ").and_then(|n| self.devices[d].iface_name(n.trim()));
+                    let name = l.trim_start().strip_prefix("interface ").and_then(|n| self.devices[d].iface_name(n.trim()));
                     if let Some(i) = name.and_then(|n| self.devices[d].iface(&n)) {
                         self.devices[d].ifaces[i].shutdown = false;
                     }
@@ -177,8 +177,12 @@ impl Lab {
         }
         let mut s = Session::config();
         let mut bad = vec![];
+        // The relatives of Cisco have sections inside sections: a line further out leaves those inside.
+        let nested = !host && self.devices[d].vendor.is_kin() && text.lines().any(|l| l.starts_with(' '));
+        let mut depth: Vec<usize> = vec![];
         for (n, l) in text.lines().enumerate() {
             let t = l.trim();
+            let deep = l.len() - l.trim_start().len();
             // What stands around a configuration that was copied from a terminal.
             let frame = t.is_empty()
                 || match vendor {
@@ -199,8 +203,19 @@ impl Lab {
             if s.banner.is_none() && top && (matches!(s.at, At::Skip(_)) || vendor == Vendor::Huawei && t == "#") {
                 s.at = At::Config;
             }
+            while nested && s.banner.is_none() && depth.last().is_some_and(|x| *x >= deep) {
+                depth.pop();
+                self.dev_exec(d, &mut s, "exit");
+            }
             let before = s.at.clone();
             let r = self.dev_exec(d, &mut s, l);
+            if s.at != before || deep == 0 && s.at != At::Config {
+                if t == "exit" {
+                    depth.pop();
+                } else {
+                    depth.push(deep);
+                }
+            }
             // The lines under an interface this device lacks must not land in the one before it.
             if r.error.is_some() && top && s.at == before && t.to_lowercase().starts_with("int") {
                 s.at = At::Skip("config");

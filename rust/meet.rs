@@ -42,6 +42,7 @@ pub fn config(d: &Device) -> Vec<String> {
         t.extend(match (d.vendor, on) {
             (Vendor::Cisco, true) => Some("lldp run"),
             (Vendor::Arista, false) => Some("no lldp run"),
+            (Vendor::Ruijie | Vendor::Dell | Vendor::Zte, false) => Some("no lldp enable"),
             (Vendor::Aruba, false) => Some("no lldp"),
             (Vendor::Huawei, true) => Some("lldp enable"),
             (Vendor::Comware, true) => Some("lldp global enable"),
@@ -63,7 +64,7 @@ pub fn iface_config(d: &Device, f: &Iface) -> Vec<String> {
     let s = &f.shy;
     let mut t: Vec<&str> = vec![];
     match d.vendor {
-        Vendor::Cisco | Vendor::Arista | Vendor::Aruba => {
+        Vendor::Cisco | Vendor::Arista | Vendor::Aruba | Vendor::Dell => {
             if s.tx {
                 t.push("no lldp transmit");
             }
@@ -74,6 +75,12 @@ pub fn iface_config(d: &Device, f: &Iface) -> Vec<String> {
                 t.push("no cdp enable");
             }
         }
+        Vendor::Ruijie => t.extend(match (s.tx, s.rx) {
+            (true, true) => Some("no lldp enable"),
+            (true, false) => Some("lldp mode rx"),
+            (false, true) => Some("lldp mode tx"),
+            _ => None,
+        }),
         Vendor::Huawei | Vendor::Comware => t.extend(match (s.tx, s.rx) {
             (true, true) => Some("undo lldp enable"),
             (true, false) => Some("lldp admin-status rx"),
@@ -144,7 +151,8 @@ impl Lab {
             .map(|(i, p, _)| {
                 let x = &self.devices[p];
                 let word = match x.vendor {
-                    Vendor::Huawei => "lldp enable",
+                    Vendor::Huawei | Vendor::Ruijie | Vendor::Dell => "lldp enable",
+                    Vendor::Zte => "lldp, lldp enable",
                     Vendor::Comware => "lldp global enable",
                     Vendor::Aruba => "lldp",
                     _ => "lldp run",

@@ -20,11 +20,12 @@ impl Stp {
         Stp {
             mode: match v {
                 Vendor::Cisco => "pvst",
+                Vendor::Dell => "rapid-pvst",
                 Vendor::Juniper | Vendor::Mikrotik => "rstp",
                 _ => "mstp",
             },
             // A new Aruba CX switch has it switched off, SR Linux has none.
-            off: if matches!(v, Vendor::Aruba | Vendor::Nokia) { Vlans::all() } else { Vlans::none() }, prio: BTreeMap::new() }
+            off: if matches!(v, Vendor::Aruba | Vendor::Nokia | Vendor::Ruijie | Vendor::Zte) { Vlans::all() } else { Vlans::none() }, prio: BTreeMap::new() }
     }
     pub fn prio(&self, vlan: u16) -> u16 {
         self.prio.get(&vlan).or(self.prio.get(&0)).copied().unwrap_or(32768)
@@ -225,7 +226,7 @@ impl Lab {
     /// What a bridge is known by: the lowest one becomes the root.
     pub fn bridge_id(&self, d: usize, vlan: u16) -> (u32, Mac) {
         let v = &self.devices[d];
-        let own = if v.vendor == Vendor::Cisco { vlan as u32 } else { 0 };
+        let own = if v.vendor.many_trees() { vlan as u32 } else { 0 };
         (v.stp.prio(vlan) as u32 + own, v.base_mac())
     }
 
@@ -251,7 +252,7 @@ impl Lab {
             group[s] = Some(g);
             let mut todo = vec![s];
             while let Some(d) = todo.pop() {
-                single[g] &= self.devices[d].vendor != Vendor::Cisco;
+                single[g] &= !self.devices[d].vendor.many_trees();
                 for (e, _) in (0..self.devices[d].ports).filter_map(|i| joined(d, i)) {
                     if group[e].is_none() {
                         group[e] = Some(g);
@@ -517,7 +518,7 @@ impl Lab {
             let dev = &self.devices[d];
             let o = dev.ospf.as_ref().unwrap();
             let cost = match dev.vendor {
-                Vendor::Cisco | Vendor::Arista | Vendor::Aruba => 20,
+                Vendor::Cisco | Vendor::Arista | Vendor::Aruba | Vendor::Ruijie | Vendor::Dell | Vendor::Zte => 20,
                 Vendor::Juniper => 0,
                 _ => 1,
             };
@@ -615,7 +616,7 @@ impl Lab {
                 }
             };
             let (near, far) = match dev.vendor {
-                Vendor::Cisco | Vendor::Arista | Vendor::Aruba | Vendor::Mikrotik => (110, 110),
+                Vendor::Cisco | Vendor::Arista | Vendor::Aruba | Vendor::Ruijie | Vendor::Dell | Vendor::Zte | Vendor::Mikrotik => (110, 110),
                 _ => (10, 150),
             };
             for (k, w) in &inner {

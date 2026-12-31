@@ -278,7 +278,7 @@ pub fn config(d: &Device, i: usize) -> Vec<String> {
     let mut t = vec![];
     for (n, g) in &d.ifaces[i].gates {
         let ip = g.ip;
-        match (d.vendor, g.hsrp) {
+        match (d.vendor.kin(), g.hsrp) {
             (Vendor::Cisco, true) => {
                 t.extend(ip.map(|x| format!("standby {n} ip {x}")));
                 t.extend(g.prio.map(|p| format!("standby {n} priority {p}")));

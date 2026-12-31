@@ -71,15 +71,15 @@ fn hosts(n: Net) -> Span {
 impl Vendor {
     /// Can hand out addresses. SR Linux only passes the question on.
     pub fn leases(self) -> bool {
-        self != Vendor::Nokia
+        !matches!(self, Vendor::Nokia | Vendor::Zte)
     }
     /// Translates addresses. AOS-CX and SR Linux do not.
     pub fn translates(self) -> bool {
-        !matches!(self, Vendor::Nokia | Vendor::Aruba)
+        !matches!(self, Vendor::Nokia | Vendor::Aruba | Vendor::Dell | Vendor::Zte)
     }
     /// Answers at every interface once it is a server, without a word there.
     fn everywhere(self) -> bool {
-        matches!(self, Vendor::Cisco | Vendor::Aruba | Vendor::Comware)
+        matches!(self, Vendor::Cisco | Vendor::Aruba | Vendor::Comware | Vendor::Ruijie | Vendor::Dell)
     }
 }
 
@@ -95,12 +95,12 @@ impl Device {
     }
 
     pub fn serves(&self, i: usize) -> bool {
-        !self.pools.is_empty() && (self.dhcp_on || matches!(self.vendor, Vendor::Cisco | Vendor::Arista)) && (self.vendor.everywhere() || self.ifaces[i].serve)
+        !self.pools.is_empty() && (self.dhcp_on || matches!(self.vendor.twin(), Vendor::Cisco | Vendor::Arista)) && (self.vendor.everywhere() || self.ifaces[i].serve)
     }
 
     /// The rules for packets that go from one interface to the other, the first that fits decides.
     fn rules(&self, from: usize, out: usize) -> Vec<Nat> {
-        let cisco = self.vendor == Vendor::Cisco;
+        let cisco = self.vendor.twin() == Vendor::Cisco;
         if cisco && (self.ifaces[from].nat_side, self.ifaces[out].nat_side) != (Some(true), Some(false)) {
             return vec![];
         }
@@ -344,7 +344,7 @@ fn list(l: &[Ip]) -> String {
 pub fn pools_config(d: &Device) -> Vec<String> {
     let mut t = vec![];
     let on = d.dhcp_on || !d.pools.is_empty();
-    match d.vendor {
+    match d.vendor.twin() {
         Vendor::Cisco => {
             t.extend(d.excluded.iter().map(|(a, b)| if a == b { format!("ip dhcp excluded-address {a}") } else { format!("ip dhcp excluded-address {a} {b}") }));
             for (n, p) in &d.pools {
@@ -367,6 +367,22 @@ pub fn pools_config(d: &Device) -> Vec<String> {
                     t.push(format!("      dns server {}", list(&p.dns)));
                 }
                 t.extend(p.gateway.map(|g| format!("      default-gateway {g}")));
+            }
+            t.push("!".into());
+        }
+        Vendor::Dell if on => {
+            t.push("ip dhcp server".into());
+            for (n, p) in &d.pools {
+                t.push(format!(" pool {n}"));
+                t.extend(p.net.map(|x| format!("  network {x}")));
+                t.extend(p.ranges.iter().map(|(a, b)| format!("  range {a} {b}")));
+                t.extend(p.gateway.map(|g| format!("  default-router {g}")));
+                if !p.dns.is_empty() {
+                    t.push(format!("  dns-server {}", list(&p.dns)));
+                }
+            }
+            if d.dhcp_on {
+                t.push(" no disable".into());
             }
             t.push("!".into());
         }
@@ -436,7 +452,7 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
                 t.push("dhcp server ipv4".into());
             }
             t.extend(f.relay.iter().map(|s| format!("ip helper-address {s}")));
-            match f.nat_side.filter(|_| v == Vendor::Cisco) {
+            match f.nat_side.filter(|_| v.twin() == Vendor::Cisco) {
                 Some(true) => t.push("ip nat inside".into()),
                 Some(false) => t.push("ip nat outside".into()),
                 None => {}
@@ -452,7 +468,7 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
 
 /// Cisco writes the translation as one global line.
 pub fn nat_config(d: &Device) -> Vec<String> {
-    if d.vendor != Vendor::Cisco || d.nat.is_empty() && d.doors.is_empty() {
+    if d.vendor.twin() != Vendor::Cisco || d.nat.is_empty() && d.doors.is_empty() {
         return vec![];
     }
     let mut t = vec![];
@@ -475,7 +491,7 @@ pub fn convert(n: &mut Device, old: &Device, notes: &mut Vec<String>) {
         (p.ranges, p.skip) = (vec![], vec![]);
         match to {
             // The gateway is left out by itself.
-            Vendor::Cisco | Vendor::Comware => n.excluded.extend(taken.iter().filter(|t| Some(t.0) != p.gateway || t.0 != t.1)),
+            Vendor::Cisco | Vendor::Comware | Vendor::Ruijie => n.excluded.extend(taken.iter().filter(|t| Some(t.0) != p.gateway || t.0 != t.1)),
             Vendor::Huawei => p.skip = without(&taken, &p.gateway.map(|g| vec![(g, g)]).unwrap_or_default()),
             _ => p.ranges = free,
         }
@@ -488,7 +504,7 @@ pub fn convert(n: &mut Device, old: &Device, notes: &mut Vec<String>) {
     } else if from == Vendor::Arista {
         n.pools = std::mem::take(&mut n.pools).into_iter().enumerate().map(|(k, (_, p))| (format!("LAN{}", k + 1), p)).collect();
     }
-    let works = from.leases() && (old.dhcp_on || matches!(from, Vendor::Cisco | Vendor::Arista));
+    let works = from.leases() && (old.dhcp_on || matches!(from.twin(), Vendor::Cisco | Vendor::Arista));
     n.dhcp_on = had && works || n.ifaces.iter().any(|f| !f.relay.is_empty()) || !had && old.dhcp_on;
     if to.everywhere() || !to.leases() {
         n.ifaces.iter_mut().for_each(|f| f.serve = false);
@@ -514,7 +530,7 @@ pub fn convert(n: &mut Device, old: &Device, notes: &mut Vec<String>) {
             r.out = n.ifaces[i].name.clone();
         }
     }
-    if from == Vendor::Cisco && to != Vendor::Cisco {
+    if from.twin() == Vendor::Cisco && to.twin() != Vendor::Cisco {
         for r in n.nat.iter_mut().filter(|r| !r.map.is_empty()) {
             let used = n.bgp.as_ref().is_some_and(|b| b.peers.values().any(|p| p.map_in == r.map || p.map_out == r.map));
             if !used {
@@ -522,7 +538,7 @@ pub fn convert(n: &mut Device, old: &Device, notes: &mut Vec<String>) {
             }
             r.map.clear();
         }
-    } else if to == Vendor::Cisco && from != to && n.nat.len() > 1 {
+    } else if to.twin() == Vendor::Cisco && from.twin() != to.twin() && n.nat.len() > 1 {
         // Two ways out: only a route-map says which address belongs to which.
         for (k, r) in n.nat.iter_mut().enumerate() {
             r.map = format!("OUT{}", k + 1);
@@ -531,8 +547,8 @@ pub fn convert(n: &mut Device, old: &Device, notes: &mut Vec<String>) {
     }
     let outs: Vec<String> = n.nat.iter().map(|r| r.out.clone()).chain(old.doors.iter().filter_map(|x| old.door_iface(x)).map(|i| n.ifaces[i].name.clone())).collect();
     for f in &mut n.ifaces {
-        f.nat_side = match to {
-            Vendor::Cisco if from == Vendor::Cisco => f.nat_side,
+        f.nat_side = match to.twin() {
+            Vendor::Cisco if from.twin() == Vendor::Cisco => f.nat_side,
             Vendor::Cisco if !outs.is_empty() && !f.ips.is_empty() && f.kind != PortKind::Loopback => Some(!outs.contains(&f.name)),
             _ => None,
         };
@@ -562,7 +578,7 @@ pub fn convert(n: &mut Device, old: &Device, notes: &mut Vec<String>) {
 // ---- wishes, in Cisco's words ----
 
 fn as_cisco(d: &Device) -> Device {
-    if d.vendor == Vendor::Cisco { d.clone() } else { crate::convert::convert(d, Vendor::Cisco).0 }
+    if d.vendor.twin() == Vendor::Cisco { d.clone() } else { crate::convert::convert(d, Vendor::Cisco).0 }
 }
 
 /// Addresses `range` for the network behind an interface; without a range it ends.
@@ -854,7 +870,7 @@ impl Lab {
     /// Leases, pools and translations as a table.
     pub(crate) fn service_show(&self, d: usize, id: &str) -> Reply {
         let dev = &self.devices[d];
-        match (id, dev.vendor) {
+        match (id, dev.vendor.kin()) {
             ("sv-show-lease", Vendor::Cisco) => table(
                 "Bindings from all pools not associated with VRF:\nIP address          Client-ID/              Lease expiration        Type\n                    Hardware address",
                 dev.leases.iter().map(|(ip, l)| format!("{:<20}{:<24}{:<24}Automatic", ip.to_string(), l.0.dotted(), "Infinite")).collect(),

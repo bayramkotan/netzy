@@ -818,7 +818,7 @@ pub fn config(d: &Device) -> Vec<String> {
     let Some(b) = &d.bgp else { return vec![] };
     let mut t = vec![];
     let pid = d.ospf.as_ref().map(|o| o.process).unwrap_or(1);
-    match d.vendor {
+    match d.vendor.kin() {
         Vendor::Cisco | Vendor::Arista => {
             let arista = d.vendor == Vendor::Arista;
             let pad = if arista { "   " } else { " " };
@@ -976,7 +976,7 @@ pub fn config(d: &Device) -> Vec<String> {
 pub fn convert(n: &mut Device, names: &[(String, String)], notes: &mut Vec<String>) {
     let to = n.vendor;
     let Some(b) = &mut n.bgp else {
-        if to == Vendor::Aruba || to.written() {
+        if matches!(to, Vendor::Aruba | Vendor::Zte) || to.written() {
             n.policies.clear();
             n.prefixes.clear();
         }
@@ -996,7 +996,7 @@ pub fn convert(n: &mut Device, names: &[(String, String)], notes: &mut Vec<Strin
             notes.push(format!("BGP: {} announces the default route only while the device has one itself", to.language()));
         }
     }
-    if to == Vendor::Aruba || to.written() {
+    if matches!(to, Vendor::Aruba | Vendor::Zte) || to.written() {
         // What is not written there yet is said, and does not go on working unseen.
         let lang = to.language();
         let ruled = |p: &Peer| ![&p.map_in, &p.map_out, &p.prefix_in, &p.prefix_out].iter().all(|x| x.is_empty());

@@ -173,12 +173,12 @@ impl Vendor {
     /// The name of tunnel number `n`; None: this vendor has none here.
     pub fn tunnel_name(self, n: u32) -> Option<String> {
         Some(match self {
-            Vendor::Cisco | Vendor::Arista | Vendor::Comware => format!("Tunnel{n}"),
+            Vendor::Cisco | Vendor::Arista | Vendor::Comware | Vendor::Ruijie => format!("Tunnel{n}"),
             Vendor::Huawei => format!("Tunnel0/0/{n}"),
-            Vendor::Aruba => format!("tunnel{n}"),
+            Vendor::Aruba | Vendor::Dell => format!("tunnel{n}"),
             Vendor::Juniper => format!("gr-0/0/0.{n}"),
             Vendor::Mikrotik => format!("gre{n}"),
-            Vendor::Nokia => return None,
+            Vendor::Nokia | Vendor::Zte => return None,
         })
     }
     /// Can it encrypt a tunnel here?
@@ -805,8 +805,8 @@ pub fn config(d: &Device) -> Vec<String> {
 
 /// To another vendor. `names`: old and new names of the interfaces.
 pub fn convert(n: &mut Device, from: Vendor, names: &[(String, String)], notes: &mut Vec<String>) {
-    if n.vendor == Vendor::Nokia && n.tunneled() {
-        notes.push("SR Linux has no GRE tunnels of this kind: they were left out".into());
+    if matches!(n.vendor, Vendor::Nokia | Vendor::Zte) && n.tunneled() {
+        notes.push(if n.vendor == Vendor::Nokia { "SR Linux has no GRE tunnels of this kind: they were left out".into() } else { format!("GRE tunnels were left out: netzy does not write them for {} yet", n.vendor.language()) });
         let gone: Vec<String> = n.ifaces.iter().filter(|f| f.tunnel.is_some()).map(|f| f.name.clone()).collect();
         n.routes.retain(|r| r.out.as_ref().is_none_or(|o| !gone.contains(o)));
         n.ifaces.retain(|f| f.tunnel.is_none());

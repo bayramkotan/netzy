@@ -685,6 +685,7 @@ const DISPLAY_LATER: &str = "aaa acl alarm arp bfd bgp bridge cpu-usage current 
 
 fn letter(at: &At) -> char {
     match at {
+        At::Kin(..) => 'S',
         At::User | At::Priv => 'U',
         At::Config | At::Skip(_) => 'S',
         At::If(_) => 'I',
@@ -851,7 +852,7 @@ pub fn prompt(d: &Device, s: &Session) -> String {
     let h = &d.hostname;
     match &s.at {
         At::User | At::Priv => format!("<{h}>"),
-        At::Config => format!("[{h}]"),
+        At::Config | At::Kin(..) => format!("[{h}]"),
         At::If(v) if v.len() > 1 => format!("[{h}-port-group]"),
         At::If(v) => format!("[{h}-{}]", v[0]),
         At::Vlan(v) => format!("[{h}-vlan{}]", v[0]),

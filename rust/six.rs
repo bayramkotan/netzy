@@ -943,7 +943,7 @@ impl Lab {
         };
         let mut t;
         match v {
-            Vendor::Cisco | Vendor::Aruba => {
+            Vendor::Cisco | Vendor::Aruba | Vendor::Ruijie | Vendor::Dell | Vendor::Zte => {
                 let marks: String = probes.iter().map(|p| match p.answer { Answer::Reply => '!', Answer::Unreachable(_) => 'U', Answer::Exceeded => 'T', Answer::NoRoute => 'N', Answer::Timeout => '.' }).collect();
                 if probes.iter().all(|p| p.answer == Answer::NoRoute) {
                     return Reply { out: format!("% No valid route for destination {dst}"), error: Some("rejected"), closed: false };
@@ -1006,7 +1006,7 @@ impl Lab {
                     t.push(format!("[IPv6 Address] {}", nets.first().map(|n| n.ip).unwrap_or(dev.local(i))));
                 }
             }
-            "s6-brief" if v == Vendor::Cisco || v == Vendor::Arista || v == Vendor::Aruba => {
+            "s6-brief" if v.family() == Vendor::Cisco && !v.written() => {
                 for i in list {
                     let state = word(i).1;
                     t.push(format!("{:<23}[{state}/{}]", Device::short(&dev.ifaces[i].name), if self.up(d, i) { "up" } else { "down" }));
@@ -1153,7 +1153,8 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
     if let Some(x) = s.ra {
         t.push(match (d.vendor, x) {
             (Vendor::Huawei | Vendor::Comware, true) => "undo ipv6 nd ra halt",
-            (Vendor::Aruba, true) => "no ipv6 nd suppress-ra",
+            (Vendor::Aruba | Vendor::Ruijie | Vendor::Zte, true) => "no ipv6 nd suppress-ra",
+            (Vendor::Dell, true) => "ipv6 nd send-ra",
             (Vendor::Arista, false) => "ipv6 nd ra disabled",
             _ => "ipv6 nd ra suppress",
         }.into());

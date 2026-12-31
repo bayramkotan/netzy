@@ -82,7 +82,7 @@ impl Device {
 pub fn config(d: &Device) -> Vec<String> {
     let mut t = vec![];
     match d.vendor {
-        Vendor::Cisco | Vendor::Arista => {
+        Vendor::Cisco | Vendor::Arista | Vendor::Ruijie | Vendor::Dell => {
             let pad = if d.vendor == Vendor::Arista { "   " } else { " " };
             for (n, l) in &d.prefixes {
                 t.extend(l.iter().map(|p| format!("ip prefix-list {n} seq {} {}", p.seq, p.text(false))));

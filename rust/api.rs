@@ -74,7 +74,7 @@ impl Engine {
     /// Reads a saved lab. The second part lists configuration lines that did not work.
     pub fn load(v: &Value) -> Result<(Engine, Vec<Value>), String> {
         match v["netzy"].as_u64() {
-            Some(1..=12) => {}
+            Some(1..=13) => {}
             Some(_) => return Err("this lab was written by a newer netzy".into()),
             None => return Err("this is not a netzy lab".into()),
         }
@@ -189,6 +189,7 @@ impl Engine {
         let version = if l.devices.iter().any(|d| d.speaks6() || (d.vendor.written() || d.vendor == Vendor::Aruba) && (d.bgp.is_some() || d.ifaces.iter().any(|f| !f.gates.is_empty()))) { 10 } else { version };
         let version = if l.devices.iter().any(|d| d.tunneled() || d.vpn != Default::default() || d.acls.values().any(|a| a.rules.iter().any(|r| matches!(r.proto, crate::acl::Proto::Gre | crate::acl::Proto::Esp)))) { 11 } else { version };
         let version = if l.devices.iter().any(|d| d.has_rules() || d.lldp.is_some() || d.no_cdp || d.ifaces.iter().any(|f| f.shy != Default::default()) || d.bgp.as_ref().is_some_and(|b| b.newer())) { 12 } else { version };
+        let version = if l.devices.iter().any(|d| d.vendor.is_kin()) { 13 } else { version };
         let mut v = json!({"netzy": version, "name": l.name, "devices": devices, "links": links});
         if !l.plan.is_null() {
             v["plan"] = l.plan.clone();
@@ -333,7 +334,7 @@ impl Engine {
             "acls": v.acls.iter().map(|(n, a)| json!({"name": n, "basic": a.basic, "rules": a.rules.iter().map(|r| json!({"seq": r.seq, "permit": r.permit, "protocol": r.proto.name(), "from_port": r.sport.map(crate::acl::ports_text), "to_port": r.dport.map(crate::acl::ports_text),
                 "from": r.src.to_string(), "to": r.dst.to_string(), "hits": v.hits.get(&(n.clone(), r.seq)).copied().unwrap_or(0)})).collect::<Vec<_>>()})).collect::<Vec<_>>(),
             "dhcp": {
-                "on": v.dhcp_on || !v.pools.is_empty() && matches!(v.vendor, Vendor::Cisco | Vendor::Arista),
+                "on": v.dhcp_on || !v.pools.is_empty() && matches!(v.vendor.twin(), Vendor::Cisco | Vendor::Arista),
                 "pools": v.pools.iter().map(|(n, p)| json!({
                     "name": n, "network": p.net.map(|x| x.to_string()), "gateway": p.gateway.map(|x| x.to_string()), "dns": p.dns.iter().map(|x| x.to_string()).collect::<Vec<_>>(),
                     "free": v.free(p).iter().map(|s| json!([s.0.to_string(), s.1.to_string()])).collect::<Vec<_>>(),
@@ -992,6 +993,12 @@ pub fn commands(kind: Kind, vendor: Vendor) -> Vec<Value> {
         Vendor::Cisco => &[('U', "user"), ('P', "privileged"), ('C', "config"), ('I', "interface"), ('V', "vlan"), ('R', "router"), ('L', "access list"), ('D', "dhcp pool"), ('M', "route map"), ('B', "bgp"), ('X', "ospfv3"), ('K', "ike proposal"), ('T', "ipsec transform"), ('Y', "ipsec profile")],
         _ => &[('U', "user"), ('S', "system"), ('I', "interface"), ('V', "vlan"), ('R', "ospf"), ('A', "ospf area"), ('L', "access list"), ('D', "address pool"), ('B', "bgp"), ('X', "ospfv3"), ('K', "ike proposal"), ('T', "ipsec proposal"), ('Y', "ipsec profile"), ('Z', "ike peer"), ('W', "ike keychain"), ('M', "route policy")],
     };
+    let mut own = modes.to_vec();
+    if vendor.is_kin() {
+        own.extend(crate::kin::MODES);
+        own.retain(|m| crate::kin::section(vendor, kind, m.0));
+    }
+    let modes = &own[..];
     let mut out = vec![];
     for (k, (m, name)) in modes.iter().enumerate().filter(|x| match x.1 .0 {
         'V' => kind.switches(),

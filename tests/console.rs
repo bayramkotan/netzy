@@ -308,7 +308,7 @@ fn junos_and_sr_linux_take_all_or_nothing_and_go_back_unless_confirmed() {
 fn every_template_speaks_every_language_and_says_what_is_wrong_with_a_value() {
     let mut e = Engine::default();
     let all: Vec<String> = e.call(&json!({"op": "vendors"}))["result"].as_array().unwrap().iter().map(|v| v["name"].as_str().unwrap().into()).collect();
-    assert_eq!(all.len(), 8);
+    assert_eq!(all.len(), 11);
     for r in recipes() {
         for v in &all {
             assert!(recipe(r["name"].as_str().unwrap(), v, &[]).lines().count() > 5);

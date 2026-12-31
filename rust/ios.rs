@@ -31,6 +31,8 @@ pub enum At {
     Gate(Vec<String>, u8),
     /// A section of a VPN: K how a key is agreed on, T how packets are protected, Y a profile, Z the other end, W its key.
     Vpn(char, String),
+    /// A section that only a relative of Cisco has, and the port or neighbour inside it; see kin.rs.
+    Kin(char, Vec<String>),
     /// A section that is not simulated yet: its lines are reported, not applied.
     Skip(&'static str),
 }
@@ -792,6 +794,11 @@ pub fn prompt(d: &Device, s: &Session) -> String {
             _ => {}
         }
     }
+    if d.vendor.is_kin() {
+        if let Some(p) = crate::kin::prompt(d, s, &h) {
+            return p;
+        }
+    }
     if d.vendor == Vendor::Aruba {
         match &s.at {
             At::User => return format!("{h}#"),
@@ -819,6 +826,7 @@ pub fn prompt(d: &Device, s: &Session) -> String {
         At::Pool(_) => format!("{h}(dhcp-config)#"),
         At::Map(..) => format!("{h}(config-route-map)#"),
         At::Vpn(c, _) => format!("{h}({})#", match c { 'K' => "config-isakmp", 'T' => "cfg-crypto-trans", _ => "ipsec-profile" }),
+        At::Kin(..) => format!("{h}(config)#"),
         At::Skip(p) => format!("{h}({p})#"),
     }
 }
@@ -837,12 +845,12 @@ fn letter(at: &At) -> char {
         At::Bgp(_) => 'B',
         At::Ospf6(_) => 'X',
         At::Gate(..) => 'G',
-        At::Vpn(c, _) => *c,
+        At::Vpn(c, _) | At::Kin(c, _) => *c,
     }
 }
 
 /// What Arista EOS says differently, and what it does not have.
-static ARISTA: &[Cmd] = crate::commands! {
+pub(crate) static ARISTA: &[Cmd] = crate::commands! {
     "B" "rl" "aggregate-address PREFIX" "bg-sum-p"
     "B" "rl" "aggregate-address PREFIX summary-only" "bg-sum-p-only"
     "B" "rl" "no aggregate-address PREFIX" "bg-no-sum-p"
@@ -1147,7 +1155,8 @@ pub fn available(kind: Kind, mode: char, vendor: Vendor) -> Vec<&'static Cmd> {
         Kind::Switch => 's',
         _ => 'l',
     };
-    CMDS.iter().filter(|c| c.modes.contains(mode) && (c.only.is_empty() || c.only.contains(k))).collect()
+    let table = if vendor.is_kin() { crate::kin::table(vendor) } else { CMDS };
+    table.iter().filter(|c| c.modes.contains(mode) && (c.only.is_empty() || c.only.contains(k))).collect()
 }
 
 /// `show ... | include text`
@@ -1218,7 +1227,7 @@ impl Lab {
             return ok("");
         }
         // Who logs in to an Aruba switch as its manager may do everything at once.
-        let aruba = self.devices[d].vendor == Vendor::Aruba;
+        let aruba = self.devices[d].vendor.direct();
         if aruba && s.at == At::User {
             s.at = At::Priv;
         }
@@ -1265,7 +1274,7 @@ impl Lab {
         };
         let mode = letter(&s.at);
         let mut m = find(mode);
-        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..)) {
+        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..) | At::Kin(..)) {
             // Global commands work inside a section and leave it.
             let global = find('C');
             if matches!(global, Match::Ok(..)) {
@@ -1304,7 +1313,7 @@ impl Lab {
             _ => {}
         }
         let later = LATER.iter().any(|(ms, w)| ms.contains(mode) && starts(w, first))
-            || matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..)) && LATER.iter().any(|(ms, w)| *ms == "C" && starts(w, first));
+            || matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..) | At::Kin(..)) && LATER.iter().any(|(ms, w)| *ms == "C" && starts(w, first));
         if mode == 'B' && first.len() >= 3 && "neighbor".starts_with(first) && known.split_whitespace().nth(2).is_some_and(|w| w.len() >= 3 && starts(PEER_LATER, w)) {
             return err("unsupported", NOT_YET);
         }
@@ -1339,11 +1348,11 @@ impl Lab {
     /// `?`: one line per possibility, or the matching words when the last word is unfinished.
     pub fn ios_help(&self, d: usize, s: &Session, line: &str) -> String {
         let dev = &self.devices[d];
-        if dev.vendor == Vendor::Aruba && s.at == At::User {
+        if dev.vendor.direct() && s.at == At::User {
             return self.ios_help(d, &Session { at: At::Priv, ..Default::default() }, line);
         }
         let table = Table { cmds: available(dev.kind, letter(&s.at), dev.vendor), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() };
-        let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..)).then(|| line.trim_start().strip_prefix("do ")).flatten();
+        let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..) | At::Kin(..)).then(|| line.trim_start().strip_prefix("do ")).flatten();
         if let Some(rest) = doing {
             return self.ios_help(d, &Session { at: At::Priv, ..Default::default() }, rest);
         }
@@ -1361,17 +1370,17 @@ impl Lab {
 
     pub fn ios_complete(&self, d: usize, s: &Session, line: &str) -> Option<String> {
         let dev = &self.devices[d];
-        if dev.vendor == Vendor::Aruba && s.at == At::User {
+        if dev.vendor.direct() && s.at == At::User {
             return self.ios_complete(d, &Session { at: At::Priv, ..Default::default() }, line);
         }
         let try_mode = |m| Table { cmds: available(dev.kind, m, dev.vendor), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() }.complete(line);
         if let (Some(rest), false) = (line.strip_prefix("do "), matches!(s.at, At::User | At::Priv)) {
             return self.ios_complete(d, &Session { at: At::Priv, ..Default::default() }, rest).map(|x| format!("do {x}"));
         }
-        try_mode(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..)).then(|| try_mode('C')).flatten())
+        try_mode(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..) | At::Kin(..)).then(|| try_mode('C')).flatten())
     }
 
-    fn ios_run(&mut self, d: usize, s: &mut Session, id: &str, a: &[String]) -> Reply {
+    pub(crate) fn ios_run(&mut self, d: usize, s: &mut Session, id: &str, a: &[String]) -> Reply {
         // Arista writes 10.0.0.1/24: from here on it is address and mask, or wildcard bits for OSPF.
         if let (Some(plain), Some((net, len))) = (id.strip_suffix("-p"), a.first().and_then(|x| x.split_once('/'))) {
             let mask = Net::new(Ip::UNSPECIFIED, len.parse().unwrap_or(32)).mask();
@@ -1382,7 +1391,12 @@ impl Lab {
         }
         let ip = |i: usize| a[i].parse::<Ip>().unwrap_or(Ip::UNSPECIFIED);
         let num = |i: usize| a[i].parse::<u16>().unwrap_or(0);
+        if let Some(r) = self.kin_inside(d, s, id, a) {
+            return r;
+        }
         match id {
+            _ if id.starts_with("kn-") => return self.kin_run(d, s, id, a),
+            _ if id.starts_with("kd-") || id.starts_with("kz-") || id.starts_with("kr-") => return self.kin_show(d, id, a),
             "enable" => s.at = At::Priv,
             "disable" => s.at = At::User,
             "leave" => {
@@ -1400,13 +1414,17 @@ impl Lab {
             "up" => {
                 s.at = match &s.at {
                     At::Config => At::Priv,
+                    At::Kin('n', n) => At::Kin('N', n.clone()),
+                    At::Kin('N', n) => At::Bgp(n[0].parse().unwrap_or(0)),
+                    At::Kin(c, n) if !n.is_empty() => At::Kin(c.to_ascii_uppercase(), vec![]),
+                    At::Vlan(_) if self.devices[d].vendor == Vendor::Zte => At::Kin('S', vec![]),
                     At::Bgp(n) if !s.path.is_empty() => {
                         s.path.clear();
                         At::Bgp(*n)
                     }
                     At::Gate(l, _) => At::If(l.clone()),
                     // A pool lies inside its server at Arista and Aruba.
-                    At::Pool(n) if !n.is_empty() && self.devices[d].vendor != Vendor::Cisco => At::Pool(String::new()),
+                    At::Pool(n) if !n.is_empty() && self.devices[d].vendor.twin() != Vendor::Cisco => At::Pool(String::new()),
                     _ => At::Config,
                 }
             }
@@ -1444,7 +1462,8 @@ impl Lab {
             "sh-run-if" => {
                 let Some(i) = self.devices[d].iface(&a[0]) else { return rejected("% Interface does not exist") };
                 let mut t = vec!["Building configuration...\n".to_string(), "Current configuration:".into(), "!".into()];
-                t.extend(show::iface_config(&self.devices[d], i));
+                let own = show::iface_config(&self.devices[d], i);
+                t.extend(if self.devices[d].vendor.is_kin() { crate::kin::out(&self.devices[d], own) } else { own });
                 t.push("end".into());
                 return ok(t.join("\n"));
             }
@@ -1495,6 +1514,10 @@ impl Lab {
                     return rejected(format!("% netzy has no settings for {}", a[0]));
                 }
                 self.devices[d].ensure_iface(&a[0]);
+                if let (Some(PortKind::Svi(v)), Vendor::Dell) = (self.devices[d].iface(&a[0]).map(|i| self.devices[d].ifaces[i].kind), self.devices[d].vendor) {
+                    // The interface is the VLAN.
+                    self.devices[d].vlans.entry(v).or_insert(vlan_name(v));
+                }
                 s.at = At::If(vec![a[0].clone()]);
             }
             "int-range" => match self.devices[d].iface_range(&a[0]) {
@@ -1508,7 +1531,13 @@ impl Lab {
                     Some(i) if dev.ifaces[i].kind == PortKind::Physical || dev.ifaces[i].kind == PortKind::Svi(1) => {
                         return rejected("% Removal of physical interfaces is not permitted")
                     }
-                    Some(i) => dev.drop_iface(i),
+                    Some(i) => {
+                        if let (PortKind::Svi(v), Vendor::Dell) = (dev.ifaces[i].kind, dev.vendor) {
+                            dev.vlans.remove(&v);
+                            dev.macs.retain(|k, _| k.0 != v);
+                        }
+                        dev.drop_iface(i)
+                    }
                 }
             }
             "def-int" => {
@@ -1757,12 +1786,16 @@ impl Lab {
             }
             "sw-on" => {
                 if f.mode == Mode::Routed {
-                    f.mode = if matches!(dev.vendor, Vendor::Arista | Vendor::Aruba) { Mode::Access } else { Mode::Auto };
+                    f.mode = if dev.vendor != Vendor::Cisco { Mode::Access } else { Mode::Auto };
                     f.ips.clear();
                 }
             }
             "sw-off" => {
                 f.mode = Mode::Routed;
+                if matches!(dev.vendor, Vendor::Dell | Vendor::Zte) {
+                    // Nothing in their texts would show what stayed behind.
+                    (f.access, f.native, f.allowed) = (1, 1, Vlans::all());
+                }
                 dev.macs.retain(|_, m| m.iface != i);
             }
             "sw-encap" => {}
@@ -1771,7 +1804,7 @@ impl Lab {
             "sw-auto" | "sw-desirable" if !f.negotiate => {
                 return rejected("Command rejected: Conflict between 'nonegotiate' and 'dynamic' status.")
             }
-            "sw-auto" => f.mode = Mode::Auto,
+            "sw-auto" => f.mode = if dev.vendor.is_kin() { Mode::Access } else { Mode::Auto },
             "sw-desirable" => f.mode = Mode::Desirable,
             "sw-noneg" if matches!(f.mode, Mode::Auto | Mode::Desirable) => {
                 return rejected("Command rejected: Conflict between 'nonegotiate' and 'dynamic' status.")

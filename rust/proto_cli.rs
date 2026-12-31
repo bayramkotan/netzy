@@ -37,6 +37,9 @@ pub fn ios_stp_config(d: &Device, compact: bool) -> Vec<String> {
     if !d.kind.switches() {
         return t;
     }
+    if let Some(t) = crate::kin::stp_config(d, compact) {
+        return t;
+    }
     if d.vendor == Vendor::Arista {
         if d.stp.off != Vlans::none() {
             t.push("spanning-tree mode none".into());
@@ -51,7 +54,7 @@ pub fn ios_stp_config(d: &Device, compact: bool) -> Vec<String> {
         }
         return t;
     }
-    if !compact || d.stp.mode != "pvst" {
+    if !compact || d.stp.mode != Stp::new(d.vendor).mode {
         t.push(format!("spanning-tree mode {}", d.stp.mode));
     }
     if !compact {
@@ -213,7 +216,7 @@ pub fn convert(n: &mut Device, from: Vendor, notes: &mut Vec<String>) {
     let to = n.vendor;
     // Nobody lives behind a loopback: quiet or not says nothing.
     n.ifaces.iter_mut().filter(|f| f.kind == PortKind::Loopback).for_each(|f| f.ospf_passive = None);
-    if to == Vendor::Aruba && n.ospf.is_some() {
+    if matches!(to, Vendor::Aruba | Vendor::Dell) && n.ospf.is_some() {
         // No lines for whole networks: every interface says it itself.
         let areas: Vec<(Option<u32>, bool)> = (0..n.ifaces.len()).map(|i| (area_of(n, i), passive(n, i))).collect();
         for (f, (a, quiet)) in n.ifaces.iter_mut().zip(areas) {
@@ -233,6 +236,7 @@ pub fn convert(n: &mut Device, from: Vendor, notes: &mut Vec<String>) {
         n.stp.mode = match (to, old.mode) {
             (Vendor::Cisco, "rstp") => "rapid-pvst",
             (Vendor::Cisco, _) => "pvst",
+            (Vendor::Dell, _) => "rapid-pvst",
             (_, "rapid-pvst" | "rstp") => "rstp",
             (Vendor::Mikrotik, "stp") => "stp",
             // One tree for all, and the faster one: nobody chooses the slow one on a new switch.
@@ -240,7 +244,7 @@ pub fn convert(n: &mut Device, from: Vendor, notes: &mut Vec<String>) {
             (Vendor::Huawei | Vendor::Comware, "stp") => "stp",
             _ => "mstp",
         };
-        if to != Vendor::Cisco {
+        if !to.many_trees() {
             if lost {
                 notes.push("spanning tree was left out: SR Linux has none, a ring of cables would let frames go round for ever".into());
                 n.stp.prio.clear();
@@ -314,7 +318,7 @@ impl Lab {
             "p-stp-on" => vlans().iter().for_each(|v| self.devices[d].stp.off.set(v, false)),
             "p-stp-off" => vlans().iter().for_each(|v| self.devices[d].stp.off.set(v, true)),
             "p-stp-prio" | "p-stp-prio16" | "p-stp-root1" | "p-stp-root2" | "p-stp-no-prio" => {
-                let every = if vendor == Vendor::Cisco { vlans() == Vlans::all() } else { true };
+                let every = if vendor.many_trees() { vlans() == Vlans::all() } else { true };
                 let list: Vec<u16> = if every { vec![0] } else { vlans().iter().collect() };
                 for v in list {
                     let p = match id {

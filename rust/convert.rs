@@ -134,6 +134,7 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
     crate::six::convert(&mut n, from, &names, &mut notes);
     crate::bgp::convert(&mut n, &names, &mut notes);
     crate::meet::convert(&mut n, from);
+    crate::kin::convert(&mut n, &mut notes);
     for s in n.policies.values_mut().flatten() {
         // What only the translation of Cisco looks at, and the interface under its new name.
         if to != Vendor::Cisco {
@@ -180,7 +181,7 @@ fn port(n: &mut Device, i: usize, from: Vendor, notes: &mut Vec<String>) {
         // Close relatives: only what a port does when nobody has said anything is different.
         match to {
             Vendor::Cisco if untouched => f.mode = Mode::Auto,
-            _ if to == Vendor::Arista || to == Vendor::Aruba || to.written() => {
+            _ if to == Vendor::Arista || to == Vendor::Aruba || to.is_kin() || to.written() => {
                 if f.mode == Mode::Desirable {
                     notes.push(format!("{}: {} does not negotiate trunks (DTP), the port is a fixed trunk now", f.name, to.language()));
                 }
@@ -246,7 +247,7 @@ fn port_names(d: &Device, to: Vendor) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for (i, f) in d.ifaces[..d.ports].iter().enumerate() {
         // Arista simply counts: Ethernet1, Ethernet2, ...
-        let counts = |v: Vendor| v.written() || matches!(v, Vendor::Arista | Vendor::Aruba);
+        let counts = |v: Vendor| v.written() || v.is_kin() || matches!(v, Vendor::Arista | Vendor::Aruba);
         let mut name = if counts(to) || counts(d.vendor) { d.kind.port_name(to, i) } else { port_name(&f.name, d.kind, d.vendor, to) };
         let mut k = i;
         while out.contains(&name) {
@@ -337,6 +338,12 @@ pub(crate) fn own_shape(text: &str) -> Option<Vendor> {
         Some(Vendor::Nokia)
     } else if line(&["set system host-name", "set version ", "set interfaces ", "set vlans ", "routing-options {", "host-name "]) || line(&["interfaces {"]) {
         Some(Vendor::Juniper)
+    } else if text.contains("ZXR10") || line(&["switchvlan-configuration", "interface gei-", "interface xgei-", "interface smartgroup", "ipv4-access-list "]) {
+        Some(Vendor::Zte)
+    } else if text.contains("OS10") || line(&["interface ethernet1/1/", "interface ethernet 1/1/", "vrrp-group ", "remote-as "]) && !line(&["set ", "neighbor-group"]) {
+        Some(Vendor::Dell)
+    } else if text.contains("RGOS") || text.contains("Ruijie") || line(&["interface AggregatePort", "port-group ", "interface GigabitEthernet 0/", "interface VLAN "]) && !line(&["sysname ", "undo "]) {
+        Some(Vendor::Ruijie)
     } else if text.contains("AOS-CX") || line(&["interface 1/1/", "vlan trunk allowed", "vlan access "]) {
         Some(Vendor::Aruba)
     } else {
@@ -352,6 +359,7 @@ fn detect_kind(text: &str) -> Kind {
             Vendor::Juniper if !has(&["ethernet-switching", "irb"]) => Kind::Router,
             Vendor::Nokia if !has(&["bridged", "mac-vrf"]) => Kind::Router,
             Vendor::Aruba if !has(&["vlan "]) => Kind::Router,
+            Vendor::Ruijie | Vendor::Dell | Vendor::Zte if !has(&["switchport", "interface vlan", "interface VLAN", "\nvlan "]) => Kind::Router,
             _ => Kind::L3Switch,
         };
     }
@@ -384,7 +392,7 @@ pub fn convert_text(text: &str, from: Option<Vendor>, to: Vendor, kind: Option<K
         let n = n.replace(' ', "");
         let n = n.split('.').next().unwrap_or("");
         let low = n.to_lowercase();
-        let port = n.contains(|c: char| c.is_ascii_digit()) && (n.starts_with(|c: char| c.is_ascii_alphabetic()) || from == Vendor::Aruba) && !["vlan", "loopback", "null", "tunnel", "port-channel", "eth-trunk", "meth", "bvi", "dialer", "virtual-template"].iter().any(|w| low.starts_with(w));
+        let port = n.contains(|c: char| c.is_ascii_digit()) && (n.starts_with(|c: char| c.is_ascii_alphabetic()) || from == Vendor::Aruba) && !["vlan", "loopback", "null", "tunnel", "port-channel", "aggregateport", "smartgroup", "eth-trunk", "meth", "bvi", "dialer", "virtual-template"].iter().any(|w| low.starts_with(w));
         if port && !names.iter().any(|x| x.eq_ignore_ascii_case(n)) {
             names.push(n.into());
         }

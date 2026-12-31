@@ -12,6 +12,7 @@ fn ok(out: String) -> Reply {
 pub fn config(d: &Device, compact: bool) -> Vec<String> {
     let mut t = vec![format!("hostname {}", d.hostname), "!".to_string()];
     let arista = d.vendor == Vendor::Arista;
+    let kin = d.vendor.is_kin();
     if !d.domain_lookup && !arista {
         t.push("no ip domain-lookup".into());
     }
@@ -46,7 +47,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
         let off = f.shutdown;
         let rest = off as u8;
         let touched = match (d.kind, f.kind) {
-            (_, PortKind::Physical | PortKind::Svi(1)) if arista => blank.iface(&f.name).is_none_or(|b| iface_config(&blank, b) != lines),
+            (_, PortKind::Physical | PortKind::Svi(1)) if arista || kin => blank.iface(&f.name).is_none_or(|b| iface_config(&blank, b) != lines),
             (Kind::Router, PortKind::Physical) => !off || lines.len() as u8 > 2 + rest,
             (_, PortKind::Physical) => lines.len() > 2,
             (_, PortKind::Svi(1)) => !off || lines.len() as u8 > 3 + rest,
@@ -54,7 +55,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
         };
         if !compact || touched {
             t.extend(lines);
-            if compact && !off && !arista && (d.kind == Kind::Router && f.kind == PortKind::Physical || f.kind == PortKind::Svi(1)) {
+            if compact && !off && !arista && !kin && (d.kind == Kind::Router && f.kind == PortKind::Physical || f.kind == PortKind::Svi(1)) {
                 let end = t.len() - 1;
                 t.insert(end, " no shutdown".into());
             }
@@ -101,7 +102,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
         }
         t.push("!".into());
     }
-    t
+    if kin { crate::kin::out(d, t) } else { t }
 }
 
 pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
@@ -237,6 +238,9 @@ impl Lab {
                 t.push(format!("This is not {} software.", match dev.vendor {
                     Vendor::Arista => "Arista",
                     Vendor::Aruba => "HPE Aruba",
+                    Vendor::Ruijie => "Ruijie",
+                    Vendor::Dell => "Dell",
+                    Vendor::Zte => "ZTE",
                     _ => "Cisco",
                 }));
                 t.push(String::new());
@@ -880,6 +884,47 @@ static HELP: &[(&str, &str)] = &[
     ("active", "LACP, and begins to talk"),
     ("passive", "LACP, when the other end begins"),
     ("on", "Without asking the other end"),
+    ("802.3ad", "With LACP"),
+    ("<1-2000000>", "The cost"),
+    ("<1-4093>", "Number of the VLAN"),
+    ("AggregatePort", "Several cables as one"),
+    ("aggregateport", "Several cables as one"),
+    ("switch attribute", "Is it a switch port or a routed one?"),
+    ("attribute", "Is it a switch port or a routed one?"),
+    ("distribute-list", "A prefix list for the routes of this neighbour"),
+    ("edged-port", "A port to a computer: no waiting"),
+    ("egress", "Packets that leave"),
+    ("encapsulation-dot1q", "The VLAN tag of this subinterface"),
+    ("forwarding", "What packets really follow"),
+    ("gei-", "A port"),
+    ("gre-ipv4", "GRE over IPv4"),
+    ("ingress", "Packets that come in"),
+    ("internal", "The members and what LACP says of them"),
+    ("ipv4-access-group", "Put a list in front of an interface"),
+    ("ipv4-access-list", "A list of rules"),
+    ("ipv4-access-lists", "The lists of rules"),
+    ("lacp", "Several cables as one, agreed on with LACP"),
+    ("lldp-rx", "Listen to neighbours"),
+    ("lldp-tx", "Tell neighbours who this is"),
+    ("path-cost", "What the way through this port costs"),
+    ("spanning-tree port", "What kind of port it is"),
+    ("port-group", "Make this port a member of a bundle"),
+    ("running-configuration", "The configuration in use"),
+    ("startup-configuration", "The configuration after a restart"),
+    ("rx", "Only listen"),
+    ("tx", "Only tell"),
+    ("txrx", "Both"),
+    ("send-ra", "Tell computers which IPv6 network this is"),
+    ("smartgroup", "Several cables as one"),
+    ("spantree", "Protection against rings of cables"),
+    ("sstp", "The slow one of the beginning"),
+    ("stp", "The slow one of the beginning"),
+    ("switch", "How the port works"),
+    ("switchvlan-configuration", "VLANs and the ports in them"),
+    ("vlan-configuration", "VLAN tags of subinterfaces"),
+    ("virtual-address", "The shared address"),
+    ("vlan-name", "A name for this VLAN"),
+    ("vrrp-group", "A gateway address shared with another router"),
     ("etherchannel", "Several cables as one"),
     ("port-channel", "Several cables as one"),
     ("dense", "In short"),

@@ -29,7 +29,7 @@ impl Device {
         x.outside.or_else(|| self.ifaces[self.door_iface(x)?].ips.first().map(|n| n.ip))
     }
     fn door_here(&self, x: &Door, i: usize) -> bool {
-        if self.vendor == Vendor::Cisco && self.ifaces[i].nat_side != Some(false) {
+        if self.vendor.twin() == Vendor::Cisco && self.ifaces[i].nat_side != Some(false) {
             return false;
         }
         x.at.is_empty() || self.ifaces[i].name == x.at
@@ -60,7 +60,7 @@ impl Lab {
     /// From inside: what belongs to a door goes out with its address. True: it did.
     pub(crate) fn close_door(&mut self, d: usize, i: usize, o: usize, p: &mut Packet) -> bool {
         let dev = &self.devices[d];
-        if dev.doors.is_empty() || p.is_error() || dev.vendor == Vendor::Cisco && dev.ifaces[i].nat_side != Some(true) {
+        if dev.doors.is_empty() || p.is_error() || dev.vendor.twin() == Vendor::Cisco && dev.ifaces[i].nat_side != Some(true) {
             return false;
         }
         let (proto, ports) = (p.l4(), p.ports());
@@ -170,7 +170,7 @@ pub fn fixed(d: &Device) -> Vec<String> {
 
 /// Cisco: global lines.
 pub fn config(d: &Device) -> Vec<String> {
-    if d.vendor != Vendor::Cisco {
+    if d.vendor.twin() != Vendor::Cisco {
         return vec![];
     }
     d.doors
@@ -185,7 +185,7 @@ pub fn config(d: &Device) -> Vec<String> {
 
 /// Arista, Huawei and HPE: under the interface.
 pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
-    if d.vendor == Vendor::Cisco {
+    if d.vendor.twin() == Vendor::Cisco {
         return vec![];
     }
     let huawei = d.vendor.family() == Vendor::Huawei;
@@ -208,7 +208,7 @@ pub fn convert(n: &mut Device, old: &Device, notes: &mut Vec<String>) {
         return;
     }
     let to = n.vendor;
-    if !matches!(to, Vendor::Cisco | Vendor::Arista | Vendor::Huawei | Vendor::Comware | Vendor::Mikrotik) {
+    if !matches!(to, Vendor::Cisco | Vendor::Arista | Vendor::Huawei | Vendor::Comware | Vendor::Mikrotik | Vendor::Ruijie) {
         notes.push(format!("port forwarding was left out: netzy does not write it for {} yet", to.language()));
         n.doors.clear();
         return;
@@ -217,11 +217,11 @@ pub fn convert(n: &mut Device, old: &Device, notes: &mut Vec<String>) {
         let Some(i) = old.door_iface(x) else { continue };
         let own = old.ifaces[i].ips.first().map(|a| a.ip);
         // Only Cisco has doors without an interface, and only for an address that is written out.
-        x.at = if to == Vendor::Cisco && x.outside.is_some() { String::new() } else { n.ifaces[i].name.clone() };
+        x.at = if to.twin() == Vendor::Cisco && x.outside.is_some() { String::new() } else { n.ifaces[i].name.clone() };
         if to == Vendor::Arista && x.outside.is_none() {
             x.outside = own;
         }
-        if to == Vendor::Cisco {
+        if to.twin() == Vendor::Cisco {
             // Whoever has no list of sides yet: the door is outside, the rest inside.
             if n.ifaces.iter().all(|f| f.nat_side.is_none()) {
                 for (k, f) in n.ifaces.iter_mut().enumerate() {

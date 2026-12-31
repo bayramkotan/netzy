@@ -220,8 +220,9 @@ fn told(v: Vendor, n: Net) -> String {
     match (v, n.len) {
         (_, 0) => "any".into(),
         (Vendor::Aruba, 32) => n.ip.to_string(),
+        (Vendor::Zte, 32) => format!("{} 0.0.0.0", n.ip),
         (_, 32) => format!("host {}", n.ip),
-        (Vendor::Arista | Vendor::Aruba, _) => n.to_string(),
+        (Vendor::Arista | Vendor::Aruba | Vendor::Dell, _) => n.to_string(),
         _ => wild(n),
     }
 }
@@ -256,7 +257,7 @@ pub fn ios_config(d: &Device) -> Vec<String> {
         });
         for r in &a.rules {
             // Aruba has no lists that look at the source only.
-            let basic = a.basic && d.vendor != Vendor::Aruba;
+            let basic = a.basic && !matches!(d.vendor, Vendor::Aruba | Vendor::Dell | Vendor::Zte);
             let usual = d.vendor == Vendor::Cisco && a.rules.iter().enumerate().all(|(k, r)| r.seq == (k as u32 + 1) * 10);
             t.push(format!("{pad}{}{}", if usual { String::new() } else { format!("{} ", r.seq) }, ios_rule(d.vendor, basic, r)));
         }
@@ -344,7 +345,7 @@ pub fn vrp_iface(d: &Device, i: usize) -> Vec<String> {
 pub fn new_name(to: Vendor, name: &str, basic: bool) -> String {
     match plain_number(name) {
         Some(k) if to.family() == Vendor::Huawei && (2000..=3999).contains(&k) => name.into(),
-        Some(k) if to == Vendor::Cisco && (if basic { 1..=99 } else { 100..=199 }).contains(&k) => name.into(),
+        Some(k) if to.twin() == Vendor::Cisco && (if basic { 1..=99 } else { 100..=199 }).contains(&k) => name.into(),
         Some(_) => format!("ACL{name}"),
         None => {
             // A word that starts with a letter is a name everywhere.
@@ -606,7 +607,7 @@ impl Lab {
         };
         if !good {
             self.log(d, Some(i), "drop", format!("{} to {} is not allowed: {what}", p.src, p.dst), None);
-            if matches!(self.devices[d].vendor, Vendor::Cisco | Vendor::Arista) && inbound {
+            if matches!(self.devices[d].vendor.kin(), Vendor::Cisco | Vendor::Arista) && inbound {
                 let me = self.devices[d].ifaces[i].ips.first().map(|n| n.ip);
                 let (id, seq) = p.probe();
                 self.complain(d, me, p, L4::Unreachable { code: 13, id, seq, to: p.dst, probe: p.carries() });
