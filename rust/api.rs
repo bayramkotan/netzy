@@ -27,6 +27,7 @@ pub const TEMPLATES: &[(&str, &str, &str)] = &[
     ("company", "a small company with internet, firewall, server, printer, and phone and laptop on the Wi-Fi", include_str!("templates/company.json")),
     ("two-gateways", "two routers stand in for each other in front of one network; OSPF behind them", include_str!("templates/two-gateways.json")),
     ("bundle", "two or three cables between the switches that work as one, and go on when one fails", include_str!("templates/bundle.json")),
+    ("vpn", "two offices behind NAT and firewall, a Cisco and a Huawei, joined over the internet by an encrypted tunnel (GRE and IPsec)", include_str!("templates/vpn.json")),
     ("ipv6", "two offices with IPv4 and IPv6 side by side; the routers find the way with OSPF and OSPFv3", include_str!("templates/ipv6.json")),
     ("bgp", "two providers under their own numbers, a company with a line to each, and the way around when one fails", include_str!("templates/bgp.json")),
     ("two-vendors", "a Huawei layer 3 switch between a Cisco router and a Cisco switch", include_str!("templates/two-vendors.json")),
@@ -73,7 +74,7 @@ impl Engine {
     /// Reads a saved lab. The second part lists configuration lines that did not work.
     pub fn load(v: &Value) -> Result<(Engine, Vec<Value>), String> {
         match v["netzy"].as_u64() {
-            Some(1..=10) => {}
+            Some(1..=11) => {}
             Some(_) => return Err("this lab was written by a newer netzy".into()),
             None => return Err("this is not a netzy lab".into()),
         }
@@ -186,6 +187,7 @@ impl Engine {
         let version = if l.devices.iter().any(|d| d.bgp.is_some() || d.ifaces.iter().any(|f| !f.gates.is_empty())) { 8 } else { version };
         let version = if newest { 9 } else { version };
         let version = if l.devices.iter().any(|d| d.speaks6() || (d.vendor.written() || d.vendor == Vendor::Aruba) && (d.bgp.is_some() || d.ifaces.iter().any(|f| !f.gates.is_empty()))) { 10 } else { version };
+        let version = if l.devices.iter().any(|d| d.tunneled() || d.vpn != Default::default() || d.acls.values().any(|a| a.rules.iter().any(|r| matches!(r.proto, crate::acl::Proto::Gre | crate::acl::Proto::Esp)))) { 11 } else { version };
         let mut v = json!({"netzy": version, "name": l.name, "devices": devices, "links": links});
         if !l.plan.is_null() {
             v["plan"] = l.plan.clone();
@@ -247,7 +249,7 @@ impl Engine {
                     "description": f.desc, "addresses": f.ips.iter().map(|n| n.to_string()).collect::<Vec<_>>(),
                     "packets_in": f.count.rx, "packets_out": f.count.tx,
                     "peer": f.peer.map(|(pd, pi, _)| l.label((pd, pi))),
-                    "acl_in": f.acl_in, "acl_out": f.acl_out, "kind": match f.kind { PortKind::Physical => "physical", PortKind::Sub { .. } => "sub", PortKind::Svi(_) => "vlan", PortKind::Loopback => "loopback", PortKind::Lag(_) => "lag" }, "svi": match f.kind { PortKind::Svi(v) => Some(v), _ => None },
+                    "acl_in": f.acl_in, "acl_out": f.acl_out, "kind": match f.kind { PortKind::Physical => "physical", PortKind::Sub { .. } => "sub", PortKind::Svi(_) => "vlan", PortKind::Loopback => "loopback", PortKind::Lag(_) => "lag", PortKind::Tunnel(_) => "tunnel" }, "svi": match f.kind { PortKind::Svi(v) => Some(v), _ => None },
                     "serves": v.kind != Kind::Host && v.serves(i), "relay": f.relay.iter().map(|x| x.to_string()).collect::<Vec<_>>(), "dhcp": f.client, "nat": f.nat_side.map(|x| if x { "inside" } else { "outside" }),
                     "shutdown": f.shutdown, "speed": f.speed, "duplex": f.duplex,
                 });
@@ -284,6 +286,12 @@ impl Engine {
                     let hand = &f.six.nets;
                     m["six"] = json!({"addresses": hand.iter().map(|n| n.to_string()).collect::<Vec<_>>(), "made": l.addrs6(d, i).iter().filter(|n| !hand.contains(n)).map(|n| n.to_string()).collect::<Vec<_>>(),
                         "auto": f.six.auto, "on": v.has6(i), "local": v.local(i).to_string(), "tells": v.tells6(i), "area": f.six.area, "cost": f.six.cost, "passive": f.six.quiet});
+                }
+                if let Some(t) = &f.tunnel {
+                    let s = l.tunnels().get(&(d, i)).cloned().unwrap_or_default();
+                    m["tunnel"] = json!({"from": match &t.from { Some(crate::tunnel::From::Ip(x)) => Some(x.to_string()), Some(crate::tunnel::From::Port(p)) => Some(p.clone()), None => None }, "source": s.src.map(|x| x.to_string()),
+                        "to": t.to.map(|x| x.to_string()), "gre": t.gre, "profile": t.guard, "works": s.works, "problem": s.problem, "key": s.deal.as_ref().map(|x| x.0.clone()), "packets": s.deal.as_ref().map(|x| x.1.clone()),
+                        "peer": s.peer.map(|p| json!({"device": l.devices[p.0].name, "interface": l.devices[p.0].ifaces[p.1].name}))});
                 }
                 if !f.gates.is_empty() {
                     let st = l.gates();
@@ -686,6 +694,45 @@ impl Engine {
                 };
                 Ok(json!({"devices": r.0.iter().map(|(d, c, n)| json!({"device": self.lab.devices[*d].name, "commands": c, "notes": n})).collect::<Vec<_>>(), "notes": r.1.iter().map(|(k, v)| json!({"key": k, "device": v})).collect::<Vec<_>>()}))
             }
+            // A tunnel between two routers, at both ends. With "try" it only says what it would type.
+            "vpn" => {
+                let (a, b) = (self.lab.find(text(q, "a")?)?, self.lab.find(text(q, "b")?)?);
+                let look = q["try"].as_bool() == Some(true);
+                let plan = if q["remove"] == true {
+                    self.lab.vpn_unmake(a, b)?
+                } else {
+                    let guard = q["plain"] != true;
+                    let key = match q["key"].as_str().filter(|k| !k.is_empty()) {
+                        Some(k) if !k.chars().all(|c| c.is_ascii_graphic() && c != '"' && c != '?' && c != '|') || k.len() > 63 => return Err("the key is one word of letters, digits and signs, up to 63".into()),
+                        Some(k) => k.to_string(),
+                        None if guard => crate::tunnel::new_key()?,
+                        None => String::new(),
+                    };
+                    let net = match q["net"].as_str().filter(|n| !n.is_empty()) {
+                        Some(n) => Some(crate::net::Net::parse(n).ok_or(format!("{n} is not a network like 10.255.0.0/30"))?),
+                        None => None,
+                    };
+                    self.lab.at_rest(|l| l.vpn(a, b, Some(&key), net, guard))?
+                };
+                let before = self.dump();
+                let r = match self.lab.vpn_make(plan, look) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        *self = Engine::load(&before)?.0;
+                        return Err(e);
+                    }
+                };
+                Ok(json!({"devices": r.0.iter().map(|(d, c, n)| json!({"device": self.lab.devices[*d].name, "commands": c, "notes": n})).collect::<Vec<_>>(), "notes": r.1.iter().map(|(k, v)| json!({"key": k, "about": v})).collect::<Vec<_>>()}))
+            }
+            "tunnels" => Ok(self.lab.at_rest(|l| {
+                let st = l.tunnels();
+                json!(st.iter().filter(|(k, s)| s.peer.is_none_or(|p| **k < p)).map(|(k, s)| {
+                    let end = |e: (usize, usize)| json!({"device": l.devices[e.0].name, "interface": l.devices[e.0].ifaces[e.1].name, "address": l.devices[e.0].ifaces[e.1].ips.first().map(|n| n.to_string())});
+                    let other = s.peer.and_then(|p| st.get(&p));
+                    let t = l.devices[k.0].ifaces[k.1].tunnel.as_ref().unwrap();
+                    json!({"a": end(*k), "b": s.peer.map(end), "to": s.dst.map(|x| x.to_string()), "gre": t.gre, "guarded": t.guard.is_some(), "up": s.up && other.is_none_or(|o| o.up), "works": s.works && s.up, "problem": s.problem.clone().or(other.and_then(|o| o.problem.clone())), "key": s.deal.as_ref().map(|x| x.0.clone()), "packets": s.deal.as_ref().map(|x| x.1.clone())})
+                }).collect::<Vec<_>>())
+            })),
             "prompt" => {
                 let d = dev(self)?;
                 Ok(json!(self.prompt(d, &id)))
@@ -922,7 +969,7 @@ pub const OPS: &[(&str, &str)] = &[
     ("link", "a b latency_ms?"), ("unlink", "a"),
     ("exec", "device command (text or list) session?"), ("prompt", "device session?"), ("help", "device line? session?"),
     ("complete", "device line session?"), ("commands", "kind vendor?"), ("vendor", "device to"), ("convert", "text from? to? kind? ports?"),
-    ("vendors", ""), ("wish", "device text (in Cisco's words)"), ("six", "try?"), ("recipes", ""), ("recipe", "name values? to? ports? count?"), ("fill", "text values?"), ("whose", "text"), ("compare", "old new"), ("config", "device compact? to? ports?"), ("configure", "device text replace?"),
+    ("vendors", ""), ("wish", "device text (in Cisco's words)"), ("six", "try?"), ("vpn", "a b key? net? plain? try? remove?"), ("tunnels", ""), ("recipes", ""), ("recipe", "name values? to? ports? count?"), ("fill", "text values?"), ("whose", "text"), ("compare", "old new"), ("config", "device compact? to? ports?"), ("configure", "device text replace?"),
     ("plan", "answers words? try?"), ("touched", ""), ("forget-plan", ""), ("goals", ""), ("risks", ""), ("whatif", "risk all?"), ("check", ""),
     ("ping", "from to count? size? source? trace? six?"), ("traceroute", "from to size? source? trace? udp? six?"),
     ("offer", "device interface from? to? gateway? dns? (Cisco's words for wish)"), ("share", "device interfaces (Cisco's words for wish)"),
@@ -941,13 +988,15 @@ pub fn commands(kind: Kind, vendor: Vendor) -> Vec<Value> {
         return crate::tree::commands(vendor, kind).iter().map(|(m, c)| json!({"mode": m, "command": c})).collect();
     }
     let modes: &[(char, &str)] = match vendor.family() {
-        Vendor::Cisco => &[('U', "user"), ('P', "privileged"), ('C', "config"), ('I', "interface"), ('V', "vlan"), ('R', "router"), ('L', "access list"), ('D', "dhcp pool"), ('M', "route map"), ('B', "bgp"), ('X', "ospfv3")],
-        _ => &[('U', "user"), ('S', "system"), ('I', "interface"), ('V', "vlan"), ('R', "ospf"), ('A', "ospf area"), ('L', "access list"), ('D', "address pool"), ('B', "bgp"), ('X', "ospfv3")],
+        Vendor::Cisco => &[('U', "user"), ('P', "privileged"), ('C', "config"), ('I', "interface"), ('V', "vlan"), ('R', "router"), ('L', "access list"), ('D', "dhcp pool"), ('M', "route map"), ('B', "bgp"), ('X', "ospfv3"), ('K', "ike proposal"), ('T', "ipsec transform"), ('Y', "ipsec profile")],
+        _ => &[('U', "user"), ('S', "system"), ('I', "interface"), ('V', "vlan"), ('R', "ospf"), ('A', "ospf area"), ('L', "access list"), ('D', "address pool"), ('B', "bgp"), ('X', "ospfv3"), ('K', "ike proposal"), ('T', "ipsec proposal"), ('Y', "ipsec profile"), ('Z', "ike peer"), ('W', "ike keychain")],
     };
     let mut out = vec![];
     for (k, (m, name)) in modes.iter().enumerate().filter(|x| match x.1 .0 {
         'V' => kind.switches(),
         'R' | 'A' | 'B' | 'X' => kind != Kind::Switch,
+        'W' => kind != Kind::Switch && vendor == Vendor::Comware,
+        'K' | 'T' | 'Y' | 'Z' => kind != Kind::Switch && vendor.encrypts(),
         _ => true,
     }) {
         let list = match vendor.family() {

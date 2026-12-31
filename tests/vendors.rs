@@ -279,8 +279,8 @@ fn a_wish_becomes_commands_of_the_vendor() {
 fn whole_networks_of_one_vendor() {
     for t in TEMPLATES {
         for v in ["aruba", "juniper", "mikrotik", "nokia"] {
-            if ["two-gateways", "bgp", "bundle"].contains(&t.0) {
-                continue; // these four do not simulate shared gateways, bundles and BGP yet
+            if ["two-gateways", "bgp", "bundle", "vpn"].contains(&t.0) {
+                continue; // these four do not simulate shared gateways, bundles and BGP yet, and not all of them IPsec
             }
             if ["loop", "bundle"].contains(&t.0) && v != "juniper" && v != "mikrotik" {
                 continue; // needs spanning tree

@@ -168,9 +168,11 @@ pub enum L4 {
     Dhcp(Box<crate::services::Dhcp>),
     /// Programs: names, pages, mail, management.
     App(Box<crate::apps::App>),
+    /// A packet of a tunnel, with another one inside.
+    Wrap(Box<crate::tunnel::Wrap>),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Packet {
     pub src: Ip,
     pub dst: Ip,
@@ -215,6 +217,7 @@ impl Frame {
             Payload::Ip(Packet { l4: L4::Dhcp(_), .. }) => "dhcp",
             Payload::Ip(Packet { l4: L4::App(a), .. }) => a.proto,
             Payload::Ip(Packet { l4: L4::Udp { .. }, .. }) => "udp",
+            Payload::Ip(Packet { l4: L4::Wrap(w), .. }) => if w.esp.is_some() { "esp" } else { "gre" },
             Payload::Ip(_) => "icmp",
             Payload::Say(s) => s.proto,
         }
@@ -241,6 +244,7 @@ impl Packet {
         match &self.l4 {
             L4::Dhcp(m) => format!("DHCP {}{}", m.say.name(), if m.yours.len > 0 { format!(" {}", m.yours.ip) } else { String::new() }),
             L4::App(a) => a.text.clone(),
+            L4::Wrap(w) => w.info(),
             L4::Echo { seq, .. } => format!("echo request {seq}"),
             L4::Reply { seq, .. } => format!("echo reply {seq}"),
             L4::Udp { seq, .. } => format!("traceroute probe {seq}"),
@@ -251,7 +255,7 @@ impl Packet {
     }
     pub fn probe(&self) -> (u16, u16) {
         match self.l4 {
-            L4::Dhcp(_) => (0, 0),
+            L4::Dhcp(_) | L4::Wrap(_) => (0, 0),
             L4::App(ref a) => (a.client, 0),
             L4::Echo { id, seq } | L4::Reply { id, seq } | L4::Udp { id, seq }
             | L4::Exceeded { id, seq, .. } | L4::Unreachable { id, seq, .. } => (id, seq),
@@ -262,6 +266,7 @@ impl Packet {
         match &self.l4 {
             L4::Udp { .. } | L4::Dhcp(_) => Proto::Udp,
             L4::App(a) => if a.tcp.is_some() { Proto::Tcp } else { Proto::Udp },
+            L4::Wrap(w) => if w.esp.is_some() { Proto::Esp } else { Proto::Gre },
             _ => Proto::Icmp,
         }
     }

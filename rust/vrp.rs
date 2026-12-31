@@ -21,8 +21,8 @@ pub const NOT_YET: &str = "Error: netzy does not simulate this command yet.";
 // Devices: r router, s layer 2 switch, l layer 3 switch.
 pub static CMDS: &[Cmd] = crate::commands! {
     "U" "" "system-view" "system"
-    "USIVRALDBX" "" "quit" "quit"
-    "SIVRALDBX" "" "return" "return"
+    "USIVRALDBXKTYZW" "" "quit" "quit"
+    "SIVRALDBXKTYZW" "" "return" "return"
     "U" "" "save" "save"
     "U" "" "reset saved-configuration" "erase"
     "U" "" "reboot" "reboot"
@@ -33,43 +33,43 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "U" "" "terminal monitor" "nothing"
     "U" "" "undo terminal monitor" "nothing"
     "U" "" "screen-length <0-512> temporary" "nothing"
-    "USIVRALDBX" "" "ping LINE" "ping"
-    "USIVRALDBX" "" "tracert A.B.C.D" "tracert"
-    "USIVRALDBX" "" "display version" "d-ver"
-    "USIVRALDBX" "" "display clock" "d-clock"
-    "USIVRALDBX" "" "display history-command" "d-hist"
-    "USIVRALDBX" "" "display current-configuration" "d-cur"
-    "USIVRALDBX" "" "display current-configuration interface IFACE" "d-cur-if"
-    "USIVRALDBX" "" "display saved-configuration" "d-saved"
-    "SIVRALDBX" "" "display this" "d-this"
-    "USIVRALDBX" "" "display interface" "d-int"
-    "USIVRALDBX" "" "display interface IFACE" "d-int"
-    "USIVRALDBX" "" "display interface brief" "d-int-brief"
-    "USIVRALDBX" "" "display interface description" "d-int-desc"
-    "USIVRALDBX" "" "display ip interface brief" "d-ip-brief"
-    "USIVRALDBX" "" "display ip routing-table" "d-route"
-    "USIVRALDBX" "" "display ip routing-table A.B.C.D" "d-route-to"
-    "USIVRALDBX" "" "display ip routing-table protocol static" "d-route-s"
-    "USIVRALDBX" "" "display ip routing-table protocol direct" "d-route-d"
-    "USIVRALDBX" "rl" "display ip routing-table protocol ospf" "d-route-o"
-    "USIVRALDBX" "rl" "display ospf peer" "d-ospf-peer"
-    "USIVRALDBX" "rl" "display ospf peer brief" "d-ospf-brief"
-    "USIVRALDBX" "rl" "display ospf interface" "d-ospf-if"
-    "USIVRALDBX" "rl" "display ospf routing" "d-ospf-route"
-    "USIVRALDBX" "sl" "display stp" "d-stp"
-    "USIVRALDBX" "sl" "display stp brief" "d-stp-brief"
-    "USIVRALDBX" "" "display arp" "d-arp"
-    "USIVRALDBX" "" "display arp all" "d-arp"
-    "USIVRALDBX" "sl" "display vlan" "d-vlan"
-    "USIVRALDBX" "sl" "display vlan <1-4094>" "d-vlan"
-    "USIVRALDBX" "sl" "display port vlan" "d-port"
-    "USIVRALDBX" "sl" "display port vlan IFACE" "d-port"
-    "USIVRALDBX" "sl" "display mac-address" "d-mac"
-    "USIVRALDBX" "sl" "display mac-address dynamic" "d-mac"
-    "USIVRALDBX" "sl" "display mac-address vlan <1-4094>" "d-mac-vlan"
-    "USIVRALDBX" "sl" "display mac-address IFACE" "d-mac-if"
+    "USIVRALDBXKTYZW" "" "ping LINE" "ping"
+    "USIVRALDBXKTYZW" "" "tracert A.B.C.D" "tracert"
+    "USIVRALDBXKTYZW" "" "display version" "d-ver"
+    "USIVRALDBXKTYZW" "" "display clock" "d-clock"
+    "USIVRALDBXKTYZW" "" "display history-command" "d-hist"
+    "USIVRALDBXKTYZW" "" "display current-configuration" "d-cur"
+    "USIVRALDBXKTYZW" "" "display current-configuration interface IFACE" "d-cur-if"
+    "USIVRALDBXKTYZW" "" "display saved-configuration" "d-saved"
+    "SIVRALDBXKTYZW" "" "display this" "d-this"
+    "USIVRALDBXKTYZW" "" "display interface" "d-int"
+    "USIVRALDBXKTYZW" "" "display interface IFACE" "d-int"
+    "USIVRALDBXKTYZW" "" "display interface brief" "d-int-brief"
+    "USIVRALDBXKTYZW" "" "display interface description" "d-int-desc"
+    "USIVRALDBXKTYZW" "" "display ip interface brief" "d-ip-brief"
+    "USIVRALDBXKTYZW" "" "display ip routing-table" "d-route"
+    "USIVRALDBXKTYZW" "" "display ip routing-table A.B.C.D" "d-route-to"
+    "USIVRALDBXKTYZW" "" "display ip routing-table protocol static" "d-route-s"
+    "USIVRALDBXKTYZW" "" "display ip routing-table protocol direct" "d-route-d"
+    "USIVRALDBXKTYZW" "rl" "display ip routing-table protocol ospf" "d-route-o"
+    "USIVRALDBXKTYZW" "rl" "display ospf peer" "d-ospf-peer"
+    "USIVRALDBXKTYZW" "rl" "display ospf peer brief" "d-ospf-brief"
+    "USIVRALDBXKTYZW" "rl" "display ospf interface" "d-ospf-if"
+    "USIVRALDBXKTYZW" "rl" "display ospf routing" "d-ospf-route"
+    "USIVRALDBXKTYZW" "sl" "display stp" "d-stp"
+    "USIVRALDBXKTYZW" "sl" "display stp brief" "d-stp-brief"
+    "USIVRALDBXKTYZW" "" "display arp" "d-arp"
+    "USIVRALDBXKTYZW" "" "display arp all" "d-arp"
+    "USIVRALDBXKTYZW" "sl" "display vlan" "d-vlan"
+    "USIVRALDBXKTYZW" "sl" "display vlan <1-4094>" "d-vlan"
+    "USIVRALDBXKTYZW" "sl" "display port vlan" "d-port"
+    "USIVRALDBXKTYZW" "sl" "display port vlan IFACE" "d-port"
+    "USIVRALDBXKTYZW" "sl" "display mac-address" "d-mac"
+    "USIVRALDBXKTYZW" "sl" "display mac-address dynamic" "d-mac"
+    "USIVRALDBXKTYZW" "sl" "display mac-address vlan <1-4094>" "d-mac-vlan"
+    "USIVRALDBXKTYZW" "sl" "display mac-address IFACE" "d-mac-if"
     "U" "sl" "reset mac-address" "reset-mac"
-    "SIVRALDBX" "sl" "undo mac-address dynamic" "reset-mac"
+    "SIVRALDBXKTYZW" "sl" "undo mac-address dynamic" "reset-mac"
 
     "S" "" "sysname WORD" "name"
     "S" "" "undo sysname" "no-name"
@@ -77,7 +77,7 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "S" "" "undo header shell" "no-header"
     "S" "" "info-center enable" "nothing"
     "S" "" "undo info-center enable" "nothing"
-    "SIVRALDBX" "" "interface IFACE" "int"
+    "SIVRALDBXKTYZW" "" "interface IFACE" "int"
     "S" "" "undo interface IFACE" "no-int"
     "S" "sl" "port-group group-member LINE" "group"
     "SV" "sl" "vlan <1-4094>" "vlan"
@@ -158,20 +158,20 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "B" "rl" "undo import-route static" "bg-no-static"
     "B" "rl" "import-route ospf <1-65535>" "bg-ospf"
     "B" "rl" "undo import-route ospf <1-65535>" "bg-no-ospf"
-    "USIVRALDBX" "rl" "display bgp peer" "db-sum"
-    "USIVRALDBX" "rl" "display bgp peer ipv4" "db-sum"
-    "USIVRALDBX" "rl" "display bgp routing-table" "db-table"
-    "USIVRALDBX" "rl" "display bgp routing-table ipv4" "db-table"
-    "USIVRALDBX" "rl" "display ip routing-table protocol bgp" "d-route-b"
-    "USIVRALDBX" "" "display ipv6 interface brief" "s6-brief"
-    "USIVRALDBX" "" "display ipv6 interface" "s6-if"
-    "USIVRALDBX" "" "display ipv6 interface IFACE" "s6-if"
-    "USIVRALDBX" "" "display ipv6 routing-table" "s6-route"
-    "USIVRALDBX" "" "display ipv6 neighbors" "s6-near"
-    "USIVRALDBX" "" "display ipv6 neighbors all" "s6-near"
-    "USIVRALDBX" "rl" "display ospfv3 peer" "s6-ospf-near"
-    "USIVRALDBX" "" "tracert ipv6 X:X::X" "s6-trace"
-    "USIVRALDBX" "" "tracert X:X::X" "s6-trace"
+    "USIVRALDBXKTYZW" "rl" "display bgp peer" "db-sum"
+    "USIVRALDBXKTYZW" "rl" "display bgp peer ipv4" "db-sum"
+    "USIVRALDBXKTYZW" "rl" "display bgp routing-table" "db-table"
+    "USIVRALDBXKTYZW" "rl" "display bgp routing-table ipv4" "db-table"
+    "USIVRALDBXKTYZW" "rl" "display ip routing-table protocol bgp" "d-route-b"
+    "USIVRALDBXKTYZW" "" "display ipv6 interface brief" "s6-brief"
+    "USIVRALDBXKTYZW" "" "display ipv6 interface" "s6-if"
+    "USIVRALDBXKTYZW" "" "display ipv6 interface IFACE" "s6-if"
+    "USIVRALDBXKTYZW" "" "display ipv6 routing-table" "s6-route"
+    "USIVRALDBXKTYZW" "" "display ipv6 neighbors" "s6-near"
+    "USIVRALDBXKTYZW" "" "display ipv6 neighbors all" "s6-near"
+    "USIVRALDBXKTYZW" "rl" "display ospfv3 peer" "s6-ospf-near"
+    "USIVRALDBXKTYZW" "" "tracert ipv6 X:X::X" "s6-trace"
+    "USIVRALDBXKTYZW" "" "tracert X:X::X" "s6-trace"
     "U" "" "reset ipv6 neighbors" "s6-clear"
     "U" "" "reset ipv6 neighbors all" "s6-clear"
     "S" "rl" "ipv6" "v6-routing"
@@ -228,8 +228,8 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "I" "rl" "ospfv3 cost <1-65535>" "v6i-cost"
     "I" "rl" "undo ospfv3 cost" "v6i-no-cost"
     "I" "rl" "undo ospfv3 cost <1-65535>" "v6i-no-cost"
-    "USIVRALDBX" "rl" "display vrrp" "dv-vrrp"
-    "USIVRALDBX" "rl" "display vrrp brief" "dv-vrrp-brief"
+    "USIVRALDBXKTYZW" "rl" "display vrrp" "dv-vrrp"
+    "USIVRALDBXKTYZW" "rl" "display vrrp brief" "dv-vrrp-brief"
     "I" "rl" "vrrp vrid <1-255> virtual-ip A.B.C.D" "vr-ip"
     "I" "rl" "undo vrrp vrid <1-255> virtual-ip" "vr-no-ip"
     "I" "rl" "undo vrrp vrid <1-255> virtual-ip A.B.C.D" "vr-no-ip"
@@ -239,6 +239,55 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "I" "rl" "vrrp vrid <1-255> preempt-mode disable" "vr-no-preempt"
     "I" "rl" "undo vrrp vrid <1-255> preempt-mode" "vr-no-preempt"
     "I" "rl" "undo vrrp vrid <1-255>" "vr-no-group"
+    "I" "rl" "tunnel-protocol gre" "tn-gre"
+    "I" "rl" "tunnel-protocol ipsec" "tn-ipsec"
+    "I" "rl" "undo tunnel-protocol" "tn-no-mode"
+    "I" "rl" "source A.B.C.D" "tn-src"
+    "I" "rl" "source IFACE" "tn-src-if"
+    "I" "rl" "undo source" "tn-no-src"
+    "I" "rl" "destination A.B.C.D" "tn-dst"
+    "I" "rl" "undo destination" "tn-no-dst"
+    "I" "rl" "ipsec profile WORD" "tn-guard"
+    "I" "rl" "undo ipsec profile" "tn-no-guard"
+    "I" "rl" "undo ipsec profile WORD" "tn-no-guard"
+    "S" "rl" "ike proposal <1-99>" "vp-ike"
+    "S" "rl" "undo ike proposal <1-99>" "vp-no-ike"
+    "S" "rl" "ike peer WORD" "vp-peer"
+    "S" "rl" "undo ike peer WORD" "vp-no-peer"
+    "S" "rl" "ipsec proposal WORD" "vp-set"
+    "S" "rl" "undo ipsec proposal WORD" "vp-no-set"
+    "S" "rl" "ipsec profile WORD" "vp-profile"
+    "S" "rl" "undo ipsec profile WORD" "vp-no-profile"
+    "K" "rl" "encryption-algorithm WORD" "vk-enc"
+    "K" "rl" "authentication-algorithm WORD" "vk-hash"
+    "K" "rl" "authentication-method pre-share" "nothing"
+    "K" "rl" "integrity-algorithm LINE" "nothing"
+    "K" "rl" "prf LINE" "nothing"
+    "K" "rl" "dh WORD" "vk-group"
+    "K" "rl" "sa duration <60-604800>" "nothing"
+    "T" "rl" "transform esp" "nothing"
+    "T" "rl" "encapsulation-mode transport" "vt-transport"
+    "T" "rl" "encapsulation-mode tunnel" "vt-tunnel"
+    "T" "rl" "undo encapsulation-mode" "vt-tunnel"
+    "T" "rl" "esp encryption-algorithm WORD" "vt-enc"
+    "T" "rl" "esp authentication-algorithm WORD" "vt-hash"
+    "Z" "rl" "version <1-2>" "vz-version"
+    "Z" "rl" "undo version <1-2>" "vz-no-version"
+    "Z" "rl" "pre-shared-key cipher WORD" "vz-key"
+    "Z" "rl" "pre-shared-key simple WORD" "vz-key"
+    "Z" "rl" "undo pre-shared-key" "vz-no-key"
+    "Z" "rl" "ike-proposal <1-99>" "vz-ike"
+    "Z" "rl" "undo ike-proposal" "vz-no-ike"
+    "Z" "rl" "remote-address A.B.C.D" "vz-to"
+    "Z" "rl" "undo remote-address" "vz-no-to"
+    "Y" "rl" "ike-peer WORD" "vy-peer"
+    "Y" "rl" "undo ike-peer" "vy-no-peer"
+    "Y" "rl" "proposal WORD" "vy-set"
+    "Y" "rl" "undo proposal" "vy-no-set"
+    "Y" "rl" "pfs WORD" "vy-pfs"
+    "Y" "rl" "undo pfs" "vy-no-pfs"
+    "USIVRALDBXKTYZW" "rl" "display ike sa" "vs-ike"
+    "USIVRALDBXKTYZW" "rl" "display ipsec sa" "vs-esp"
 
     "R" "rl" "area <0-4294967295>" "p-area"
     "R" "rl" "area A.B.C.D" "p-area"
@@ -272,7 +321,7 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "I" "" "traffic-filter outbound acl name WORD" "acl-out"
     "I" "" "undo traffic-filter inbound" "acl-no-in"
     "I" "" "undo traffic-filter outbound" "acl-no-out"
-    "USIVRALDBX" "" "display acl all" "acl-show"
+    "USIVRALDBXKTYZW" "" "display acl all" "acl-show"
     "S" "" "dhcp enable" "sv-on"
     "S" "" "undo dhcp enable" "sv-off"
     "S" "" "ip pool WORD" "sv-pool"
@@ -306,8 +355,8 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "I" "" "mode lacp-static" "lg-lacp"
     "I" "" "mode manual load-balance" "lg-static"
     "I" "" "undo mode" "lg-static"
-    "USIVRALDBX" "" "display eth-trunk" "ld-show"
-    "USIVRALDBX" "" "display eth-trunk <1-128>" "ld-show"
+    "USIVRALDBXKTYZW" "" "display eth-trunk" "ld-show"
+    "USIVRALDBXKTYZW" "" "display eth-trunk <1-128>" "ld-show"
     "I" "rl" "nat server global A.B.C.D inside A.B.C.D" "dr-1"
     "I" "rl" "undo nat server global A.B.C.D inside A.B.C.D" "dr-no-1"
     "I" "rl" "nat server protocol tcp global A.B.C.D <1-65535> inside A.B.C.D <1-65535>" "dr-t"
@@ -318,16 +367,16 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "I" "rl" "undo nat server protocol tcp global current-interface <1-65535> inside A.B.C.D <1-65535>" "dr-no-ti"
     "I" "rl" "undo nat server protocol udp global A.B.C.D <1-65535> inside A.B.C.D <1-65535>" "dr-no-u"
     "I" "rl" "undo nat server protocol udp global current-interface <1-65535> inside A.B.C.D <1-65535>" "dr-no-ui"
-    "USIVRALDBX" "rl" "display nat server" "dr-show"
+    "USIVRALDBXKTYZW" "rl" "display nat server" "dr-show"
     "I" "rl" "nat outbound <2000-3999>" "sv-out"
     "I" "rl" "undo nat outbound <2000-3999>" "sv-no-out"
-    "USIVRALDBX" "" "display ip pool" "sv-show-pool"
-    "USIVRALDBX" "" "display ip pool name WORD used" "sv-show-lease"
-    "USIVRALDBX" "rl" "display nat session all" "sv-show-nat"
+    "USIVRALDBXKTYZW" "" "display ip pool" "sv-show-pool"
+    "USIVRALDBXKTYZW" "" "display ip pool name WORD used" "sv-show-lease"
+    "USIVRALDBXKTYZW" "rl" "display nat session all" "sv-show-nat"
     "U" "" "reset ip pool" "sv-clear-lease"
     "U" "rl" "reset nat session all" "sv-clear-nat"
-    "USIVRALDBX" "" "display acl <2000-3999>" "acl-show"
-    "USIVRALDBX" "" "display acl name WORD" "acl-show"
+    "USIVRALDBXKTYZW" "" "display acl <2000-3999>" "acl-show"
+    "USIVRALDBXKTYZW" "" "display acl name WORD" "acl-show"
     "A" "rl" "network A.B.C.D A.B.C.D" "p-net"
     "A" "rl" "undo network A.B.C.D A.B.C.D" "p-no-net"
 
@@ -443,6 +492,7 @@ fn letter(at: &At) -> char {
         At::Bgp(_) => 'B',
         At::Ospf6(_) => 'X',
         At::Gate(..) => 'I',
+        At::Vpn(c, _) => *c,
         At::Area(..) => 'A',
         At::Acl(_) => 'L',
         At::Pool(_) | At::Map(_) => 'D',
@@ -452,6 +502,37 @@ fn letter(at: &At) -> char {
 /// What HPE Comware says differently, and what it does not have.
 static COMWARE: &[Cmd] = crate::commands! {
     "I" "" "ipv6 address auto" "v6i-auto"
+    "SIVRALDBXKTYZW" "rl" "interface IFACE mode gre" "tm-gre"
+    "SIVRALDBXKTYZW" "rl" "interface IFACE mode ipsec" "tm-ipsec"
+    "I" "rl" "tunnel protection ipsec profile WORD" "tn-guard"
+    "I" "rl" "undo tunnel protection ipsec profile" "tn-no-guard"
+    "S" "rl" "ike proposal <1-65535>" "vp-ike"
+    "S" "rl" "undo ike proposal <1-65535>" "vp-no-ike"
+    "S" "rl" "ike keychain WORD" "vp-chain"
+    "S" "rl" "undo ike keychain WORD" "vp-no-chain"
+    "S" "rl" "ike profile WORD" "vp-peer"
+    "S" "rl" "undo ike profile WORD" "vp-no-peer"
+    "S" "rl" "ipsec transform-set WORD" "vp-set"
+    "S" "rl" "undo ipsec transform-set WORD" "vp-no-set"
+    "S" "rl" "ipsec profile WORD isakmp" "vp-profile"
+    "S" "rl" "ipsec profile WORD" "vp-profile"
+    "S" "rl" "undo ipsec profile WORD" "vp-no-profile"
+    "W" "rl" "pre-shared-key address A.B.C.D A.B.C.D key simple WORD" "vw-key"
+    "W" "rl" "pre-shared-key address A.B.C.D A.B.C.D key cipher WORD" "vw-key"
+    "W" "rl" "pre-shared-key address A.B.C.D key simple WORD" "vw-key"
+    "W" "rl" "undo pre-shared-key address A.B.C.D" "vw-no-key"
+    "Z" "rl" "keychain WORD" "vz-chain"
+    "Z" "rl" "undo keychain" "vz-no-chain"
+    "Z" "rl" "undo keychain WORD" "vz-no-chain"
+    "Z" "rl" "proposal <1-65535>" "vz-ike"
+    "Z" "rl" "undo proposal" "vz-no-ike"
+    "Z" "rl" "match remote identity address A.B.C.D" "vz-to"
+    "Z" "rl" "match remote identity address A.B.C.D A.B.C.D" "vz-to"
+    "Z" "rl" "undo match remote identity address A.B.C.D" "vz-no-to"
+    "Y" "rl" "transform-set WORD" "vy-set"
+    "Y" "rl" "undo transform-set" "vy-no-set"
+    "Y" "rl" "ike-profile WORD" "vy-peer"
+    "Y" "rl" "undo ike-profile" "vy-no-peer"
     "I" "" "undo ipv6 address auto" "v6i-no-auto"
     "S" "" "acl advanced <3000-3999>" "acl-num"
     "S" "" "acl basic <2000-2999>" "acl-num"
@@ -465,8 +546,8 @@ static COMWARE: &[Cmd] = crate::commands! {
     "I" "" "undo port link-aggregation group" "lg-no"
     "I" "" "link-aggregation mode dynamic" "lg-lacp"
     "I" "" "undo link-aggregation mode" "lg-static"
-    "USIVRALDBX" "" "display link-aggregation summary" "ld-show"
-    "USIVRALDBX" "" "display link-aggregation verbose" "ld-show"
+    "USIVRALDBXKTYZW" "" "display link-aggregation summary" "ld-show"
+    "USIVRALDBXKTYZW" "" "display link-aggregation verbose" "ld-show"
     "I" "" "packet-filter <2000-3999> inbound" "acl-in"
     "I" "" "packet-filter <2000-3999> outbound" "acl-out"
     "I" "" "packet-filter name WORD inbound" "acl-in"
@@ -492,15 +573,15 @@ static COMWARE: &[Cmd] = crate::commands! {
     "I" "" "undo dhcp relay server-address A.B.C.D" "sv-no-relay"
     "I" "rl" "nat outbound name WORD" "sv-out"
     "I" "rl" "undo nat outbound name WORD" "sv-no-out"
-    "USIVRALDBX" "" "display dhcp server ip-in-use" "sv-show-lease"
-    "USIVRALDBX" "" "display dhcp server pool" "sv-show-pool"
-    "USIVRALDBX" "rl" "display nat session" "sv-show-nat"
+    "USIVRALDBXKTYZW" "" "display dhcp server ip-in-use" "sv-show-lease"
+    "USIVRALDBXKTYZW" "" "display dhcp server pool" "sv-show-pool"
+    "USIVRALDBXKTYZW" "rl" "display nat session" "sv-show-nat"
     "U" "" "reset dhcp server ip-in-use" "sv-clear-lease"
     "U" "rl" "reset nat session" "sv-clear-nat"
-    "USIVRALDBX" "" "display ip routing-table statistics" "later"
-    "USIVRALDBX" "sl" "display vlan brief" "d-vlan-brief"
-    "USIVRALDBX" "sl" "display vlan all" "d-vlan"
-    "USIVRALDBX" "sl" "display port trunk" "d-port"
+    "USIVRALDBXKTYZW" "" "display ip routing-table statistics" "later"
+    "USIVRALDBXKTYZW" "sl" "display vlan brief" "d-vlan-brief"
+    "USIVRALDBXKTYZW" "sl" "display vlan all" "d-vlan"
+    "USIVRALDBXKTYZW" "sl" "display port trunk" "d-port"
     "SV" "sl" "vlan <1-4094> to <1-4094>" "vlan-to"
     "S" "sl" "undo vlan <1-4094> to <1-4094>" "no-vlan-to"
     "S" "sl" "stp global enable" "p-stp-on"
@@ -524,6 +605,7 @@ static COMWARE: &[Cmd] = crate::commands! {
     "I" "rl" "undo ospf <1-65535> area A.B.C.D" "p-if-no-area"
 };
 static NOT_COMWARE: &[&str] = &[
+    "tunnel-protocol", "ike proposal", "ike peer", "ipsec proposal", "ipsec profile", "transform esp", "integrity-algorithm", "prf", "version <", "pre-shared-key cipher", "pre-shared-key simple", "ike-proposal", "remote-address", "ike-peer", "proposal WORD", "undo proposal",
     "ipv4-family", "vrrp vrid <1-255> preempt-mode disable",
     "eth-trunk", "trunkport", "mode ", "display eth-trunk", "undo mode",
     "vlan batch", "stp enable", "stp disable", "negotiation", "dot1q termination", "arp broadcast", "portswitch", "port link-type access ", "port default", "port trunk allow-pass",
@@ -563,6 +645,15 @@ pub fn prompt(d: &Device, s: &Session) -> String {
         At::Bgp(_) => format!("[{h}-bgp]"),
         At::Ospf6(n) => format!("[{h}-ospfv3-{n}]"),
         At::Gate(..) => format!("[{h}]"),
+        At::Vpn(c, n) => match (c, d.vendor) {
+            ('K', _) => format!("[{h}-ike-proposal-{n}]"),
+            ('T', Vendor::Huawei) => format!("[{h}-ipsec-proposal-{n}]"),
+            ('T', _) => format!("[{h}-ipsec-transform-set-{n}]"),
+            ('Y', _) => format!("[{h}-ipsec-profile-{n}]"),
+            ('Z', Vendor::Huawei) => format!("[{h}-ike-peer-{n}]"),
+            ('Z', _) => format!("[{h}-ike-profile-{n}]"),
+            _ => format!("[{h}-ike-keychain-{n}]"),
+        },
         At::Area(p, a) => format!("[{h}-ospf-{p}-area-{}]", crate::proto::area_text(*a)),
         At::Acl(n) => format!("[{h}-acl-{}{}-{n}]", if d.vendor == Vendor::Comware { "ipv4-" } else { "" }, if d.acls.get(n).is_some_and(|a| a.basic) { "basic" } else { "adv" }),
         At::Pool(n) | At::Map(n) => format!("[{h}-{}-{n}]", if d.vendor == Vendor::Comware { "dhcp-pool" } else { "ip-pool" }),
@@ -618,7 +709,8 @@ fn ms(us: u64) -> u64 {
 pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
     let hp = d.vendor == Vendor::Comware;
     let f = &d.ifaces[i];
-    let mut t = vec![format!("interface {}", f.name)];
+    let mode = f.tunnel.as_ref().filter(|_| hp).map(|t| if t.gre == Some(false) { " mode ipsec" } else { " mode gre" }).unwrap_or("");
+    let mut t = vec![format!("interface {}{mode}", f.name)];
     let mut p = |s: String| t.push(format!(" {s}"));
     if !f.desc.is_empty() {
         p(format!("description {}", f.desc));
@@ -697,6 +789,7 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
         p(format!("ip address {} {}{}", n.ip, n.mask(), if k > 0 { " sub" } else { "" }));
     }
     crate::six::iface_config(d, i).into_iter().for_each(&mut p);
+    crate::tunnel::iface_config(d, i).into_iter().for_each(&mut p);
     crate::gate::config(d, i).into_iter().for_each(&mut p);
     crate::acl::vrp_iface(d, i).into_iter().for_each(&mut p);
     crate::services::iface_config(d, i).into_iter().for_each(&mut p);
@@ -742,6 +835,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
     t.extend(crate::acl::vrp_config(d));
     t.extend(crate::services::pools_config(d));
     t.extend(crate::six::config(d));
+    t.extend(crate::tunnel::config(d));
     for i in d.ordered() {
         let lines = iface_config(d, i);
         let plain = matches!(d.ifaces[i].kind, PortKind::Physical | PortKind::Svi(1)) && lines.len() == 2;
@@ -833,14 +927,14 @@ impl Lab {
         let table = |view| Table { cmds: available(dev.kind, view, dev.vendor), iface: &name, types: dev.iface_types() };
         let view = letter(&s.at);
         let mut m = table(view).find(line);
-        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Area(..) | At::Acl(_) | At::Pool(_)) {
+        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Vpn(..) | At::Area(..) | At::Acl(_) | At::Pool(_)) {
             let up = table('R').find(line);
             if let (At::Area(p, _), Match::Ok(..)) = (&s.at, &up) {
                 s.at = At::Router(*p);
                 m = up;
             }
         }
-        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Area(..) | At::Acl(_) | At::Pool(_)) {
+        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Vpn(..) | At::Area(..) | At::Acl(_) | At::Pool(_)) {
             let system = table('S').find(line);
             if matches!(system, Match::Ok(..)) {
                 s.at = At::Config;
@@ -916,7 +1010,7 @@ impl Lab {
         let dev = &self.devices[d];
         let name = |x: &str| dev.iface_name(x);
         let go = |view| Table { cmds: available(dev.kind, view, dev.vendor), iface: &name, types: dev.iface_types() }.complete(line);
-        go(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Area(..) | At::Acl(_) | At::Pool(_)).then(|| go('S')).flatten())
+        go(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Vpn(..) | At::Area(..) | At::Acl(_) | At::Pool(_)).then(|| go('S')).flatten())
     }
 
     fn vrp_run(&mut self, d: usize, s: &mut Session, id: &str, a: &[String]) -> Reply {
@@ -996,6 +1090,8 @@ impl Lab {
             "s6-clear" => self.devices[d].near6.clear(),
             _ if id.starts_with("s6-") => return self.six_show(d, id, a),
             _ if id.starts_with("v6") => return self.six_run(d, s, id, a),
+            _ if id.starts_with("vs-") => return self.vpn_show(d, id),
+            _ if ["tn-", "tm-", "vp-", "vk-", "vt-", "vy-", "vz-", "vw-"].iter().any(|x| id.starts_with(x)) => return self.vpn_run(d, s, id, a),
             _ if id.starts_with("vr-") => return self.gate_run(d, s, id, a),
             _ if id.starts_with("dv-") => return self.gate_show(d, id),
             _ if id.starts_with("sv-") => return self.service_run(d, s, id, a),
@@ -1465,7 +1561,9 @@ impl Lab {
                             None => "Internet protocol processing : disabled".into(),
                         });
                     }
-                    if f.kind != PortKind::Loopback {
+                    if f.tunnel.is_some() {
+                        t.extend(self.tunnel_lines(d, i).into_iter().map(|l| l.trim_start().to_string()));
+                    } else if f.kind != PortKind::Loopback {
                         t.push(format!("IP Sending Frames' Format is PKTFMT_ETHNT_2, Hardware address is {}", dashed(f.mac)));
                     }
                     if f.kind == PortKind::Physical {
@@ -1825,6 +1923,54 @@ static HELP: &[(&str, &str)] = &[
     ("<3000-3999>", "Number of an advanced list"),
     ("<2000-2999>", "Number of a basic list"),
     ("<0-4294967294>", "Number of the rule, the lowest is asked first"),
+    ("ike", "Internet Key Exchange: both ends agree on a key"),
+    ("ipsec", "Encrypt packets"),
+    ("sa", "Agreements that are in use"),
+    ("tunnel", "Packets inside other packets"),
+    ("tunnel-protocol", "What this tunnel speaks"),
+    ("gre", "Wrap packets, without encryption"),
+    ("tunnel-protocol ipsec", "Encrypt packets"),
+    ("source", "Where the tunnel begins: an address or interface of this device"),
+    ("destination", "Address of the other end"),
+    ("profile", "Everything that belongs to one kind of encryption"),
+    ("proposal", "What this device proposes to the other end"),
+    ("peer", "The other end"),
+    ("keychain", "Keys, each for one address"),
+    ("transform-set", "How packets are protected"),
+    ("isakmp", "The key is agreed on with IKE"),
+    ("encryption-algorithm", "The cipher"),
+    ("authentication-algorithm", "The checksum that nobody can forge"),
+    ("authentication-method", "How the two ends know each other"),
+    ("pre-share", "Both know the same key"),
+    ("integrity-algorithm", "The checksum of IKE version 2"),
+    ("prf", "How keys are made in IKE version 2"),
+    ("dh", "The group for the exchange of keys: group14 or higher"),
+    ("sa duration", "How long an agreement holds"),
+    ("duration", "How long an agreement holds"),
+    ("<60-604800>", "Seconds"),
+    ("transform", "The protocol that protects"),
+    ("esp", "Encrypt and check"),
+    ("encapsulation-mode", "What of a packet is protected"),
+    ("transport", "The packet of the tunnel keeps its head"),
+    ("encapsulation-mode tunnel", "The whole packet gets a new head"),
+    ("version", "Version of IKE"),
+    ("<1-2>", "1 or 2"),
+    ("pre-shared-key", "The key that both know"),
+    ("cipher", "The key is kept encrypted"),
+    ("simple", "The key is typed as it is"),
+    ("key", "The key itself"),
+    ("ike-proposal", "The proposal for the agreement"),
+    ("remote-address", "Address of the other end"),
+    ("ike-peer", "The other end"),
+    ("ike-profile", "The other end and its key"),
+    ("pfs", "New keys come from a new exchange: dh-group14"),
+    ("match", "Whom this is for"),
+    ("remote", "The other end"),
+    ("identity", "How it names itself"),
+    ("address", "An address"),
+    ("protection", "Encrypt this tunnel"),
+    ("interface mode", "What the tunnel speaks"),
+    ("<1-99>", "Number of the proposal, the lowest is asked first"),
 ];
 
 fn help_text(line: &str, word: &str) -> &'static str {
@@ -1862,6 +2008,8 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
     let key = |l: &str| -> String {
         match l.split(' ').next().unwrap_or("") {
             "ospf" | "bgp" => words(l, 2),
+            "ipsec" if l.ends_with(" isakmp") => words(l, 3),
+            "interface" if l.contains(" mode ") => words(l, 2),
             "acl" if l.contains(" name ") => l.split(" name ").nth(1).map(|n| format!("acl name {}", words(n, 1))).unwrap_or_default(),
             "acl" => format!("acl {}", l.rsplit(' ').next().unwrap_or("")),
             "sysname" | "header" => words(l, 1),
@@ -1882,7 +2030,10 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
         if l.starts_with("network ") && !l.contains(" mask ") {
             return l.into();
         }
-        for s in ["mode", "eth-trunk", "port link-aggregation group", "link-aggregation mode", "gateway-list", "network", "dns-list", "description", "name", "speed", "duplex", "port link-type", "port default vlan", "port access vlan", "port trunk pvid vlan", "port hybrid pvid vlan", "stp cost", "stp port priority", "stp edged-port", "ospf cost", "ospf dr-priority", "traffic-filter inbound", "traffic-filter outbound", "default-route-advertise", "import-route static", "import-route direct"] {
+        if l.starts_with("pre-shared-key address ") || l.starts_with("match remote ") {
+            return words(l, if l.starts_with("p") { 3 } else { 5 });
+        }
+        for s in ["tunnel-protocol", "source", "destination", "tunnel protection ipsec profile", "ipsec profile", "encapsulation-mode", "pre-shared-key", "ike-proposal", "remote-address", "ike-peer", "proposal", "pfs", "transform-set", "ike-profile", "keychain", "encryption-algorithm", "authentication-algorithm", "dh", "esp encryption-algorithm", "esp authentication-algorithm", "mode", "eth-trunk", "port link-aggregation group", "link-aggregation mode", "gateway-list", "network", "dns-list", "description", "name", "speed", "duplex", "port link-type", "port default vlan", "port access vlan", "port trunk pvid vlan", "port hybrid pvid vlan", "stp cost", "stp port priority", "stp edged-port", "ospf cost", "ospf dr-priority", "traffic-filter inbound", "traffic-filter outbound", "default-route-advertise", "import-route static", "import-route direct"] {
             if l == s || l.starts_with(&format!("{s} ")) {
                 return s.into();
             }
@@ -1906,13 +2057,14 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
     let (old, mut new) = (split(old), split(new));
     // A port without settings is not mentioned, and still there.
     for (h, _) in &old {
-        let real = h.strip_prefix("interface ").is_some_and(|n| !n.contains('.') && !["vlan", "loop", "null", "eth-trunk", "bridge-aggregation", "route-aggregation"].iter().any(|w| n.to_lowercase().starts_with(w)));
+        let real = h.strip_prefix("interface ").is_some_and(|n| !n.contains('.') && !["vlan", "loop", "null", "tunnel", "eth-trunk", "bridge-aggregation", "route-aggregation"].iter().any(|w| n.to_lowercase().starts_with(w)));
         if real && !new.iter().any(|n| n.0 == *h) {
             new.push((h.clone(), vec![]));
         }
     }
     let (mut away, mut out): (Vec<String>, Vec<String>) = Default::default();
     let mut late: Vec<String> = vec![];
+    let mut parts: Vec<String> = vec![];
     let (was, will) = (numbers(&old, "vlan batch "), numbers(&new, "vlan batch "));
     if only(&will, &was) != Vlans::none() {
         out.push(format!("vlan batch {}", vlan_text(&only(&will, &was))));
@@ -1943,6 +2095,11 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
                 late.push(undo(&k));
                 continue;
             }
+            // From the profile back to what it is made of, once no tunnel uses it any more.
+            "ipsec" | "ike" => {
+                parts.insert(0, format!("undo {k}"));
+                continue;
+            }
             "sysname" => "undo sysname".into(),
             "header" => "undo header shell".into(),
             "bgp" => "undo bgp".into(),
@@ -1961,6 +2118,7 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
         };
         away.push(l);
     }
+    late.extend(parts);
     // Subinterfaces and virtual interfaces go before the rest.
     away.sort_by_key(|l| !l.starts_with("undo interface"));
     for (h, own) in new.iter().filter(|n| !n.0.starts_with("vlan batch ")) {

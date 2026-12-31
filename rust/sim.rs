@@ -218,6 +218,9 @@ impl Lab {
     }
 
     fn send_via(&mut self, d: usize, i: usize, next: Ip, p: Packet) {
+        if self.devices[d].ifaces[i].tunnel.is_some() {
+            return self.wrap(d, i, p);
+        }
         let all = self.devices[d].ifaces[i].ips.iter().any(|n| n.len < 31 && n.broadcast() == next);
         if all || next == Ip::BROADCAST {
             return self.l2_out(d, i, Mac::BROADCAST, Payload::Ip(p));
@@ -257,7 +260,8 @@ impl Lab {
                 self.emit(d, parent, frame)
             }
             PortKind::Svi(v) => self.switch(d, None, v, frame),
-            PortKind::Loopback => {}
+            // Only packets go through a tunnel, see `wrap`.
+            PortKind::Loopback | PortKind::Tunnel(_) => {}
         }
     }
 
@@ -391,24 +395,26 @@ impl Lab {
                 }
             }
             Payload::Arp(a) => self.arp_in(d, i, a),
-            Payload::Ip(mut p) => {
-                if !self.passes(d, i, true, &p) {
-                    return;
-                }
-                self.unhide(d, i, &mut p);
-                self.open_door(d, i, &mut p);
-                let f = &self.devices[d].ifaces[i];
-                let all = p.dst == Ip::BROADCAST || f.ips.iter().any(|n| n.len < 31 && n.broadcast() == p.dst);
-                if all || self.owns(d, p.dst).is_some() {
-                    self.log(d, Some(i), "deliver", format!("{} for this device: {}", p.dst, p.info()), None);
-                    return self.deliver(d, i, p);
-                }
-                if !self.devices[d].routes_packets() {
-                    return self.log(d, Some(i), "drop", format!("{} is not an address of this device, and it does not route", p.dst), None);
-                }
-                self.route(d, i, p)
-            }
+            Payload::Ip(p) => self.ip_in(d, i, p),
         }
+    }
+
+    pub(crate) fn ip_in(&mut self, d: usize, i: usize, mut p: Packet) {
+        if !self.passes(d, i, true, &p) {
+            return;
+        }
+        self.unhide(d, i, &mut p);
+        self.open_door(d, i, &mut p);
+        let f = &self.devices[d].ifaces[i];
+        let all = p.dst == Ip::BROADCAST || f.ips.iter().any(|n| n.len < 31 && n.broadcast() == p.dst);
+        if all || self.owns(d, p.dst).is_some() {
+            self.log(d, Some(i), "deliver", format!("{} for this device: {}", p.dst, p.info()), None);
+            return self.deliver(d, i, p);
+        }
+        if !self.devices[d].routes_packets() {
+            return self.log(d, Some(i), "drop", format!("{} is not an address of this device, and it does not route", p.dst), None);
+        }
+        self.route(d, i, p)
     }
 
     fn arp_in(&mut self, d: usize, i: usize, a: Arp) {
@@ -497,8 +503,11 @@ impl Lab {
         if let L4::Dhcp(m) = p.l4.clone() {
             return self.dhcp_in(d, i, p, *m);
         }
+        if let L4::Wrap(w) = p.l4 {
+            return self.unwrap(d, p.src, p.dst, *w);
+        }
         let answer = match p.l4 {
-            L4::Dhcp(_) => return,
+            L4::Dhcp(_) | L4::Wrap(_) => return,
             L4::App(ref a) => {
                 self.sim.heard = Some((d, p.src, p.dst, a.dport));
                 return;

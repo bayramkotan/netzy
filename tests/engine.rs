@@ -272,7 +272,7 @@ fn ios_commands(vendor: &str) {
             let line = line.join(" ");
             let into: &[&str] = match c["mode"].as_str().unwrap() {
                 "user" => &["exit"], "privileged" => &["enable"], "config" => &["enable", "conf t"],
-                "interface" => &["enable", "conf t", &into_port], "router" => &["enable", "conf t", "ip routing", "router ospf 1"], "bgp" => &["enable", "conf t", "ip routing", "router bgp 1"], "ospfv3" => &["enable", "conf t", "ipv6 unicast-routing", if vendor == "aruba" { "router ospfv3 1" } else { "ipv6 router ospf 1" }], "access list" if vendor == "aruba" => &["conf t", "access-list ip T"], "access list" if vendor == "arista" => &["enable", "conf t", "ip access-list T"], "access list" => &["enable", "conf t", "ip access-list extended T"], "route map" => &["enable", "conf t", "route-map M permit 10"], "dhcp pool" if vendor == "arista" => &["enable", "conf t", "dhcp server", "subnet 10.1.0.0/16"], "dhcp pool" if vendor == "aruba" => &["conf t", "dhcp-server vrf default", "pool P"], "dhcp pool" => &["enable", "conf t", "ip dhcp pool P"], _ => &["enable", "conf t", "vlan 9"],
+                "interface" => &["enable", "conf t", &into_port], "router" => &["enable", "conf t", "ip routing", "router ospf 1"], "bgp" => &["enable", "conf t", "ip routing", "router bgp 1"], "ospfv3" => &["enable", "conf t", "ipv6 unicast-routing", if vendor == "aruba" { "router ospfv3 1" } else { "ipv6 router ospf 1" }], "access list" if vendor == "aruba" => &["conf t", "access-list ip T"], "access list" if vendor == "arista" => &["enable", "conf t", "ip access-list T"], "access list" => &["enable", "conf t", "ip access-list extended T"], "route map" => &["enable", "conf t", "route-map M permit 10"], "ike proposal" => &["enable", "conf t", "crypto isakmp policy 10"], "ipsec transform" => &["enable", "conf t", "crypto ipsec transform-set T esp-aes"], "ipsec profile" => &["enable", "conf t", "crypto ipsec profile P"], "dhcp pool" if vendor == "arista" => &["enable", "conf t", "dhcp server", "subnet 10.1.0.0/16"], "dhcp pool" if vendor == "aruba" => &["conf t", "dhcp-server vrf default", "pool P"], "dhcp pool" => &["enable", "conf t", "ip dhcp pool P"], _ => &["enable", "conf t", "vlan 9"],
             };
             let id = format!("s{line}{}", c["mode"]);
             for l in into {
@@ -304,7 +304,7 @@ fn ios_commands(vendor: &str) {
 fn wrong_requests_are_answered() {
     let mut e = Engine::default();
     for q in [json!(null), json!({"op": "fly"}), json!({"op": "add", "kind": "toaster", "name": "T"}), json!({"op": "add", "kind": "host", "name": "a b"}),
-        json!({"op": "exec", "device": "R1", "command": "x"}), json!({"op": "load", "lab": {"netzy": 11}}), json!({"op": "load", "lab": 5}), json!({"op": "new", "template": "x"})] {
+        json!({"op": "exec", "device": "R1", "command": "x"}), json!({"op": "load", "lab": {"netzy": 12}}), json!({"op": "load", "lab": 5}), json!({"op": "new", "template": "x"})] {
         assert_eq!(e.call(&q)["ok"], false, "{q}");
     }
     assert!(e.call_text("{").contains("not JSON"));
@@ -350,6 +350,8 @@ fn a_network_works_with_devices_of_another_vendor() {
         // Without spanning tree a ring ends as a storm, on the real device as well.
         for (d, to) in all.iter().filter(|x| !["loop", "bundle"].contains(&t.0) || x.1 != "nokia")
             // Shared gateways and BGP are simulated for four vendors; the others say what they leave out.
+            // The rules of ANKARA stand on `ip inspect`, which only Cisco has here, and the tunnel is encrypted.
+            .filter(|x| t.0 != "vpn" || x.0 != "ANKARA" && ["cisco", "comware", "mikrotik"].contains(&x.1.as_str()))
             .filter(|x| !["two-gateways", "bgp", "bundle"].contains(&t.0) || !["juniper", "nokia", "mikrotik", "aruba"].contains(&x.1.as_str())) {
             call(&mut e, json!({"op": "vendor", "device": d, "to": was[d]}));
             let old = call(&mut e, json!({"op": "config", "device": d}));
@@ -359,7 +361,8 @@ fn a_network_works_with_devices_of_another_vendor() {
             let back = was[d].clone();
             call(&mut e, json!({"op": "vendor", "device": d, "to": back}));
             let again = call(&mut e, json!({"op": "config", "device": d}));
-            if !old.as_str().unwrap().contains("dynamic") && !notes.contains("left out") {
+            // RouterOS has no names for what a VPN is made of.
+            if !old.as_str().unwrap().contains("dynamic") && (t.0 != "vpn" || to != "mikrotik") && !notes.contains("left out") {
                 // They say OSPF at each interface, Cisco and Huawei by network. Juniper and MikroTik have no tree per VLAN, SR Linux and Aruba (from the start) none at all.
                 let same = |x: &Value| x.as_str().unwrap().lines().filter(|l| !["juniper", "mikrotik", "nokia", "aruba"].contains(&to.as_str()) || l.trim() != "#" && !l.contains("spanning-tree") && !l.contains("area ") && !l.contains("  network ") && !l.starts_with("stp") && (to != "nokia" || !l.contains("trunk allow"))).map(String::from).collect::<Vec<_>>().join("\n");
                 assert_eq!(same(&again), same(&old), "{}: {d} was {to}", t.0);
@@ -400,7 +403,7 @@ fn vrp_commands(vendor: &str, kinds: [(&str, &str); 3]) {
             }).collect();
             let line = line.join(" ");
             let into: &[&str] = match mode {
-                "user" => &[], "system" => &["system-view"], "interface" => &["sys", if kind == "router" { &sub } else { &main }], "ospf" => &["sys", "ospf 1"], "ospf area" => &["sys", "ospf 1", "area 0"], "ospfv3" => if vendor == "huawei" { &["sys", "ipv6", "ospfv3 1"] } else { &["sys", "ospfv3 1"] }, "access list" => &["sys", "acl 3000"], "bgp" => &["sys", "bgp 1"], "address pool" => &["sys", if vendor == "comware" { "dhcp server ip-pool P" } else { "ip pool P" }], _ => &["sys", "vlan 9"],
+                "user" => &[], "system" => &["system-view"], "interface" => &["sys", if kind == "router" { &sub } else { &main }], "ospf" => &["sys", "ospf 1"], "ospf area" => &["sys", "ospf 1", "area 0"], "ospfv3" => if vendor == "huawei" { &["sys", "ipv6", "ospfv3 1"] } else { &["sys", "ospfv3 1"] }, "access list" => &["sys", "acl 3000"], "bgp" => &["sys", "bgp 1"], "ike proposal" => &["sys", "ike proposal 5"], "ipsec proposal" => &["sys", if vendor == "comware" { "ipsec transform-set T" } else { "ipsec proposal T" }], "ipsec profile" => &["sys", if vendor == "comware" { "ipsec profile P isakmp" } else { "ipsec profile P" }], "ike peer" => &["sys", if vendor == "comware" { "ike profile P" } else { "ike peer P" }], "ike keychain" => &["sys", "ike keychain K"], "address pool" => &["sys", if vendor == "comware" { "dhcp server ip-pool P" } else { "ip pool P" }], _ => &["sys", "vlan 9"],
             };
             let id = format!("s{line}{mode}");
             for l in into {

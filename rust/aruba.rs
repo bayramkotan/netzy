@@ -54,6 +54,7 @@ impl Lab {
                         });
                     }
                     t.extend(f.ips.iter().map(|n| format!(" IPv4 address {n}")));
+                    t.extend(self.tunnel_lines(d, i));
                     t.push(format!(" Rx\n   {} total packets\n Tx\n   {} total packets\n", f.count.rx, f.count.tx));
                 }
             }
@@ -185,7 +186,10 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
         if l.starts_with(|c: char| c.is_ascii_digit()) {
             return l.split(' ').next().unwrap_or(l).into();
         }
-        for s in ["ip ospf cost", "ip ospf priority", "spanning-tree cost", "spanning-tree port-priority", "spanning-tree priority", "spanning-tree port-type", "spanning-tree mode", "description", "router-id", "name", "banner motd", "hostname", "default-information originate"] {
+        if let Some((x, _)) = l.split_once(" mode gre") {
+            return x.into();
+        }
+        for s in ["source ip", "destination ip", "ip ospf cost", "ip ospf priority", "spanning-tree cost", "spanning-tree port-priority", "spanning-tree priority", "spanning-tree port-type", "spanning-tree mode", "description", "router-id", "name", "banner motd", "hostname", "default-information originate"] {
             if l == s || l.starts_with(&format!("{s} ")) {
                 return s.into();
             }

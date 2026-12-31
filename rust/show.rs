@@ -33,6 +33,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
     t.extend(crate::services::pools_config(d));
     t.extend(crate::proto_cli::ios_stp_config(d, compact));
     t.extend(crate::six::config(d));
+    t.extend(crate::tunnel::config(d));
     let blank = {
         let mut x = d.clone();
         x.factory();
@@ -153,6 +154,7 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
         }
     }
     crate::six::iface_config(d, i).into_iter().for_each(&mut p);
+    crate::tunnel::iface_config(d, i).into_iter().for_each(&mut p);
     crate::gate::config(d, i).into_iter().for_each(&mut p);
     crate::acl::ios_iface(d, i).into_iter().for_each(&mut p);
     crate::services::iface_config(d, i).into_iter().for_each(&mut p);
@@ -288,9 +290,10 @@ impl Lab {
                         PortKind::Svi(_) => "EtherSVI",
                         PortKind::Loopback => "Loopback",
                         PortKind::Lag(_) => "EtherChannel",
+                        PortKind::Tunnel(_) => "Tunnel",
                     };
-                    if f.kind == PortKind::Loopback {
-                        t.push("  Hardware is Loopback".into());
+                    if matches!(f.kind, PortKind::Loopback | PortKind::Tunnel(_)) {
+                        t.push(format!("  Hardware is {hw}"));
                     } else {
                         t.push(format!("  Hardware is {hw}, address is {} (bia {})", f.mac.dotted(), f.mac.dotted()));
                     }
@@ -300,13 +303,14 @@ impl Lab {
                     if let Some(n) = f.ips.first() {
                         t.push(format!("  Internet address is {n}"));
                     }
-                    let (bw, delay) = if f.kind == PortKind::Loopback { (8_000_000, 5000) } else { (1_000_000, 10) };
-                    t.push(format!("  MTU 1500 bytes, BW {bw} Kbit/sec, DLY {delay} usec,"));
+                    let (bw, delay) = if f.kind == PortKind::Loopback { (8_000_000, 5000) } else if f.tunnel.is_some() { (100, 50_000) } else { (1_000_000, 10) };
+                    t.push(format!("  MTU {} bytes, BW {bw} Kbit/sec, DLY {delay} usec,", if f.tunnel.is_some() { 17916 } else { 1500 }));
                     if let Some((v, _)) = f.tag {
                         t.push(format!("  Encapsulation 802.1Q Virtual LAN, Vlan ID  {v}."));
                     } else {
-                        t.push(format!("  Encapsulation {}", if f.kind == PortKind::Loopback { "LOOPBACK" } else { "ARPA" }));
+                        t.push(format!("  Encapsulation {}", if f.kind == PortKind::Loopback { "LOOPBACK" } else if f.tunnel.is_some() { "TUNNEL" } else { "ARPA" }));
                     }
+                    t.extend(self.tunnel_lines(d, i));
                     if f.kind == PortKind::Physical {
                         t.push(format!("  {}-duplex, {}", pad_mode(&f.duplex), if f.speed == "auto" { "Auto-speed".into() } else { format!("{}Mb/s", f.speed) }));
                         t.push(format!("     {} packets input, {} bytes", f.count.rx, f.count.rx_bytes));
@@ -577,6 +581,10 @@ static HELP: &[(&str, &str)] = &[
     ("neighbor", "A router this one talks BGP with"), ("remote-as", "The number of the AS it belongs to"), ("activate", "Tell it routes"), ("ebgp-multihop", "It may be several routers away"), ("update-source", "Speak from the address of this interface"),
     ("next-hop-self", "Tell it to send everything to this router"), ("weight", "Ways over this neighbour are preferred, the highest wins"), ("<0-65535>", "A number"), ("default-originate", "Give it a default route"), ("neighbor A.B.C.D shutdown", "Do not talk to it for now"),
     ("network A.B.C.D mask", "Mask of the network"), ("redistribute ospf", "Tell what OSPF knows"), ("summary", "Neighbours and how many networks they told"),
+    ("crypto", "Encryption"), ("isakmp", "Agree on a key with the other end (IKE)"), ("ipsec", "Encrypt packets"), ("sa", "Agreements that are in use"), ("policy", "What this device proposes for the agreement"), ("<1-10000>", "The lowest number is asked first"), ("key", "The key that both know"), ("crypto isakmp enable", "Agree on keys (always on here)"),
+    ("key WORD address", "Whom the key is for"), ("transform-set", "How packets are protected"), ("profile", "Everything that belongs to one kind of encryption"), ("encryption", "The cipher"), ("aes", "AES, with 128 bits unless said otherwise"), ("<128-256>", "Length of the key: 128, 192 or 256"), ("3des", "Triple DES, outdated"), ("des", "DES, broken long ago"), ("hash", "The checksum that nobody can forge: sha256"), ("authentication", "How the two ends know each other"), ("pre-share", "Both know the same key"),
+    ("group", "The group for the exchange of keys, 14 or higher"), ("<1-24>", "Number of the group"), ("lifetime", "How long the agreement holds"), ("<60-86400>", "Seconds"), ("mode", "What of a packet is protected, or what a tunnel speaks"), ("transport", "The packet of the tunnel keeps its head"), ("mode tunnel", "The whole packet gets a new head"), ("set", "What the profile uses"), ("pfs", "New keys come from a new exchange: group14"),
+    ("tunnel", "Packets inside other packets"), ("tunnel source", "Where the tunnel begins: an address or interface of this device"), ("source", "Where the tunnel begins"), ("destination", "Address of the other end"), ("tunnel mode", "What the tunnel speaks"), ("gre", "Wrap packets, without encryption"), ("ipv4", "IPv4"), ("protection", "Encrypt this tunnel"), ("ttl", "How far its packets may travel"), ("tunnel source interface", "Its address is the source"), ("interface mode", "What the tunnel speaks"),
     ("vrrp", "Several routers share one gateway address"), ("standby", "Several routers share one gateway address (HSRP)"), ("<0-255>", "A number"), ("vrrp <1-255> priority", "The highest priority becomes the gateway"), ("priority-level", "The highest priority becomes the gateway"),
     ("standby priority", "The highest priority becomes the gateway"), ("preempt", "Take the place back after a failure"), ("vrrp <1-255> ip", "The address the computers know"), ("standby ip", "The address the computers know"), ("ipv4", "The address the computers know"), ("standby version", "Version of the messages"), ("<1-2>", "1 or 2"), ("<1-254>", "The highest wins"),
     ("spanning-tree", "Spanning tree: no loops between switches"), ("mode pvst", "One tree per VLAN"), ("rapid-pvst", "One tree per VLAN, faster"),

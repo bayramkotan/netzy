@@ -185,6 +185,8 @@ pub enum PortKind {
     Loopback,
     /// Several cables as one.
     Lag(u16),
+    /// One end of a VPN.
+    Tunnel(u32),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -240,6 +242,7 @@ pub struct Iface {
     /// Shared gateway addresses (VRRP, HSRP) by group.
     pub gates: BTreeMap<u8, crate::gate::Group>,
     pub six: crate::six::Six,
+    pub tunnel: Option<crate::tunnel::Tunnel>,
     /// Names of the lists that packets are checked against, coming in and going out.
     pub inspect_in: Option<String>,
     pub inspect_out: Option<String>,
@@ -320,6 +323,7 @@ pub struct Device {
     pub stp: crate::proto::Stp,
     pub ospf: Option<crate::proto::Ospf>,
     pub bgp: Option<crate::bgp::Bgp>,
+    pub vpn: crate::tunnel::Vpn,
     pub acls: BTreeMap<String, crate::acl::Acl>,
     /// How many packets a rule decided about: list and number of the rule.
     pub hits: BTreeMap<(String, u32), u64>,
@@ -393,6 +397,7 @@ impl Device {
             stp: crate::proto::Stp::new(vendor),
             ospf: None,
             bgp: None,
+            vpn: Default::default(),
             acls: BTreeMap::new(),
             hits: BTreeMap::new(),
             dhcp_on: false,
@@ -452,6 +457,7 @@ impl Device {
         self.stp = crate::proto::Stp::new(self.vendor);
         self.ospf = None;
         self.bgp = None;
+        self.vpn = Default::default();
         self.acls.clear();
         self.inspect.clear();
         self.off.clear();
@@ -557,6 +563,7 @@ impl Device {
             ospf_passive: None,
             gates: BTreeMap::new(),
             six: Default::default(),
+            tunnel: None,
             count: Counters::default(),
             peer: None,
         }
@@ -593,6 +600,7 @@ impl Device {
         n.stp.off = Vlans::all();
         n.ospf = None;
         n.bgp = None;
+        n.vpn = Default::default();
         n
     }
 
@@ -659,6 +667,9 @@ impl Device {
         }
         if matches!(self.kind, Kind::Router | Kind::L3Switch) || self.vendor != Vendor::Cisco && self.kind == Kind::Switch {
             t.push(self.vendor.loopback().into());
+            if self.kind != Kind::Switch {
+                t.push(if self.vendor == Vendor::Aruba { "tunnel" } else { "Tunnel" }.into());
+            }
             t.push(self.vendor.null().trim_end_matches('0').into());
         }
         t
@@ -692,6 +703,10 @@ impl Device {
             "vlan" | "vlanif" | "vlan-interface" => number(num, 4094).filter(|n| *n > 0).map(|n| self.vendor.vlan_iface(n as u16)),
             "loopback" => number(num, if self.vendor.family() == Vendor::Cisco { i32::MAX as u32 } else { 1023 }).map(|n| format!("{t}{n}")),
             "port-channel" | "eth-trunk" | "bridge-aggregation" | "route-aggregation" => number(num, 128).filter(|n| *n > 0).map(|n| format!("{t}{n}")),
+            "tunnel" => {
+                let huawei = self.vendor == Vendor::Huawei;
+                number(if huawei { num.strip_prefix("0/0/").unwrap_or(num) } else { num }, if huawei { 511 } else { 65535 }).and_then(|n| self.vendor.tunnel_name(n))
+            }
             "null" => (num == "0").then(|| self.vendor.null().into()),
             _ => {
                 let (port, sub) = match num.split_once('.') {
@@ -715,7 +730,7 @@ impl Device {
 
     /// Short name as shown in tables: `Gi0/1`, `Vl10`, `Lo0`.
     pub fn short(name: &str) -> String {
-        for (l, s) in [("Port-channel", "Po"), ("Port-Channel", "Po"), ("Bridge-Aggregation", "BAGG"), ("Route-Aggregation", "RAGG"), ("GigabitEthernet", "Gi"), ("Dot11Radio", "Do"), ("ethernet-", "e"), ("Ten-GigabitEthernet", "XGE"), ("Ethernet", "Et"), ("Vlan-interface", "Vlan-int"), ("Vlanif", "Vlanif"), ("Vlan", "Vl"), ("Loopback", "Lo"), ("LoopBack", "Lo")] {
+        for (l, s) in [("Port-channel", "Po"), ("Port-Channel", "Po"), ("Bridge-Aggregation", "BAGG"), ("Route-Aggregation", "RAGG"), ("GigabitEthernet", "Gi"), ("Dot11Radio", "Do"), ("ethernet-", "e"), ("Ten-GigabitEthernet", "XGE"), ("Ethernet", "Et"), ("Vlan-interface", "Vlan-int"), ("Vlanif", "Vlanif"), ("Vlan", "Vl"), ("Loopback", "Lo"), ("LoopBack", "Lo"), ("Tunnel", "Tu")] {
             if let Some(r) = name.strip_prefix(l) {
                 return format!("{s}{r}");
             }
@@ -734,6 +749,8 @@ impl Device {
             PortKind::Svi(full.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(1))
         } else if full.to_lowercase().starts_with("loopback") {
             PortKind::Loopback
+        } else if let Some(n) = crate::tunnel::number(full) {
+            PortKind::Tunnel(n)
         } else {
             let parent = full.split('.').next().and_then(|p| self.iface(p)).unwrap_or(0);
             PortKind::Sub { parent }
@@ -741,6 +758,9 @@ impl Device {
         let mut f = self.blank(full.into(), kind);
         if let PortKind::Sub { parent } = kind {
             f.mac = self.ifaces[parent].mac;
+        }
+        if let PortKind::Tunnel(_) = kind {
+            f.tunnel = Some(crate::tunnel::Tunnel { gre: (self.vendor != Vendor::Huawei).then_some(true), ..Default::default() });
         }
         if let PortKind::Lag(n) = kind {
             f.mac = Mac(f.mac.0 + 0x80 + n as u64 % 0x80);
@@ -790,6 +810,7 @@ impl Device {
             PortKind::Sub { parent } => (0, 1 + parent as u64, tail(&self.ifaces[i].name)),
             PortKind::Loopback => (1, tail(&self.ifaces[i].name), 0),
             PortKind::Svi(n) => (2, n as u64, 0),
+            PortKind::Tunnel(n) => (3, n as u64, 0),
         });
         v
     }
@@ -836,6 +857,8 @@ pub struct Lab {
     /// Number of the last question for an address.
     pub(crate) dhcp_id: u32,
     pub(crate) memo: std::sync::Mutex<crate::proto::Memo>,
+    /// The tunnels that count as up while it is worked out which are, each with its other end.
+    pub(crate) fixed: Option<BTreeMap<(usize, usize), Option<(usize, usize)>>>,
 }
 
 pub const KEEP_EVENTS: usize = 20_000;
@@ -855,6 +878,7 @@ impl Lab {
             plan: serde_json::Value::Null,
             dhcp_id: 0,
             memo: Default::default(),
+            fixed: None,
         }
     }
 
@@ -1012,6 +1036,10 @@ impl Lab {
                 let p = &self.devices[pd];
                 p.on && !p.ifaces[pi].shutdown && self.bonded(d, i) && self.bonded(pd, pi)
             }),
+            PortKind::Tunnel(_) => match &self.fixed {
+                Some(f) => f.contains_key(&(d, i)),
+                None => self.tunnels().get(&(d, i)).is_some_and(|s| s.up),
+            },
             PortKind::Lag(n) => dev.lag_members(n).into_iter().any(|k| self.up(d, k)),
             PortKind::Sub { parent } => self.up(d, parent),
             PortKind::Svi(v) => {

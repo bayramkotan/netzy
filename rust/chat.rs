@@ -614,6 +614,14 @@ fn packet(p: &Packet) -> Vec<u8> {
                 (6, t)
             }
         },
+        L4::Wrap(w) => {
+            let inner = packet(&w.inner);
+            match w.esp {
+                None => (47, [vec![0, 0, 8, 0], inner].concat()),
+                // Nobody can read it: noise of the right length.
+                Some((id, n)) => (50, [id.to_be_bytes().to_vec(), n.to_be_bytes().to_vec(), crate::apps::noise(n, p.size as usize - 28)].concat()),
+            }
+        }
         L4::Dhcp(m) => {
             let up = matches!(m.say, crate::services::Say::Discover | crate::services::Say::Request);
             let (a, b) = if p.dst != Ip::BROADCAST { (67, 67) } else if up { (68, 67) } else { (67, 68) };

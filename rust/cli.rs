@@ -107,6 +107,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("run", "DEVICE[,DEVICE...]|all COMMAND...", "run commands on a device or on many; short: nz R1 \"show ip route\""),
     ("set", "DEVICE LINE...", "configure a device, in its own words or in Cisco's: all of the lines or none"),
     ("six", "[--check]", "IPv6 beside the IPv4 of this lab: addresses, routes and OSPFv3 for every device; --check only shows the commands"),
+    ("vpn", "[A B] [--key WORD] [--net NET/30] [--plain] [--check] [--remove]", "a VPN between two routers, over the network that connects them: GRE encrypted with IPsec, keys, addresses and routes at both ends; --plain without encryption; alone: the tunnels there are"),
     ("ping", "FROM TO [--count N] [--size N] [--six]", "TO is an address or a device; --six takes its IPv6 address"),
     ("traceroute", "FROM TO [--udp] [--six]", "the routers on the way; a computer asks with ICMP, with --udp like a router"),
     ("trace", "FROM TO [--six] [--cold] [--all] [--packets | --packet N]", "follow one packet through every device; --cold: before anybody has learned an address"),
@@ -171,6 +172,10 @@ struct Args {
     udp: bool,
     six: bool,
     via: Option<String>,
+    key: Option<String>,
+    net: Option<String>,
+    plain: bool,
+    remove: bool,
     packets: bool,
     packet: Option<u64>,
     old: bool,
@@ -180,7 +185,7 @@ struct Args {
 }
 
 fn parse(list: &[String]) -> Result<Args, String> {
-    let mut a = Args { words: vec![], json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None, baud: 9600, save: false, yes: false, set: vec![], branch: vec![], guests: false, two_lines: false, sturdy: false, at: None, area: None, color: None, id: None, speed: None, step: false, udp: false, six: false, via: None, packets: false, packet: None, old: false, draw: false, community: None, snmp: 161 };
+    let mut a = Args { words: vec![], key: None, net: None, plain: false, remove: false, json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None, baud: 9600, save: false, yes: false, set: vec![], branch: vec![], guests: false, two_lines: false, sturdy: false, at: None, area: None, color: None, id: None, speed: None, step: false, udp: false, six: false, via: None, packets: false, packet: None, old: false, draw: false, community: None, snmp: 161 };
     let mut i = 0;
     let mut plain = false;
     while i < list.len() {
@@ -212,6 +217,10 @@ fn parse(list: &[String]) -> Result<Args, String> {
             "--cold" => a.cold = true,
             "--force" => a.force = true,
             "--check" => a.check = true,
+            "--plain" => a.plain = true,
+            "--remove" => a.remove = true,
+            "--key" => a.key = Some(value()?),
+            "--net" => a.net = Some(value()?),
             "-y" | "--yes" => a.yes = true,
             "--save" => a.save = true,
             "--baud" => a.baud = num(k, value()?)?,
@@ -918,6 +927,57 @@ impl App<'_> {
                 return Ok(code);
             }
             ("set", [d, lines @ ..]) if !lines.is_empty() => return self.set(d, lines, a.json),
+            ("vpn", []) => {
+                result = self.call(json!({"op": "tunnels"}))?;
+                if !a.json {
+                    let l = result.as_array().cloned().unwrap_or_default();
+                    if l.is_empty() {
+                        self.say("there is no tunnel here; nz vpn R1 R2 builds one");
+                    }
+                    for x in &l {
+                        let w = |v: &Value| v.as_str().unwrap_or("").to_string();
+                        let other = if x["b"].is_null() { w(&x["to"]) } else { w(&x["b"]["device"]) };
+                        let good = x["works"] == true && x["problem"].is_null();
+                        let t = format!("{} - {other}  {}", w(&x["a"]["device"]), if good { "works" } else if x["works"] == true { "works, but" } else { "does not work" });
+                        let t = self.paint(if good { "32" } else { "33" }, &t);
+                        self.say(&t);
+                        let kind = match (x["gre"] == true, x["guarded"] == true) { (true, true) => "GRE, encrypted with IPsec", (true, false) => "GRE, not encrypted", _ => "IPsec" };
+                        self.say(&format!("  {kind}; {} {}{}", w(&x["a"]["interface"]), w(&x["a"]["address"]), if x["b"].is_null() { String::new() } else { format!(" - {} {}", w(&x["b"]["interface"]), w(&x["b"]["address"])) }));
+                        if let Some(k) = x["key"].as_str() {
+                            self.say(&format!("  key: {k}; packets: {}", w(&x["packets"])));
+                        }
+                        if let Some(p) = x["problem"].as_str() {
+                            self.say(&format!("  {p}"));
+                        }
+                    }
+                }
+            }
+            ("vpn", [x, y]) => {
+                result = self.call(json!({"op": "vpn", "a": x, "b": y, "key": a.key, "net": a.net, "plain": a.plain, "try": a.check, "remove": a.remove}))?;
+                if !a.json {
+                    for x in result["devices"].as_array().cloned().unwrap_or_default() {
+                        let t = self.paint("1", x["device"].as_str().unwrap_or(""));
+                        self.say(&t);
+                        for c in x["commands"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                            self.say(&format!("  {c}"));
+                        }
+                        for n in x["notes"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                            let t = self.paint("33", &format!("  {n}"));
+                            self.say(&t);
+                        }
+                    }
+                    for n in result["notes"].as_array().cloned().unwrap_or_default() {
+                        let about = n["about"].as_str().unwrap_or("");
+                        let t = match n["key"].as_str().unwrap_or("") {
+                            "twice" => format!("{about} is at both ends: nobody could say which one is meant, so no route leads there; give one of them other addresses"),
+                            "list" => format!("the access list {about} may stop the tunnel: let ESP and UDP 500 through, or GRE without encryption"),
+                            _ => "no networks were found behind the two: the tunnel stands, routes are up to you".to_string(),
+                        };
+                        let t = self.paint("33", &t);
+                        self.say(&t);
+                    }
+                }
+            }
             ("six", []) => {
                 result = self.call(json!({"op": "six", "try": a.check}))?;
                 if !a.json {

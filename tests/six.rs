@@ -220,7 +220,11 @@ fn ipv6_beside_ipv4_everywhere() {
             let again = ok(&mut e, json!({"op": "six"}));
             assert_eq!(again["devices"], json!([]), "{t} {v}");
             let saved = e.dump();
-            assert_eq!(Engine::load(&saved).unwrap().0.dump(), saved, "{t} {v}");
+            let read = Engine::load(&saved).unwrap().0.dump();
+            for (a, b) in saved["devices"].as_array().unwrap().iter().zip(read["devices"].as_array().unwrap()) {
+                assert_eq!(a["config"], b["config"], "{t} {v} {}", a["name"]);
+            }
+            assert_eq!(read, saved, "{t} {v}");
         }
     }
 }

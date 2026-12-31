@@ -98,6 +98,7 @@ pub struct Memo {
     pub(crate) gates: Option<Arc<crate::gate::Stands>>,
     pub(crate) bgp: Option<Arc<crate::bgp::State>>,
     pub(crate) six: Option<Arc<crate::six::State6>>,
+    pub(crate) tunnels: Option<Arc<BTreeMap<(usize, usize), crate::tunnel::Stand>>>,
 }
 
 pub fn stp_cost(d: &Device, i: usize) -> u32 {
@@ -126,6 +127,9 @@ pub fn ospf_cost(d: &Device, i: usize) -> u32 {
     }
     match (f.kind, d.vendor, f.speed.as_str()) {
         (PortKind::Loopback, Vendor::Huawei | Vendor::Comware | Vendor::Juniper, _) => 0,
+        // As slow as nobody builds them any more, and still counted so.
+        (PortKind::Tunnel(_), Vendor::Cisco, _) => 1000,
+        (PortKind::Tunnel(_), Vendor::Huawei | Vendor::Comware, _) => 1562,
         (PortKind::Physical, _, "10") => 10,
         _ => 1,
     }
@@ -343,6 +347,8 @@ impl Lab {
                 }
             }
             PortKind::Loopback => {}
+            PortKind::Tunnel(_) if self.fixed.is_some() => out.extend(self.fixed.as_ref().and_then(|f| f.get(&(d, i)).copied().flatten())),
+            PortKind::Tunnel(_) => out.extend(self.tunnels().get(&(d, i)).filter(|s| s.works && s.up).and_then(|s| s.peer).filter(|p| self.up(p.0, p.1))),
         }
         loop {
             if let Some((d, vlan, from)) = inside.pop() {

@@ -21,6 +21,11 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
     n.vendor = to;
     n.names = if d.names.is_empty() { vec![] } else { port_names(d, to) };
     (n.text, n.draft, n.past) = (vec![], None, vec![]);
+    // What is said to be left out has to be gone, or it would go on working without being seen.
+    n.inspect.clear();
+    for f in n.ifaces.iter_mut() {
+        (f.inspect_in, f.inspect_out) = (None, None);
+    }
     let blank = n.bare();
     // Names first, because routes and subinterfaces refer to them.
     let mut names: Vec<(String, String)> = vec![];
@@ -32,6 +37,8 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
                 format!("{}.{}", blank.ifaces[parent].name, own.or(f.tag.map(|t| t.0 as u32)).unwrap_or(1))
             }
             PortKind::Svi(v) => to.vlan_iface(v),
+            // Without a name at the new one it is left out below.
+            PortKind::Tunnel(k) => to.tunnel_name(k).unwrap_or(f.name.clone()),
             PortKind::Lag(k) => to.lag_name(k, f.mode == Mode::Routed),
             PortKind::Loopback => {
                 let mut k = crate::export::number(&f.name).unwrap_or(0);
@@ -122,6 +129,7 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
     crate::acl::convert(&mut n, from);
     crate::services::convert(&mut n, d, &mut notes);
     crate::door::convert(&mut n, d, &mut notes);
+    crate::tunnel::convert(&mut n, from, &names, &mut notes);
     crate::gate::convert(&mut n, &mut notes);
     crate::six::convert(&mut n, from, &names, &mut notes);
     crate::bgp::convert(&mut n, &names, &mut notes);

@@ -52,6 +52,7 @@ pub mod recipe;
 pub mod services;
 mod proto_cli;
 pub mod sim;
+pub mod tunnel;
 pub mod update;
 pub mod vrp;
 mod wish;

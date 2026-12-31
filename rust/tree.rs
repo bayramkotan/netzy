@@ -31,6 +31,8 @@ static JUNOS: &[Cmd] = crate::commands! {
     "1" "" "interfaces IFACE unit <0-16385> description LINE" "u-desc"
     "" "" "interfaces IFACE unit <0-16385> disable" "u-off"
     "1" "" "interfaces IFACE unit <0-16385> vlan-id <1-4094>" "u-vlan"
+    "1" "rl" "interfaces IFACE unit <0-16385> tunnel source A.B.C.D" "u-from"
+    "1" "rl" "interfaces IFACE unit <0-16385> tunnel destination A.B.C.D" "u-to"
     "" "" "interfaces IFACE unit <0-16385> family inet" "unit"
     "" "" "interfaces IFACE unit <0-16385> family inet address PREFIX" "u-addr"
     "" "" "interfaces IFACE unit <0-16385> family inet6" "unit"
@@ -120,6 +122,8 @@ static JUNOS: &[Cmd] = crate::commands! {
     "1" "" "firewall family inet filter WORD term WORD from protocol icmp" "f-icmp"
     "1" "" "firewall family inet filter WORD term WORD from protocol tcp" "f-tcp"
     "1" "" "firewall family inet filter WORD term WORD from protocol udp" "f-udp"
+    "1" "" "firewall family inet filter WORD term WORD from protocol gre" "f-gre"
+    "1" "" "firewall family inet filter WORD term WORD from protocol esp" "f-esp"
     "" "" "firewall family inet filter WORD term WORD from source-port WORD" "f-sport"
     "" "" "firewall family inet filter WORD term WORD from destination-port WORD" "f-dport"
     "1" "" "firewall family inet filter WORD term WORD then accept" "f-accept"
@@ -201,6 +205,8 @@ static SRL: &[Cmd] = crate::commands! {
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match ipv4 protocol icmp" "f-icmp"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match ipv4 protocol tcp" "f-tcp"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match ipv4 protocol udp" "f-udp"
+    "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match ipv4 protocol gre" "f-gre"
+    "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match ipv4 protocol esp" "f-esp"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match transport source-port value WORD" "f-sport"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match transport source-port range start WORD" "f-slow"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match transport source-port range end WORD" "f-shigh"
@@ -318,7 +324,7 @@ fn port_like(v: Vendor, s: &str) -> Option<String> {
     let digits = |t: &str, n: usize| t.split('/').count() == n && t.split('/').all(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit()));
     let base = s.split('.').next().unwrap_or("");
     let good = if v == Vendor::Juniper {
-        matches!(base, "irb" | "lo0" | "me0" | "em0" | "fxp0" | "vme") || ["ge-", "xe-", "et-", "mge-"].iter().any(|p| base.strip_prefix(p).is_some_and(|r| digits(r, 3))) || base.strip_prefix("ae").is_some_and(|r| digits(r, 1))
+        matches!(base, "irb" | "lo0" | "gr-0/0/0" | "me0" | "em0" | "fxp0" | "vme") || ["ge-", "xe-", "et-", "mge-"].iter().any(|p| base.strip_prefix(p).is_some_and(|r| digits(r, 3))) || base.strip_prefix("ae").is_some_and(|r| digits(r, 1))
     } else {
         matches!(base, "mgmt0" | "system0") || base.strip_prefix("ethernet-").is_some_and(|r| digits(r, 2)) || ["irb", "lo", "lag"].iter().any(|p| base.strip_prefix(p).is_some_and(|r| digits(r, 1)))
     };
@@ -562,6 +568,8 @@ struct Unit {
     trunk: bool,
     members: Vec<(usize, String)>,
     no_ip: bool,
+    from: Option<Ip>,
+    to: Option<Ip>,
 }
 #[derive(Default)]
 struct Port {
@@ -670,6 +678,8 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
             "native" => f.ports.entry(a[0].clone()).or_default().native = a[1].parse().ok(),
             "unit" => drop_it(f.unit(&a[0], &a[1]), k),
             "u-desc" => f.unit(&a[0], &a[1]).desc = unquote(&a[2]),
+            "u-from" => f.unit(&a[0], &a[1]).from = a[2].parse().ok(),
+            "u-to" => f.unit(&a[0], &a[1]).to = a[2].parse().ok(),
             "u-off" => f.unit(&a[0], &a[1]).off = true,
             "u-no-ip" => f.unit(&a[0], &a[1]).no_ip = true,
             "u-vlan" => f.unit(&a[0], &a[1]).vid = a[2].parse().ok(),
@@ -808,6 +818,8 @@ fn filters(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], bad: &mu
                     "f-icmp" => t.proto = Some(Proto::Icmp),
                     "f-tcp" => t.proto = Some(Proto::Tcp),
                     "f-udp" => t.proto = Some(Proto::Udp),
+                    "f-gre" => t.proto = Some(Proto::Gre),
+                    "f-esp" => t.proto = Some(Proto::Esp),
                     "f-sport" | "f-dport" => match ports(&a[2]) {
                         Some(p) => if *id == "f-sport" { t.sport.push(p) } else { t.dport.push(p) },
                         None => bad.push((*k, format!("{} is no port", a[2]))),
@@ -1208,6 +1220,15 @@ fn junos(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], mut f: Fac
                     n.ifaces.push(g);
                     addresses(n, n.ifaces.len() - 1, &x.ips, p.line, bad);
                     addresses6(n, n.ifaces.len() - 1, x, bad);
+                }
+            }
+            "gr-0/0/0" => {
+                for (u, x) in &p.units {
+                    let mut g = n.blank(format!("{name}.{u}"), PortKind::Tunnel(*u));
+                    (g.desc, g.shutdown) = (x.desc.clone(), x.off || p.on == Some(false));
+                    g.tunnel = Some(crate::tunnel::Tunnel { from: x.from.map(crate::tunnel::From::Ip), to: x.to, gre: Some(true), guard: None });
+                    n.ifaces.push(g);
+                    addresses(n, n.ifaces.len() - 1, &x.ips, p.line, bad);
                 }
             }
             "lo0" => {

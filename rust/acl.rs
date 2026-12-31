@@ -9,6 +9,8 @@ pub enum Proto {
     Icmp,
     Tcp,
     Udp,
+    Gre,
+    Esp,
 }
 impl Proto {
     pub fn name(self) -> &'static str {
@@ -17,10 +19,12 @@ impl Proto {
             Proto::Icmp => "icmp",
             Proto::Tcp => "tcp",
             Proto::Udp => "udp",
+            Proto::Gre => "gre",
+            Proto::Esp => "esp",
         }
     }
     pub fn read(s: &str) -> Option<Proto> {
-        [Proto::Any, Proto::Icmp, Proto::Tcp, Proto::Udp].into_iter().find(|p| p.name() == s)
+        [Proto::Any, Proto::Icmp, Proto::Tcp, Proto::Udp, Proto::Gre, Proto::Esp].into_iter().find(|p| p.name() == s)
     }
 }
 
@@ -179,7 +183,7 @@ fn tail(basic: bool, text: &str) -> Result<Rule, &'static str> {
             Some(&"any") => Proto::Any,
             Some(p) => match Proto::read(p) {
                 Some(p) => p,
-                None if ["igmp", "gre", "ospf", "esp", "ahp", "eigrp", "pim", "sctp"].contains(p) => return Err("later"),
+                None if ["igmp", "ospf", "ahp", "eigrp", "pim", "sctp"].contains(p) => return Err("later"),
                 None => return Err("invalid"),
             },
         };

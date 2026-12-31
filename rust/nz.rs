@@ -31,6 +31,8 @@ pub fn words(q: &Value, lab: &Lab) -> Vec<String> {
     match q["op"].as_str().unwrap_or("") {
         "new" => one(format!("nz new {} --force", s("template")).replace("  ", " ")),
         "six" => one(if q["try"] == true { String::new() } else { "nz six".into() }),
+        "vpn" if q["try"] == true => vec![],
+        "vpn" => one(format!("nz vpn {} {}{}{}{}{}", s("a"), s("b"), opt("key", "--key"), opt("net", "--net"), if q["plain"] == true { " --plain" } else { "" }, if q["remove"] == true { " --remove" } else { "" })),
         "plan" => {
             let a = &q["answers"];
             let list = |k: &str, flag: &str| -> String {

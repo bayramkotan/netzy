@@ -167,7 +167,7 @@ impl Reader<'_> {
         self.f("length", "Total Length", a + 2, 2, format!("{total} bytes"));
         self.f("ip.id", "Identification, Flags", a + 4, 4, format!("0x{:04x}, 0x{:04x}", n16(&b[4..]), n16(&b[6..])));
         self.f("ip.ttl", "Time to Live", a + 8, 1, b[8].to_string());
-        self.f("ip.protocol", "Protocol", a + 9, 1, format!("{} ({})", b[9], match b[9] { 1 => "ICMP", 6 => "TCP", 17 => "UDP", 50 => "ESP", 112 => "VRRP", _ => "OSPF" }));
+        self.f("ip.protocol", "Protocol", a + 9, 1, format!("{} ({})", b[9], match b[9] { 1 => "ICMP", 6 => "TCP", 17 => "UDP", 47 => "GRE", 50 => "ESP", 112 => "VRRP", _ => "OSPF" }));
         self.f("checksum", "Header Checksum", a + 10, 2, format!("0x{:04x}", n16(&b[10..])));
         self.f("ip.src", "Source Address", a + 12, 4, ip(&b[12..]));
         self.f("ip.dst", "Destination Address", a + 16, 4, ip(&b[16..]));
@@ -176,6 +176,11 @@ impl Reader<'_> {
             1 => self.icmp(at, end),
             6 => self.tcp(at, end),
             17 => self.udp(at, end),
+            47 if end >= at + 24 => {
+                self.layer("GRE", at, 4);
+                self.f("type", "Flags, Protocol", at, 4, "0x0000, 0x0800 (IPv4)");
+                self.ip(at + 4)
+            }
             50 => self.esp(at, end),
             112 => self.vrrp(at, end),
             _ => self.ospf(at, end),

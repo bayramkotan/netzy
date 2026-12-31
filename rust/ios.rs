@@ -29,6 +29,8 @@ pub enum At {
     Ospf6(u16),
     /// A shared gateway of interfaces, at Aruba.
     Gate(Vec<String>, u8),
+    /// A section of a VPN: K how a key is agreed on, T how packets are protected, Y a profile, Z the other end, W its key.
+    Vpn(char, String),
     /// A section that is not simulated yet: its lines are reported, not applied.
     Skip(&'static str),
 }
@@ -146,9 +148,9 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "UP" "sl" "show spanning-tree" "sh-stp"
     "UP" "sl" "show spanning-tree vlan <1-4094>" "sh-stp"
 
-    "CIVRLDMBXG" "" "end" "end"
-    "CIVRLDMBXG" "" "exit" "up"
-    "CIVRLDMBXG" "" "do LINE" "do"
+    "CIVRLDMBXGKTYZ" "" "end" "end"
+    "CIVRLDMBXGKTYZ" "" "exit" "up"
+    "CIVRLDMBXGKTYZ" "" "do LINE" "do"
     "C" "" "hostname WORD" "host"
     "C" "" "no hostname" "no-host"
     "C" "" "interface IFACE" "int"
@@ -500,6 +502,47 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "UP" "rl" "show vrrp brief" "sh-vrrp-brief"
     "UP" "rl" "show standby" "sh-standby"
     "UP" "rl" "show standby brief" "sh-standby-brief"
+    "I" "rl" "tunnel source A.B.C.D" "tn-src"
+    "I" "rl" "tunnel source IFACE" "tn-src-if"
+    "I" "rl" "no tunnel source" "tn-no-src"
+    "I" "rl" "no tunnel source A.B.C.D" "tn-no-src"
+    "I" "rl" "tunnel destination A.B.C.D" "tn-dst"
+    "I" "rl" "no tunnel destination" "tn-no-dst"
+    "I" "rl" "no tunnel destination A.B.C.D" "tn-no-dst"
+    "I" "rl" "tunnel mode gre ip" "tn-gre"
+    "I" "rl" "tunnel mode ipsec ipv4" "tn-ipsec"
+    "I" "rl" "no tunnel mode" "tn-no-mode"
+    "I" "rl" "tunnel protection ipsec profile WORD" "tn-guard"
+    "I" "rl" "no tunnel protection ipsec profile" "tn-no-guard"
+    "I" "rl" "no tunnel protection ipsec profile WORD" "tn-no-guard"
+    "C" "rl" "crypto isakmp enable" "nothing"
+    "C" "rl" "crypto isakmp policy <1-10000>" "vp-ike"
+    "C" "rl" "no crypto isakmp policy <1-10000>" "vp-no-ike"
+    "C" "rl" "crypto isakmp key WORD address A.B.C.D" "vp-key"
+    "C" "rl" "crypto isakmp key WORD address A.B.C.D A.B.C.D" "vp-key"
+    "C" "rl" "no crypto isakmp key WORD address A.B.C.D" "vp-no-key"
+    "C" "rl" "no crypto isakmp key WORD address A.B.C.D A.B.C.D" "vp-no-key"
+    "C" "rl" "crypto ipsec transform-set WORD LINE" "vp-set"
+    "C" "rl" "no crypto ipsec transform-set WORD" "vp-no-set"
+    "C" "rl" "crypto ipsec profile WORD" "vp-profile"
+    "C" "rl" "no crypto ipsec profile WORD" "vp-no-profile"
+    "K" "rl" "encryption aes" "vk-aes"
+    "K" "rl" "encryption aes <128-256>" "vk-aes"
+    "K" "rl" "encryption 3des" "vk-3des"
+    "K" "rl" "encryption des" "vk-des"
+    "K" "rl" "hash WORD" "vk-hash"
+    "K" "rl" "authentication pre-share" "nothing"
+    "K" "rl" "group <1-24>" "vk-group"
+    "K" "rl" "lifetime <60-86400>" "nothing"
+    "T" "rl" "mode transport" "vt-transport"
+    "T" "rl" "mode tunnel" "vt-tunnel"
+    "Y" "rl" "set transform-set WORD" "vy-set"
+    "Y" "rl" "no set transform-set" "vy-no-set"
+    "Y" "rl" "no set transform-set WORD" "vy-no-set"
+    "Y" "rl" "set pfs WORD" "vy-pfs"
+    "Y" "rl" "no set pfs" "vy-no-pfs"
+    "UP" "rl" "show crypto isakmp sa" "vs-ike"
+    "UP" "rl" "show crypto ipsec sa" "vs-esp"
 };
 
 /// What can be set at a neighbour on a real device but not here.
@@ -592,6 +635,7 @@ pub fn prompt(d: &Device, s: &Session) -> String {
         At::Acl(n) => format!("{h}(config-{}-nacl)#", if d.acls.get(n).is_some_and(|a| a.basic) { "std" } else { "ext" }),
         At::Pool(_) => format!("{h}(dhcp-config)#"),
         At::Map(_) => format!("{h}(config-route-map)#"),
+        At::Vpn(c, _) => format!("{h}({})#", match c { 'K' => "config-isakmp", 'T' => "cfg-crypto-trans", _ => "ipsec-profile" }),
         At::Skip(p) => format!("{h}({p})#"),
     }
 }
@@ -610,6 +654,7 @@ fn letter(at: &At) -> char {
         At::Bgp(_) => 'B',
         At::Ospf6(_) => 'X',
         At::Gate(..) => 'G',
+        At::Vpn(c, _) => *c,
     }
 }
 
@@ -700,6 +745,8 @@ static ARISTA: &[Cmd] = crate::commands! {
     "B" "rl" "no network PREFIX" "bg-no-net-p"
     "B" "rl" "redistribute ospf" "bg-ospf"
     "B" "rl" "no redistribute ospf" "bg-no-ospf"
+    "I" "rl" "tunnel mode gre" "tn-gre"
+    "I" "rl" "tunnel source interface IFACE" "tn-src-if"
     "I" "rl" "vrrp <1-255> ipv4 A.B.C.D" "vr-ip"
     "I" "rl" "no vrrp <1-255> ipv4" "vr-no-ip"
     "I" "rl" "no vrrp <1-255> ipv4 A.B.C.D" "vr-no-ip"
@@ -849,6 +896,14 @@ static ARUBA: &[Cmd] = crate::commands! {
     "G" "" "no preempt" "vrg-no-preempt"
     "G" "" "no shutdown" "nothing"
     "I" "rl" "no ip ospf passive" "p-if-no-quiet"
+    "C" "rl" "interface IFACE mode gre ipv4" "tm-gre"
+    "I" "rl" "source ip A.B.C.D" "tn-src"
+    "I" "rl" "no source ip" "tn-no-src"
+    "I" "rl" "no source ip A.B.C.D" "tn-no-src"
+    "I" "rl" "destination ip A.B.C.D" "tn-dst"
+    "I" "rl" "no destination ip" "tn-no-dst"
+    "I" "rl" "no destination ip A.B.C.D" "tn-no-dst"
+    "I" "rl" "ttl <1-255>" "nothing"
 };
 static NOT_ARUBA: &[&str] = &[
     "ipv6 unicast-routing", "ipv6 router", "ipv6 ospf ", "ipv6 nd ra", "show ipv6 ospf ", "ipv6 enable", "passive-interface IFACE",
@@ -856,10 +911,12 @@ static NOT_ARUBA: &[&str] = &[
     "ip access-list", "access-list <1-199>", "ip access-group", "show access-lists", "show ip access-lists", "clear access-list",
     "show interfaces", "show ip arp", "show ip ospf neighbor", "show ip interface", "show mac", "show vlan", "show arp", "show cdp", "show ip route", "show spanning-tree", "show ip protocols", "reload", "clear mac", "terminal", "ip domain",
     "ip domain-lookup", "ip default-gateway", "ip route A.B.C.D", "ip routing", "spanning-tree", "encapsulation dot1Q", "switchport", "switchport mode", "ip address A.B.C.D", "network", "passive-interface IFACE", "redistribute static subnets", "redistribute connected subnets", "interface range", "copy running-config",
+    "tunnel ", "crypto ", "show crypto", "encryption", "hash", "authentication", "group", "lifetime", "mode ", "set ",
     "channel-group", "show etherchannel", "ip inspect", "show ip inspect", "route-map", "match", "ip dhcp", "service dhcp", "ip nat", "show ip dhcp", "show ip nat", "clear ip nat", "clear ip dhcp", "network A.B.C.D MASK", "domain-name", "lease",
 ];
 
 static NOT_ARISTA: &[&str] = &[
+    "tunnel source IFACE", "tunnel mode", "tunnel protection", "crypto ", "show crypto", "encryption", "hash", "authentication", "group", "lifetime", "mode ", "set ",
     "bgp router-id", "network A.B.C.D mask", "redistribute ospf <1-65535>", "vrrp <1-255> ip", "vrrp <1-255> priority", "standby", "show standby",
     "banner motd LINE", "ip domain-lookup", "ip domain lookup", "ip default-gateway", "ip route A.B.C.D", "spanning-tree mode", "spanning-tree extend", "spanning-tree vlan", "encapsulation dot1Q",
     "switchport mode dynamic", "switchport mode", "switchport nonegotiate", "switchport trunk encapsulation", "ip ospf <1-65535>", "show cdp", "redistribute static subnets", "redistribute connected subnets",
@@ -1011,7 +1068,7 @@ impl Lab {
         };
         let mode = letter(&s.at);
         let mut m = find(mode);
-        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Acl(_) | At::Pool(_) | At::Map(_)) {
+        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(_)) {
             // Global commands work inside a section and leave it.
             let global = find('C');
             if matches!(global, Match::Ok(..)) {
@@ -1050,7 +1107,7 @@ impl Lab {
             _ => {}
         }
         let later = LATER.iter().any(|(ms, w)| ms.contains(mode) && starts(w, first))
-            || matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Acl(_) | At::Pool(_) | At::Map(_)) && LATER.iter().any(|(ms, w)| *ms == "C" && starts(w, first));
+            || matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(_)) && LATER.iter().any(|(ms, w)| *ms == "C" && starts(w, first));
         if mode == 'B' && first.len() >= 3 && "neighbor".starts_with(first) && known.split_whitespace().nth(2).is_some_and(|w| w.len() >= 3 && starts(PEER_LATER, w)) {
             return err("unsupported", NOT_YET);
         }
@@ -1086,7 +1143,7 @@ impl Lab {
             return self.ios_help(d, &Session { at: At::Priv, ..Default::default() }, line);
         }
         let table = Table { cmds: available(dev.kind, letter(&s.at), dev.vendor), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() };
-        let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Acl(_) | At::Pool(_) | At::Map(_)).then(|| line.trim_start().strip_prefix("do ")).flatten();
+        let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(_)).then(|| line.trim_start().strip_prefix("do ")).flatten();
         if let Some(rest) = doing {
             return self.ios_help(d, &Session { at: At::Priv, ..Default::default() }, rest);
         }
@@ -1111,7 +1168,7 @@ impl Lab {
         if let (Some(rest), false) = (line.strip_prefix("do "), matches!(s.at, At::User | At::Priv)) {
             return self.ios_complete(d, &Session { at: At::Priv, ..Default::default() }, rest).map(|x| format!("do {x}"));
         }
-        try_mode(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Acl(_) | At::Pool(_) | At::Map(_)).then(|| try_mode('C')).flatten())
+        try_mode(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(_)).then(|| try_mode('C')).flatten())
     }
 
     fn ios_run(&mut self, d: usize, s: &mut Session, id: &str, a: &[String]) -> Reply {
@@ -1207,6 +1264,8 @@ impl Lab {
             "s6-clear" => self.devices[d].near6.clear(),
             _ if id.starts_with("s6-") => return self.six_show(d, id, a),
             _ if id.starts_with("v6") => return self.six_run(d, s, id, a),
+            _ if id.starts_with("vs-") => return self.vpn_show(d, id),
+            _ if ["tn-", "tm-", "vp-", "vk-", "vt-", "vy-"].iter().any(|x| id.starts_with(x)) => return self.vpn_run(d, s, id, a),
             _ if id.starts_with("vr-") || id.starts_with("vrg-") => return self.gate_run(d, s, id, a),
             _ if id.starts_with("sh-vrrp") || id.starts_with("sh-standby") => return self.gate_show(d, id),
             _ if id.starts_with("p-") => return self.proto_run(d, s, id, a),

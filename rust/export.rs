@@ -127,6 +127,10 @@ fn speed_note(list: &[Port], notes: &mut Vec<String>) {
     }
 }
 
+fn ros_proto(p: crate::acl::Proto) -> &'static str {
+    if p == crate::acl::Proto::Esp { "ipsec-esp" } else { p.name() }
+}
+
 fn mikrotik(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
     let mut t = vec![format!("/system identity set name={}", quoted(&d.hostname))];
     let iface = |f: &Iface| f.name.clone();
@@ -177,6 +181,7 @@ fn mikrotik(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             _ => {}
         }
     }
+    t.extend(crate::tunnel::ros_write(d, &quoted, notes));
     for p in list {
         t.extend(p.f.ips.iter().map(|n| format!("/ip address add address={n} interface={}", iface(p.f))));
         t.extend(p.f.six.nets.iter().map(|n| format!("/ipv6 address add address={n} interface={}{}", iface(p.f), if p.f.six.ra == Some(false) { " advertise=no" } else { "" })));
@@ -253,7 +258,7 @@ fn mikrotik(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
                     l += &format!(" dst-address={}", r.dst);
                 }
                 if r.proto != crate::acl::Proto::Any {
-                    l += &format!(" protocol={}", r.proto.name());
+                    l += &format!(" protocol={}", ros_proto(r.proto));
                 }
                 l += &r.sport.map(|p| format!(" src-port={}", crate::acl::ports_text(p))).unwrap_or_default();
                 l += &r.dport.map(|p| format!(" dst-port={}", crate::acl::ports_text(p))).unwrap_or_default();
@@ -315,7 +320,7 @@ fn mikrotik(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
                 l += &format!(" dst-address={}", x.dst);
             }
             if x.proto != crate::acl::Proto::Any {
-                l += &format!(" protocol={}", x.proto.name());
+                l += &format!(" protocol={}", ros_proto(x.proto));
             }
             l += &x.dport.map(|p| format!(" dst-port={}", crate::acl::ports_text(p))).unwrap_or_default();
             t.push(format!("{l} action={} comment={}", if x.permit { "masquerade" } else { "accept" }, r.list));
@@ -340,7 +345,7 @@ fn juniper(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
     let unit = |f: &Iface| match f.kind {
         PortKind::Svi(v) => format!("irb.{v}"),
         PortKind::Loopback => format!("lo0.{}", number(&f.name).unwrap_or(0)),
-        PortKind::Sub { .. } => f.name.clone(),
+        PortKind::Sub { .. } | PortKind::Tunnel(_) => f.name.clone(),
         PortKind::Physical | PortKind::Lag(_) => format!("{}.0", f.name),
     };
     let set = |f: &Iface| {
@@ -396,7 +401,16 @@ fn juniper(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             }
             _ => {}
         }
-        if f.kind != PortKind::Physical && !(!f.numbered() && f.kind != PortKind::Loopback && f.tag.is_none()) {
+        if let Some(x) = &f.tunnel {
+            let from = match &x.from {
+                Some(crate::tunnel::From::Ip(i)) => Some(*i),
+                Some(crate::tunnel::From::Port(p)) => d.iface(p).and_then(|i| d.ifaces[i].ips.first()).map(|n| n.ip),
+                None => None,
+            };
+            t.extend(from.map(|i| format!("{} tunnel source {i}", set(f))));
+            t.extend(x.to.map(|i| format!("{} tunnel destination {i}", set(f))));
+        }
+        if f.kind != PortKind::Physical && !(!f.numbered() && f.tunnel.is_none() && f.kind != PortKind::Loopback && f.tag.is_none()) {
             if !f.desc.is_empty() {
                 t.push(format!("{} description {}", set(f), quoted(&f.desc)));
             }
@@ -611,7 +625,7 @@ fn nokia(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
     let unit = |f: &Iface| match f.kind {
         PortKind::Svi(v) => format!("irb0.{v}"),
         PortKind::Loopback => format!("lo{}.0", number(&f.name).unwrap_or(0)),
-        PortKind::Sub { .. } => f.name.clone(),
+        PortKind::Sub { .. } | PortKind::Tunnel(_) => f.name.clone(),
         PortKind::Physical | PortKind::Lag(_) => format!("{}.0", f.name),
     };
     let set = |u: &str| {
@@ -884,6 +898,7 @@ fn aruba(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
         t.push(match f.kind {
             PortKind::Svi(v) => format!("interface vlan {v}"),
             PortKind::Loopback => format!("interface loopback {}", number(&f.name).unwrap_or(0)),
+            PortKind::Tunnel(n) => format!("interface tunnel {n} mode gre ipv4"),
             _ => format!("interface {}", p.name),
         });
         let mut own = vec![];
@@ -918,6 +933,7 @@ fn aruba(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
         }
         own.extend(f.ips.iter().enumerate().map(|(k, n)| format!("ip address {n}{}", if k > 0 { " secondary" } else { "" })));
         if let Some(i) = d.iface(&p.name) {
+            own.extend(crate::tunnel::iface_config(d, i));
             own.extend(crate::six::iface_config(d, i));
             own.extend(crate::gate::config(d, i));
             own.extend(crate::acl::ios_iface(d, i));
