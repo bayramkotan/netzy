@@ -107,6 +107,26 @@ static JUNOS: &[Cmd] = crate::commands! {
     "1" "rl" "protocols ospf area A.B.C.D interface WORD priority <0-255>" "o-prio"
     "1" "rl" "protocols ospf area A.B.C.D interface WORD interface-type p2p" "o-if"
     "" "rl" "protocols ospf export WORD" "o-export"
+    "" "rl" "interfaces IFACE unit <0-16385> family iso" "gp-iso"
+    "" "rl" "interfaces IFACE unit <0-16385> family iso address WORD" "gp-net"
+    "" "rl" "protocols rip group WORD" "gp-rip"
+    "" "rl" "protocols rip group WORD export WORD" "gp-rip-out"
+    "" "rl" "protocols rip group WORD neighbor WORD" "gp-rip-if"
+    "1" "rl" "protocols rip group WORD neighbor WORD send none" "gp-rip-quiet"
+    "1" "rl" "protocols rip group WORD neighbor WORD send multicast" "gp-rip-if"
+    "" "rl" "protocols isis" "gp-isis"
+    "" "rl" "protocols isis export WORD" "gp-isis-out"
+    "" "rl" "protocols isis level <1-2> disable" "gp-isis-lv"
+    "" "rl" "protocols isis level <1-2> wide-metrics-only" "gp-isis-wide"
+    "" "rl" "protocols isis interface WORD" "gp-isis-if"
+    "" "rl" "protocols isis interface WORD passive" "gp-isis-quiet"
+    "1" "rl" "protocols isis interface WORD level <1-2> metric <1-16777215>" "gp-isis-cost"
+    "" "rl" "policy-options policy-statement WORD from protocol rip" "p-rip"
+    "" "rl" "policy-options policy-statement WORD from protocol isis" "p-isis"
+    "" "rl" "policy-options policy-statement WORD from interface WORD" "p-port"
+    "" "rl" "policy-options policy-statement WORD term WORD from protocol rip" "pt-rip"
+    "" "rl" "policy-options policy-statement WORD term WORD from protocol isis" "pt-isis"
+    "" "rl" "policy-options policy-statement WORD term WORD from interface WORD" "pt-port"
     "" "sl" "protocols rstp" "s-rstp"
     "1" "sl" "protocols rstp bridge-priority WORD" "s-prio"
     "" "sl" "protocols rstp interface WORD" "s-if"
@@ -377,6 +397,24 @@ static SRL: &[Cmd] = crate::commands! {
     "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D send-default-route ipv4-unicast true" "bp-default"
     "" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D export-policy WORD" "bp-out"
     "1" "rl" "routing-policy policy WORD statement WORD match protocol ospfv2" "y-ospf"
+    "1" "rl" "routing-policy policy WORD statement WORD match protocol isis" "y-isis"
+    "" "rl" "network-instance WORD protocols isis instance WORD" "gp-isis"
+    "1" "rl" "network-instance WORD protocols isis instance WORD admin-state enable" "gp-isis-on"
+    "1" "rl" "network-instance WORD protocols isis instance WORD admin-state disable" "gp-isis"
+    "1" "rl" "network-instance WORD protocols isis instance WORD level-capability L1" "gp-isis-cap1"
+    "1" "rl" "network-instance WORD protocols isis instance WORD level-capability L2" "gp-isis-cap2"
+    "1" "rl" "network-instance WORD protocols isis instance WORD level-capability L1L2" "gp-isis-cap12"
+    "" "rl" "network-instance WORD protocols isis instance WORD net WORD" "gp-net"
+    "1" "rl" "network-instance WORD protocols isis instance WORD export-policy WORD" "gp-isis-out"
+    "1" "rl" "network-instance WORD protocols isis instance WORD level <1-2> metric-style wide" "gp-isis-wide"
+    "1" "rl" "network-instance WORD protocols isis instance WORD level <1-2> metric-style narrow" "gp-isis"
+    "" "rl" "network-instance WORD protocols isis instance WORD interface WORD" "gp-isis-if"
+    "1" "rl" "network-instance WORD protocols isis instance WORD interface WORD admin-state enable" "gp-isis-if"
+    "1" "rl" "network-instance WORD protocols isis instance WORD interface WORD circuit-type point-to-point" "gp-isis-if"
+    "1" "rl" "network-instance WORD protocols isis instance WORD interface WORD ipv4-unicast admin-state enable" "gp-isis-if"
+    "1" "rl" "network-instance WORD protocols isis instance WORD interface WORD passive true" "gp-isis-quiet"
+    "1" "rl" "network-instance WORD protocols isis instance WORD interface WORD passive false" "gp-isis-if"
+    "1" "rl" "network-instance WORD protocols isis instance WORD interface WORD level <1-2> metric <1-16777215>" "gp-isis-cost"
     "1" "rl" "routing-policy policy WORD statement WORD match protocol bgp" "y-bgp"
     "" "" "network-instance WORD static-routes route X:X::X/N" "-"
     "1" "" "network-instance WORD static-routes route X:X::X/N admin-state enable" "-"
@@ -611,7 +649,7 @@ fn flatten(v: Vendor, text: &str) -> Vec<(usize, String)> {
 }
 
 /// Words that name one of several: `unit 0`, `area 0.0.0.0`.
-const KEYED: &[&str] = &["unit", "area", "route", "rib", "prefix", "policy-statement", "term", "pool", "range", "rule-set", "rule", "server-group", "family", "qualified-next-hop", "subinterface", "network-instance", "group", "nexthop", "instance", "address", "interface", "filter", "acl-filter", "entry", "prefix-set", "policy", "statement", "vrrp-group", "neighbor"];
+const KEYED: &[&str] = &["unit", "area", "level", "route", "rib", "prefix", "policy-statement", "term", "pool", "range", "rule-set", "rule", "server-group", "family", "qualified-next-hop", "subinterface", "network-instance", "group", "nexthop", "instance", "address", "interface", "filter", "acl-filter", "entry", "prefix-set", "policy", "statement", "vrrp-group", "neighbor"];
 
 /// Statements as nested blocks. `end`: what closes a statement.
 fn blocks(lines: &[&str], pad: usize, end: &str, out: &mut Vec<String>) {
@@ -817,6 +855,7 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
     }
     bundles(&mut n, &rows, &f, &mut bad);
     if v == Vendor::Juniper { junos(&mut n, &rows, f, &mut bad) } else { srl(&mut n, &rows, f, &mut bad) }
+    crate::igp::settle_tree(&mut n, &rows, &mut bad);
     routes6(&mut n, &rows, &mut bad);
     if v == Vendor::Juniper {
         crate::tunnel::junos_read(&mut n, &rows, &behind, &mut bad);
@@ -1151,7 +1190,7 @@ fn bundles(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], f: &Fact
 }
 
 /// The interface behind a name in the text: `ge-0/0/0.0` is the port itself.
-fn behind(n: &Device, name: &str) -> Option<usize> {
+pub(crate) fn behind(n: &Device, name: &str) -> Option<usize> {
     n.iface(name).or_else(|| n.iface(name.strip_suffix(".0")?))
 }
 
@@ -1704,6 +1743,12 @@ static JUNOS_CLI: &[Cmd] = crate::commands! {
     "U" "" "show route protocol static" "sh-route-static"
     "U" "" "show route protocol direct" "sh-route-direct"
     "U" "" "show route protocol ospf" "sh-route-ospf"
+    "U" "rl" "show route protocol rip" "sh-route-rip"
+    "U" "rl" "show route protocol isis" "sh-route-isis"
+    "U" "rl" "show rip neighbor" "gs-near-rip"
+    "U" "rl" "show isis adjacency" "gs-near-isis"
+    "U" "rl" "show isis interface" "gs-if-isis"
+    "U" "rl" "show isis database" "gs-base-isis"
     "U" "" "show lldp neighbors" "sh-lldp"
     "U" "sl" "show vlans" "sh-vlan"
     "U" "sl" "show vlans WORD" "sh-vlan"
@@ -1807,6 +1852,9 @@ static SRL_CLI: &[Cmd] = crate::commands! {
     "UC" "rl" "show network-instance default protocols bgp neighbor" "pb-sum"
     "UC" "rl" "show network-instance default protocols ospf neighbor" "sh-ospf-nei"
     "UC" "rl" "show network-instance default protocols ospf interface" "sh-ospf-if"
+    "UC" "rl" "show network-instance default protocols isis adjacency" "gs-near-isis"
+    "UC" "rl" "show network-instance default protocols isis interface" "gs-if-isis"
+    "UC" "rl" "show network-instance default protocols isis database" "gs-base-isis"
     "UC" "sl" "show network-instance WORD bridge-table mac-table all" "sh-mac"
     "UC" "" "show system aaa" "later"
     "UC" "" "bash" "later"

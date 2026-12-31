@@ -207,7 +207,7 @@ fn cisco_messages() {
     assert_eq!(r["prompt"], "R1#");
     assert_eq!(x(&mut e, "c")["error"], "ambiguous");
     assert_eq!(x(&mut e, "show ip")["error"], "incomplete");
-    assert_eq!(x(&mut e, "show ip eigrp neighbors")["error"], "unsupported");
+    assert_eq!(x(&mut e, "show ip nhrp")["error"], "unsupported");
     assert_eq!(x(&mut e, "show vlan brief")["error"], "invalid", "a router has no VLAN table");
     assert_eq!(x(&mut e, "conf t")["prompt"], "R1(config)#");
     let r = x(&mut e, "interface gi 0/0");
@@ -232,7 +232,7 @@ fn cisco_messages() {
     let r = x(&mut e, "end");
     assert_eq!(r["log"], json!(["%SYS-5-CONFIG_I: Configured from console by console"]));
     let h = |e: &mut Engine, l: &str| call(e, json!({"op": "help", "device": "R1", "line": l})).as_str().unwrap().to_string();
-    assert_eq!(h(&mut e, "sh ip r"), "route");
+    assert_eq!(h(&mut e, "sh ip ro"), "route");
     assert!(h(&mut e, "show ip route ").contains("<cr>"));
     assert_eq!(call(&mut e, json!({"op": "complete", "device": "R1", "line": "sh ip ro"})), "sh ip route ");
 }
@@ -272,7 +272,7 @@ fn ios_commands(vendor: &str) {
             let line = line.join(" ");
             let into: &[&str] = match c["mode"].as_str().unwrap() {
                 "user" => &["exit"], "privileged" => &["enable"], "config" => &["enable", "conf t"],
-                "interface" => &["enable", "conf t", &into_port], "router" => &["enable", "conf t", "ip routing", "router ospf 1"], "bgp" => &["enable", "conf t", "ip routing", "router bgp 1"], "ospfv3" => &["enable", "conf t", "ipv6 unicast-routing", if vendor == "aruba" { "router ospfv3 1" } else { "ipv6 router ospf 1" }], "access list" if vendor == "aruba" => &["conf t", "access-list ip T"], "access list" if vendor == "arista" => &["enable", "conf t", "ip access-list T"], "access list" => &["enable", "conf t", "ip access-list extended T"], "route map" => &["enable", "conf t", "route-map M permit 10"], "ip security" => &["enable", "conf t", "ip security"], "ike proposal" if vendor == "arista" => &["enable", "conf t", "ip security", "ike policy A"], "ipsec transform" if vendor == "arista" => &["enable", "conf t", "ip security", "sa policy A"], "ipsec profile" if vendor == "arista" => &["enable", "conf t", "ip security", "profile A"], "ike proposal" => &["enable", "conf t", "crypto isakmp policy 10"], "ipsec transform" => &["enable", "conf t", "crypto ipsec transform-set T esp-aes"], "ipsec profile" => &["enable", "conf t", "crypto ipsec profile P"], "dhcp pool" if vendor == "arista" => &["enable", "conf t", "dhcp server", "subnet 10.1.0.0/16"], "dhcp pool" if vendor == "aruba" => &["conf t", "dhcp-server vrf default", "pool P"], "dhcp pool" => &["enable", "conf t", "ip dhcp pool P"], _ => &["enable", "conf t", "vlan 9"],
+                "interface" => &["enable", "conf t", &into_port], "router" => &["enable", "conf t", "ip routing", "router ospf 1"], "rip" => &["enable", "conf t", "ip routing", if vendor == "aruba" { "router rip 1" } else { "router rip" }], "eigrp" => &["enable", "conf t", "ip routing", "router eigrp 1"], "isis" => &["enable", "conf t", "ip routing", if vendor == "arista" { "router isis abc" } else { "router isis" }], "bgp" => &["enable", "conf t", "ip routing", "router bgp 1"], "ospfv3" => &["enable", "conf t", "ipv6 unicast-routing", if vendor == "aruba" { "router ospfv3 1" } else { "ipv6 router ospf 1" }], "access list" if vendor == "aruba" => &["conf t", "access-list ip T"], "access list" if vendor == "arista" => &["enable", "conf t", "ip access-list T"], "access list" => &["enable", "conf t", "ip access-list extended T"], "route map" => &["enable", "conf t", "route-map M permit 10"], "ip security" => &["enable", "conf t", "ip security"], "ike proposal" if vendor == "arista" => &["enable", "conf t", "ip security", "ike policy A"], "ipsec transform" if vendor == "arista" => &["enable", "conf t", "ip security", "sa policy A"], "ipsec profile" if vendor == "arista" => &["enable", "conf t", "ip security", "profile A"], "ike proposal" => &["enable", "conf t", "crypto isakmp policy 10"], "ipsec transform" => &["enable", "conf t", "crypto ipsec transform-set T esp-aes"], "ipsec profile" => &["enable", "conf t", "crypto ipsec profile P"], "dhcp pool" if vendor == "arista" => &["enable", "conf t", "dhcp server", "subnet 10.1.0.0/16"], "dhcp pool" if vendor == "aruba" => &["conf t", "dhcp-server vrf default", "pool P"], "dhcp pool" => &["enable", "conf t", "ip dhcp pool P"], _ => &["enable", "conf t", "vlan 9"],
             };
             let id = format!("s{line}{}", c["mode"]);
             for l in into {
@@ -304,7 +304,7 @@ fn ios_commands(vendor: &str) {
 fn wrong_requests_are_answered() {
     let mut e = Engine::default();
     for q in [json!(null), json!({"op": "fly"}), json!({"op": "add", "kind": "toaster", "name": "T"}), json!({"op": "add", "kind": "host", "name": "a b"}),
-        json!({"op": "exec", "device": "R1", "command": "x"}), json!({"op": "load", "lab": {"netzy": 15}}), json!({"op": "load", "lab": 5}), json!({"op": "new", "template": "x"})] {
+        json!({"op": "exec", "device": "R1", "command": "x"}), json!({"op": "load", "lab": {"netzy": 16}}), json!({"op": "load", "lab": 5}), json!({"op": "new", "template": "x"})] {
         assert_eq!(e.call(&q)["ok"], false, "{q}");
     }
     assert!(e.call_text("{").contains("not JSON"));
@@ -403,7 +403,7 @@ fn vrp_commands(vendor: &str, kinds: [(&str, &str); 3]) {
             }).collect();
             let line = line.join(" ");
             let into: &[&str] = match mode {
-                "user" => &[], "system" => &["system-view"], "interface" => &["sys", if kind == "router" { &sub } else { &main }], "ospf" => &["sys", "ospf 1"], "ospf area" => &["sys", "ospf 1", "area 0"], "ospfv3" => if vendor == "huawei" { &["sys", "ipv6", "ospfv3 1"] } else { &["sys", "ospfv3 1"] }, "access list" => &["sys", "acl 3000"], "bgp" => &["sys", "bgp 1"], "ike proposal" => &["sys", "ike proposal 5"], "ipsec proposal" => &["sys", if vendor == "comware" { "ipsec transform-set T" } else { "ipsec proposal T" }], "ipsec profile" => &["sys", if vendor == "comware" { "ipsec profile P isakmp" } else { "ipsec profile P" }], "ike peer" => &["sys", if vendor == "comware" { "ike profile P" } else { "ike peer P" }], "ike keychain" => &["sys", "ike keychain K"], "route policy" => &["sys", "route-policy M permit node 10"], "address pool" => &["sys", if vendor == "comware" { "dhcp server ip-pool P" } else { "ip pool P" }], _ => &["sys", "vlan 9"],
+                "user" => &[], "system" => &["system-view"], "interface" => &["sys", if kind == "router" { &sub } else { &main }], "ospf" => &["sys", "ospf 1"], "rip" => &["sys", "rip 1"], "isis" => &["sys", "isis 1"], "ospf area" => &["sys", "ospf 1", "area 0"], "ospfv3" => if vendor == "huawei" { &["sys", "ipv6", "ospfv3 1"] } else { &["sys", "ospfv3 1"] }, "access list" => &["sys", "acl 3000"], "bgp" => &["sys", "bgp 1"], "ike proposal" => &["sys", "ike proposal 5"], "ipsec proposal" => &["sys", if vendor == "comware" { "ipsec transform-set T" } else { "ipsec proposal T" }], "ipsec profile" => &["sys", if vendor == "comware" { "ipsec profile P isakmp" } else { "ipsec profile P" }], "ike peer" => &["sys", if vendor == "comware" { "ike profile P" } else { "ike peer P" }], "ike keychain" => &["sys", "ike keychain K"], "route policy" => &["sys", "route-policy M permit node 10"], "address pool" => &["sys", if vendor == "comware" { "dhcp server ip-pool P" } else { "ip pool P" }], _ => &["sys", "vlan 9"],
             };
             let id = format!("s{line}{mode}");
             for l in into {

@@ -62,6 +62,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
         }
     }
     t.extend(crate::proto_cli::ios_ospf_config(d));
+    t.extend(crate::igp::ios_config(d));
     t.extend(crate::bgp::config(d));
     if let Some(g) = d.gateway {
         t.push(format!("ip default-gateway {g}"));
@@ -163,6 +164,7 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
     crate::acl::ios_iface(d, i).into_iter().for_each(&mut p);
     crate::services::iface_config(d, i).into_iter().for_each(&mut p);
     crate::proto_cli::ios_iface(d, i).into_iter().for_each(&mut p);
+    crate::igp::ios_iface(d, i).into_iter().for_each(&mut p);
     if f.speed != "auto" {
         p(format!("speed {}", f.speed));
     }
@@ -404,7 +406,7 @@ impl Lab {
                     ));
                 }
             }
-            "sh-route" | "sh-route-s" | "sh-route-c" | "sh-route-o" | "sh-route-b" => {
+            "sh-route" | "sh-route-s" | "sh-route-c" | "sh-route-o" | "sh-route-b" | "sh-route-r" | "sh-route-e" | "sh-route-i" => {
                 if !dev.routes_packets() {
                     t.push(match dev.gateway {
                         Some(g) => format!("Default gateway is {g}\n"),
@@ -493,7 +495,7 @@ impl Lab {
     fn route_table(&self, d: usize, id: &str, t: &mut Vec<String>) {
         let all = self.table(d);
         t.push(
-            "Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP\n       D - EIGRP, O - OSPF, IA - OSPF inter area, i - IS-IS\n       E2 - OSPF external type 2\n       * - candidate default, + - replicated route\n"
+            "Codes: L - local, C - connected, S - static, R - RIP, M - mobile, B - BGP\n       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area\n       i - IS-IS, L1 - IS-IS level-1, L2 - IS-IS level-2\n       E2 - OSPF external type 2\n       * - candidate default, + - replicated route\n"
                 .into(),
         );
         let gw = all.iter().find(|r| r.net.len == 0);
@@ -510,6 +512,9 @@ impl Lab {
                 "sh-route-s" => r.code == 'S',
                 "sh-route-c" => matches!(r.code, 'C' | 'L'),
                 "sh-route-o" => r.code == 'O',
+                "sh-route-r" => r.code == 'R',
+                "sh-route-e" => r.code == 'D',
+                "sh-route-i" => r.code == 'i',
                 "sh-route-b" => r.code == 'B',
                 _ => true,
             })
@@ -583,6 +588,7 @@ static HELP: &[(&str, &str)] = &[
     ("tunnel", "Packets inside other packets"), ("tunnel source", "Where the tunnel begins: an address or interface of this device"), ("source", "Where the tunnel begins"), ("destination", "Address of the other end"), ("tunnel mode", "What the tunnel speaks"), ("gre", "Wrap packets, without encryption"), ("ipv4", "IPv4"), ("protection", "Encrypt this tunnel"), ("ttl", "How far its packets may travel"), ("tunnel source interface", "Its address is the source"), ("interface mode", "What the tunnel speaks"),
     ("vrrp", "Several routers share one gateway address"), ("standby", "Several routers share one gateway address (HSRP)"), ("<0-255>", "A number"), ("vrrp <1-255> priority", "The highest priority becomes the gateway"), ("priority-level", "The highest priority becomes the gateway"),
     ("standby priority", "The highest priority becomes the gateway"), ("preempt", "Take the place back after a failure"), ("vrrp <1-255> ip", "The address the computers know"), ("standby ip", "The address the computers know"), ("ipv4", "The address the computers know"), ("standby version", "Version of the messages"), ("<1-2>", "1 or 2"), ("<1-254>", "The highest wins"),
+    ("rip", "RIP: routers tell their neighbours how many hops away a network is"), ("eigrp", "EIGRP: Cisco's protocol, it looks at the slowest line and all delays"), ("isis", "IS-IS: every router knows the whole map, like OSPF"), ("bandwidth", "Speed that EIGRP and OSPF count with, in kilobits a second"), ("delay", "Delay that EIGRP counts with, in tens of microseconds"), ("<1-10000000>", "Kilobits a second"), ("<1-16777215>", "A number"), ("<1-16777214>", "Cost"), ("<0-16777214>", "Metric the others get"), ("<1-63>", "Process number"), ("all-ip", "All addresses of this interface"), ("send", "What goes out here"), ("clns", "Neighbours in IS-IS"), ("topology", "All ways that EIGRP knows"), ("variance", "How much worse a way may be and still carry packets"), ("is-type", "On which levels this router works"), ("level-1", "Inside its own area"), ("level-2", "Between the areas"), ("level-2-only", "Between the areas"), ("level-1-2", "Both"), ("metric-style", "How large a metric may be"), ("wide", "Large metrics"), ("narrow", "Metrics up to 63"), ("net", "Address of this router: area, system ID and 00, like 49.0001.0000.0000.0001.00"), ("isis interface", "Interfaces that take part"), ("isis database", "The descriptions of all routers"), ("rip database", "All networks RIP knows"), ("iso", "Speak the language IS-IS uses"), ("level", "Level 1 inside an area, level 2 between areas"), ("level-capability", "On which levels this router works"), ("adjacency", "Neighbours"), ("wide-metrics-only", "Large metrics"), ("isis metric", "What the way through this interface costs"),
     ("spanning-tree", "Spanning tree: no loops between switches"), ("mode pvst", "One tree per VLAN"), ("rapid-pvst", "One tree per VLAN, faster"),
     ("mst", "Several VLANs share a tree"), ("spanning-tree mode", "Which spanning tree protocol"), ("extend", "The VLAN number is part of the bridge ID"),
     ("system-id", "The VLAN number is part of the bridge ID"), ("spanning-tree vlan", "The tree of a VLAN"), ("priority", "The lowest priority wins"),

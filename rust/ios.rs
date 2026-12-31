@@ -33,6 +33,8 @@ pub enum At {
     Vpn(char, String),
     /// A section that only a relative of Cisco has, and the port or neighbour inside it; see kin.rs.
     Kin(char, Vec<String>),
+    /// RIP, EIGRP or IS-IS with its number or name.
+    Igp(crate::igp::P, String),
     /// A section that is not simulated yet: its lines are reported, not applied.
     Skip(&'static str),
 }
@@ -171,9 +173,9 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "UP" "sl" "show spanning-tree" "sh-stp"
     "UP" "sl" "show spanning-tree vlan <1-4094>" "sh-stp"
 
-    "CIVRLDMBXGKTYZO" "" "end" "end"
-    "CIVRLDMBXGKTYZO" "" "exit" "up"
-    "CIVRLDMBXGKTYZO" "" "do LINE" "do"
+    "CIVRLDMBXGKTYZO678" "" "end" "end"
+    "CIVRLDMBXGKTYZO678" "" "exit" "up"
+    "CIVRLDMBXGKTYZO678" "" "do LINE" "do"
     "C" "" "hostname WORD" "host"
     "C" "" "no hostname" "no-host"
     "C" "" "interface IFACE" "int"
@@ -785,6 +787,7 @@ pub fn prompt(d: &Device, s: &Session) -> String {
             At::If(v) => return format!("{h}(config-if-{})#", short(v)),
             At::Vlan(v) => return format!("{h}(config-vlan-{})#", v[0]),
             At::Router(_) => return format!("{h}(config-router-ospf)#"),
+            At::Igp(p, _) => return format!("{h}(config-router-{})#", p.name()),
             At::Bgp(_) => return format!("{h}(config-router-bgp{})#", if s.path.is_empty() { "" } else { "-af" }),
             At::Map(n, _) => return format!("{h}(config-route-map-{n})#"),
             At::Ospf6(_) => return format!("{h}(config-ospfv3)#"),
@@ -805,6 +808,7 @@ pub fn prompt(d: &Device, s: &Session) -> String {
             At::If(v) => return format!("{h}(config-{})#", if v[0].starts_with("vlan") { "if-vlan" } else if v[0].starts_with("loop") { "loopback-if" } else if v[0].contains('.') { "subif" } else { "if" }),
             At::Vlan(v) => return format!("{h}(config-vlan-{})#", v[0]),
             At::Router(n) => return format!("{h}(config-ospf-{n})#"),
+            At::Igp(p, n) => return format!("{h}(config-{}-{n})#", p.name()),
             At::Acl(_) => return format!("{h}(config-acl-ip)#"),
             At::Pool(n) => return if n.is_empty() { format!("{h}(config-dhcp-server)#") } else { format!("{h}(config-dhcp-server-pool)#") },
             _ => {}
@@ -819,7 +823,7 @@ pub fn prompt(d: &Device, s: &Session) -> String {
         At::If(_) => format!("{h}(config-if)#"),
         At::Vlan(_) => format!("{h}(config-vlan)#"),
         At::Bgp(_) if !s.path.is_empty() => format!("{h}(config-router-af)#"),
-        At::Router(_) | At::Bgp(_) | At::Area(..) => format!("{h}(config-router)#"),
+        At::Router(_) | At::Bgp(_) | At::Area(..) | At::Igp(..) => format!("{h}(config-router)#"),
         At::Gate(..) => format!("{h}(config-if-vrrp)#"),
         At::Ospf6(_) => format!("{h}({})#", if d.vendor == Vendor::Cisco { "config-rtr" } else { "config-router-ospf3" }),
         At::Acl(n) => format!("{h}(config-{}-nacl)#", if d.acls.get(n).is_some_and(|a| a.basic) { "std" } else { "ext" }),
@@ -847,6 +851,7 @@ fn letter(at: &At) -> char {
         At::Ospf6(_) => 'X',
         At::Gate(..) => 'G',
         At::Vpn(c, _) | At::Kin(c, _) => *c,
+        At::Igp(p, _) => crate::igp::letter(*p),
     }
 }
 
@@ -1267,10 +1272,10 @@ pub(crate) fn table_of(common: &'static [Cmd], own: &'static [Cmd], not: &[&str]
 
 pub fn available(kind: Kind, mode: char, vendor: Vendor) -> Vec<&'static Cmd> {
     if vendor == Vendor::Aruba {
-        return table_of(CMDS, ARUBA, NOT_ARUBA, "no ", kind, mode);
+        return crate::igp::more(table_of(CMDS, ARUBA, NOT_ARUBA, "no ", kind, mode), kind, mode, vendor);
     }
     if vendor == Vendor::Arista {
-        return table_of(CMDS, ARISTA, NOT_ARISTA, "no ", kind, mode);
+        return crate::igp::more(table_of(CMDS, ARISTA, NOT_ARISTA, "no ", kind, mode), kind, mode, vendor);
     }
     let k = match kind {
         Kind::Router => 'r',
@@ -1278,7 +1283,7 @@ pub fn available(kind: Kind, mode: char, vendor: Vendor) -> Vec<&'static Cmd> {
         _ => 'l',
     };
     let table = if vendor.is_kin() { crate::kin::table(vendor) } else { CMDS };
-    table.iter().filter(|c| c.modes.contains(mode) && (c.only.is_empty() || c.only.contains(k))).collect()
+    crate::igp::more(table.iter().filter(|c| c.modes.contains(mode) && (c.only.is_empty() || c.only.contains(k))).collect(), kind, mode, vendor)
 }
 
 /// `show ... | include text`
@@ -1396,7 +1401,7 @@ impl Lab {
         };
         let mode = letter(&s.at);
         let mut m = find(mode);
-        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..) | At::Kin(..)) {
+        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..) | At::Kin(..) | At::Igp(..)) {
             // Global commands work inside a section and leave it.
             let global = find('C');
             if matches!(global, Match::Ok(..)) {
@@ -1435,7 +1440,7 @@ impl Lab {
             _ => {}
         }
         let later = LATER.iter().any(|(ms, w)| ms.contains(mode) && starts(w, first))
-            || matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..) | At::Kin(..)) && LATER.iter().any(|(ms, w)| *ms == "C" && starts(w, first));
+            || matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..) | At::Kin(..) | At::Igp(..)) && LATER.iter().any(|(ms, w)| *ms == "C" && starts(w, first));
         if mode == 'B' && first.len() >= 3 && "neighbor".starts_with(first) && known.split_whitespace().nth(2).is_some_and(|w| w.len() >= 3 && starts(PEER_LATER, w)) {
             return err("unsupported", NOT_YET);
         }
@@ -1474,7 +1479,7 @@ impl Lab {
             return self.ios_help(d, &Session { at: At::Priv, ..Default::default() }, line);
         }
         let table = Table { cmds: available(dev.kind, letter(&s.at), dev.vendor), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() };
-        let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..) | At::Kin(..)).then(|| line.trim_start().strip_prefix("do ")).flatten();
+        let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..) | At::Kin(..) | At::Igp(..)).then(|| line.trim_start().strip_prefix("do ")).flatten();
         if let Some(rest) = doing {
             return self.ios_help(d, &Session { at: At::Priv, ..Default::default() }, rest);
         }
@@ -1499,7 +1504,7 @@ impl Lab {
         if let (Some(rest), false) = (line.strip_prefix("do "), matches!(s.at, At::User | At::Priv)) {
             return self.ios_complete(d, &Session { at: At::Priv, ..Default::default() }, rest).map(|x| format!("do {x}"));
         }
-        try_mode(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..) | At::Kin(..)).then(|| try_mode('C')).flatten())
+        try_mode(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..) | At::Kin(..) | At::Igp(..)).then(|| try_mode('C')).flatten())
     }
 
     pub(crate) fn ios_run(&mut self, d: usize, s: &mut Session, id: &str, a: &[String]) -> Reply {
@@ -1605,6 +1610,8 @@ impl Lab {
             _ if id.starts_with("lg-") => return self.lag_run(d, s, id, a),
             _ if id.starts_with("ld-") => return self.lag_show(d, id),
             _ if id.starts_with("dr-") => return self.door_run(d, s, id, a),
+            _ if id.starts_with("ig-") => return self.igp_run(d, s, id, a),
+            _ if id.starts_with("gs-") => return self.igp_show(d, id),
             _ if id.starts_with("bg-") => return self.bgp_run(d, s, id, a),
             _ if id.starts_with("sb-") => return self.bgp_show(d, id, a),
             _ if id.starts_with("ru-") => return self.rules_run(d, s, id, a),

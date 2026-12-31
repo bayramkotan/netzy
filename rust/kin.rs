@@ -431,6 +431,9 @@ pub(crate) fn section(v: Vendor, kind: Kind, mode: char) -> bool {
         Kind::Switch => 's',
         _ => 'l',
     };
+    if matches!(mode, '6'..='8') {
+        return kind != Kind::Switch && crate::igp::commands(v).iter().any(|c| c.modes.contains(mode));
+    }
     table(v).iter().any(|c| c.modes.len() <= 2 && c.modes.contains(mode) && (c.only.is_empty() || c.only.contains(k)))
 }
 
@@ -920,6 +923,9 @@ fn stem(l: &str) -> String {
     let w: Vec<&str> = l.split(' ').collect();
     let first = |n: usize| w[..n.min(w.len())].join(" ");
     match &w[..] {
+        ["version" | "net" | "is-type" | "area" | "system-id" | "variance", _] => first(1),
+        ["isis", "metric", _] => first(2),
+        ["redistribute", ..] if l.contains(" metric ") => l.split(" metric ").next().unwrap().into(),
         ["ip", "address", rest @ ..] if rest.last() != Some(&"secondary") => first(2),
         ["crypto", "ipsec", "transform-set", _, ..] | ["tunnel", "protection", ..] => first(4),
         ["encryption" | "hash" | "authentication" | "group", ..] => first(1),
@@ -962,6 +968,7 @@ fn take(v: Vendor, l: &str) -> String {
         // The whole list of a trunk at Ruijie, as at Cisco; elsewhere VLANs come and go.
         ["switchport", "trunk", "allowed", "vlan", ..] if v == Vendor::Ruijie => "no switchport trunk allowed vlan".into(),
         ["redistribute", x, "subnets"] => format!("no redistribute {x}"),
+        ["redistribute", .., "subnets"] => format!("no {}", l.trim_end_matches(" subnets")),
         ["ip", "prefix-list", n, "seq", k, ..] => format!("no ip prefix-list {n} seq {k}"),
         ["ip", "route", ..] => format!("no {}", l.split(" name ").next().unwrap_or(l)),
         ["ip", "address", _, _] if v != Vendor::Dell => format!("no {l}"),
@@ -1419,7 +1426,7 @@ impl Lab {
                     t.push(format!("{:<32}{ip:<16}{mask:<16}{:<6}{on:<5}{on}", f.name, updown(!f.shutdown)));
                 }
             }
-            "kz-route" | "kz-route-s" | "kz-route-o" | "kz-route-b" => {
+            "kz-route" | "kz-route-s" | "kz-route-o" | "kz-route-b" | "kz-route-r" | "kz-route-i" => {
                 t.extend(["IPv4 Routing Table:".into(), "Status codes: *valid, >best, M: Master, S: Slave".into(), "    Dest                 Gw              Interface          Owner    Pri Metric".into()]);
                 for r in self.table(d) {
                     let owner = match (r.code, r.sub) {
@@ -1428,12 +1435,17 @@ impl Lab {
                         ('S', _) => "Static",
                         ('O', _) => "OSPF",
                         ('B', _) => "BGP",
+                        ('R', _) => "RIP",
+                        ('i', "L1") => "ISIS-L1",
+                        ('i', _) => "ISIS-L2",
                         _ => "Other",
                     };
                     let only = match id {
                         "kz-route-s" => owner == "Static",
                         "kz-route-o" => owner == "OSPF",
                         "kz-route-b" => owner == "BGP",
+                        "kz-route-r" => owner == "RIP",
+                        "kz-route-i" => owner.starts_with("ISIS"),
                         _ => a.first().and_then(|x| x.parse::<Ip>().ok()).is_none_or(|ip| r.net.contains(ip)),
                     };
                     if !only {

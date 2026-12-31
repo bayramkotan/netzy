@@ -169,7 +169,7 @@ impl Lab {
                 }
             }
             for r in self.table(d) {
-                if r.code == 'B' || r.code == 'O' && !deaf.is_empty() {
+                if matches!(r.code, 'B' | 'R' | 'D' | 'i') || r.code == 'O' && !deaf.is_empty() {
                     if r.code == 'B' && !notes.iter().any(|n| n.0 == "bgp") {
                         notes.push(("bgp", String::new()));
                     }

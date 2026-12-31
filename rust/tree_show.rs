@@ -27,7 +27,7 @@ fn boxed(head: &[&str], rows: &[Vec<String>]) -> String {
 
 impl Lab {
     /// The unit behind an interface: a port with an address or in a VLAN is its unit 0.
-    fn unit(&self, d: usize, i: usize) -> String {
+    pub(crate) fn unit(&self, d: usize, i: usize) -> String {
         let f = &self.devices[d].ifaces[i];
         if f.name.contains('.') { f.name.clone() } else { format!("{}.0", f.name) }
     }
@@ -151,7 +151,7 @@ impl Lab {
                 t.extend(dev.arp.iter().map(|(ip, l)| format!("{:<18}{:<16}{:<25}none", l.mac.to_string(), ip.to_string(), self.unit(d, l.iface))));
                 t.push(format!("Total entries: {}", dev.arp.len()));
             }
-            "sh-route" | "sh-route-to" | "sh-route-static" | "sh-route-direct" | "sh-route-ospf" | "sh-route-bgp" => {
+            "sh-route" | "sh-route-to" | "sh-route-static" | "sh-route-direct" | "sh-route-ospf" | "sh-route-bgp" | "sh-route-rip" | "sh-route-isis" => {
                 let all = self.table(d);
                 let to = a.first().and_then(|x| x.split('/').next()?.parse::<Ip>().ok());
                 let best = to.and_then(|x| all.iter().filter(|r| r.net.contains(x)).map(|r| r.net.len).max());
@@ -162,6 +162,8 @@ impl Lab {
                         "sh-route-static" => r.code == 'S',
                         "sh-route-direct" => r.code == 'C',
                         "sh-route-ospf" => r.code == 'O',
+                        "sh-route-rip" => r.code == 'R',
+                        "sh-route-isis" => r.code == 'i',
                         "sh-route-bgp" => r.code == 'B',
                         _ => true,
                     })
@@ -175,6 +177,8 @@ impl Lab {
                     let (proto, pref) = match r.code {
                         'S' => ("Static", r.distance),
                         'O' => ("OSPF", r.distance),
+                        'R' => ("RIP", r.distance),
+                        'i' => ("IS-IS", r.distance),
                         'B' => ("BGP", r.distance),
                         'L' => ("Local", 0),
                         _ => ("Direct", 0),
@@ -187,7 +191,7 @@ impl Lab {
                         _ => format!("via {out}"),
                     };
                     if last != Some(r.net) {
-                        t.push(format!("{:<19}*[{proto}/{pref}] {}{}", r.net.to_string(), span(self.now - dev.booted), if r.code == 'O' { format!(", metric {}", r.metric) } else { String::new() }));
+                        t.push(format!("{:<19}*[{proto}/{pref}] {}{}", r.net.to_string(), span(self.now - dev.booted), if matches!(r.code, 'O' | 'R' | 'i') { format!(", metric {}", r.metric) } else { String::new() }));
                     }
                     t.push(format!("{:20}{} {how}", "", if last == Some(r.net) { " " } else { ">" }));
                     last = Some(r.net);
@@ -393,6 +397,7 @@ impl Lab {
                         let kind = match r.code {
                             'S' => "static",
                             'O' => "ospfv2",
+                            'i' => "isis",
                             'B' => "bgp",
                             'L' => "host",
                             _ => "local",

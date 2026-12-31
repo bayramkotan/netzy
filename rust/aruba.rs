@@ -193,7 +193,7 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
         if let Some((x, _)) = l.split_once(" mode gre") {
             return x.into();
         }
-        for s in ["source ip", "destination ip", "tunnel source", "tunnel destination", "tunnel mode", "tunnel ipsec profile", "ip ospf cost", "ip ospf priority", "spanning-tree cost", "spanning-tree port-priority", "spanning-tree priority", "spanning-tree port-type", "spanning-tree mode", "lacp mode", "set local-preference", "set metric", "set weight", "set as-path prepend", "set ip next-hop", "match ip address prefix-list", "description", "router-id", "name", "banner motd", "hostname", "default-information originate"] {
+        for s in ["source ip", "destination ip", "tunnel source", "tunnel destination", "tunnel mode", "tunnel ipsec profile", "ip ospf cost", "ip ospf priority", "isis metric", "is-type", "net", "spanning-tree cost", "spanning-tree port-priority", "spanning-tree priority", "spanning-tree port-type", "spanning-tree mode", "lacp mode", "set local-preference", "set metric", "set weight", "set as-path prepend", "set ip next-hop", "match ip address prefix-list", "description", "router-id", "name", "banner motd", "hostname", "default-information originate"] {
             if l == s || l.starts_with(&format!("{s} ")) {
                 return s.into();
             }

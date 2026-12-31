@@ -103,6 +103,7 @@ pub(crate) fn read(n: &mut Device, rows: &[Row], behind: &dyn Fn(&Device, &str) 
             b.connected |= p.from.contains(&"direct");
             b.statics |= p.from.contains(&"static");
             b.ospf |= p.from.contains(&"ospf");
+            b.share.extend([crate::igp::Src::Rip, crate::igp::Src::Isis].into_iter().filter(|s| p.from.contains(&s.name())));
             x.next_self |= p.own;
             for n in &p.nets {
                 if n.len == 0 {
@@ -226,7 +227,8 @@ pub(crate) fn junos(d: &Device, unit: &dyn Fn(&Iface) -> String, t: &mut Vec<Str
         t.push(format!("{p} bgp-out term net{} then accept", k + 1));
         said = true;
     }
-    for (on, w) in [(b.connected, "direct"), (b.statics, "static"), (b.ospf, "ospf")] {
+    let more = |s: crate::igp::Src| b.share.contains(&s);
+    for (on, w) in [(b.connected, "direct"), (b.statics, "static"), (b.ospf, "ospf"), (more(crate::igp::Src::Rip), "rip"), (more(crate::igp::Src::Isis), "isis")] {
         if on {
             t.push(format!("{p} bgp-out term {w} from protocol {w}"));
             t.push(format!("{p} bgp-out term {w} then accept"));
@@ -312,7 +314,7 @@ pub(crate) fn srl(d: &Device, unit: &dyn Fn(&Iface) -> String, t: &mut Vec<Strin
             t.push(format!("set / network-instance default aggregate-routes route {s} summary-only true"));
         }
     }
-    let said = !b.nets.is_empty() || b.connected || b.statics || b.ospf || !b.sums.is_empty();
+    let said = !b.nets.is_empty() || b.connected || b.statics || b.ospf || !b.share.is_empty() || !b.sums.is_empty();
     t.extend(b.nets.iter().map(|n| format!("set / routing-policy prefix-set bgp-nets prefix {n} mask-length-range exact")));
     let ruled = |x: &Peer| rule_of(&x.map_out, &x.prefix_out).is_some();
     // Where a rule follows, the first policy only sorts out what may be told at all.
@@ -326,7 +328,7 @@ pub(crate) fn srl(d: &Device, unit: &dyn Fn(&Iface) -> String, t: &mut Vec<Strin
             t.push(format!("{y} statement 10 match prefix-set bgp-nets"));
             t.push(format!("{y} statement 10 action policy-result {then}"));
         }
-        for (on, k, w) in [(!b.sums.is_empty(), 15, "aggregate"), (b.connected, 20, "local"), (b.statics, 30, "static"), (b.ospf, 40, "ospfv2"), (name == "bgp-first", 50, "bgp")] {
+        for (on, k, w) in [(!b.sums.is_empty(), 15, "aggregate"), (b.connected, 20, "local"), (b.statics, 30, "static"), (b.ospf, 40, "ospfv2"), (b.share.contains(&crate::igp::Src::Isis), 45, "isis"), (name == "bgp-first", 50, "bgp")] {
             if on {
                 t.push(format!("{y} statement {k} match protocol {w}"));
                 t.push(format!("{y} statement {k} action policy-result {then}"));
@@ -409,7 +411,7 @@ pub(crate) fn ros(d: &Device, t: &mut Vec<String>, notes: &mut Vec<String>) {
         return;
     }
     t.extend(b.nets.iter().map(|n| format!("/ip firewall address-list add list=bgp-networks address={n}")));
-    let share: Vec<&str> = [(b.connected, "connected"), (b.statics, "static"), (b.ospf, "ospf")].into_iter().filter(|x| x.0).map(|x| x.1).collect();
+    let share: Vec<&str> = [(b.connected, "connected"), (b.statics, "static"), (b.ospf, "ospf")].into_iter().filter(|x| x.0).map(|x| x.1).chain(b.share.iter().map(|s| s.name())).collect();
     for (k, (ip, x)) in b.peers.iter().enumerate() {
         let mut l = format!("/routing bgp connection add name=peer{} remote.address={ip} remote.as={} as={} local.role={}", k + 1, x.asn, b.asn, if x.client { "ibgp-rr" } else { sorts(d, x.asn) });
         let mut p = |k: &str, v: String| l += &format!(" {k}={v}");

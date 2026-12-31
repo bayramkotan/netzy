@@ -86,7 +86,7 @@ pub(crate) fn junos_read(rows: &[Row]) -> Policies {
         let t = &mut terms[k];
         let len = |k: usize| a.get(k).and_then(|x| x.trim_start_matches('/').parse::<u8>().ok()).unwrap_or(32).min(32);
         match what {
-            "static" | "direct" | "ospf" | "bgp" | "aggregate" => t.from.push(match what { "static" => "static", "direct" => "direct", "ospf" => "ospf", "bgp" => "bgp", _ => "aggregate" }),
+            "static" | "direct" | "ospf" | "bgp" | "aggregate" | "rip" | "isis" => t.from.push(match what { "rip" => "rip", "isis" => "isis", "static" => "static", "direct" => "direct", "ospf" => "ospf", "bgp" => "bgp", _ => "aggregate" }),
             "filter" => t.nets.push((net(&a[0]), None, None)),
             "long" => t.nets.push((net(&a[0]), None, Some(32))),
             "longer" => t.nets.push((net(&a[0]), Some(net(&a[0]).len + 1), None)),
@@ -209,6 +209,7 @@ pub(crate) fn srl_read(rows: &[Row]) -> Policies {
             "static" => t.from.push("static"),
             "local" => t.from.push("direct"),
             "ospf" => t.from.push("ospf"),
+            "isis" => t.from.push("isis"),
             "bgp" => t.from.push("bgp"),
             "agg" => t.from.push("aggregate"),
             "use" => t.uses.push(a[2].clone()),

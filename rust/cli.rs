@@ -2121,6 +2121,7 @@ fn said(key: &str, args: &Value) -> String {
         "not_routing" => "has several gateways and does not route (ip routing is missing)",
         "ospf_problem" | "gate_problem" | "bundle_problem" => "{port}: {why}",
         "ospf6_problem" => "IPv6, {port}: {why}",
+        "igp_problem" => "{protocol}, {port}: {why}",
         "ospf6_id" => "OSPFv3 has no router id and does nothing: it needs one, or an IPv4 address",
         "six_off" => "it has IPv6 addresses, but does not pass IPv6 on: computers behind it get no IPv6 address",
         "six_silent" => "{port} does not say its IPv6 network: computers there get no address",

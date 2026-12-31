@@ -257,6 +257,10 @@ pub struct Iface {
     /// OSPF switched on for this interface alone.
     pub ospf_area: Option<u32>,
     pub ospf_passive: Option<bool>,
+    pub igp: BTreeMap<crate::igp::P, crate::igp::On>,
+    /// Kilobits a second and tens of microseconds, as written at Cisco.
+    pub bandwidth: Option<u32>,
+    pub delay: Option<u32>,
     /// The bundle a port belongs to, and how it finds out about the other end.
     pub bundle: Option<(u16, crate::lag::Bond)>,
     /// Shared gateway addresses (VRRP, HSRP) by group.
@@ -344,6 +348,7 @@ pub struct Device {
     pub banner: String,
     pub stp: crate::proto::Stp,
     pub ospf: Option<crate::proto::Ospf>,
+    pub igp: BTreeMap<crate::igp::P, crate::igp::Igp>,
     pub bgp: Option<crate::bgp::Bgp>,
     pub vpn: crate::tunnel::Vpn,
     pub acls: BTreeMap<String, crate::acl::Acl>,
@@ -425,6 +430,7 @@ impl Device {
             banner: String::new(),
             stp: crate::proto::Stp::new(vendor),
             ospf: None,
+            igp: BTreeMap::new(),
             bgp: None,
             vpn: Default::default(),
             acls: BTreeMap::new(),
@@ -489,6 +495,7 @@ impl Device {
         self.banner.clear();
         self.stp = crate::proto::Stp::new(self.vendor);
         self.ospf = None;
+        self.igp.clear();
         self.bgp = None;
         self.lldp = None;
         self.no_cdp = false;
@@ -598,6 +605,9 @@ impl Device {
             ospf_prio: None,
             ospf_area: None,
             ospf_passive: None,
+            igp: BTreeMap::new(),
+            bandwidth: None,
+            delay: None,
             gates: BTreeMap::new(),
             six: Default::default(),
             tunnel: None,
@@ -637,6 +647,7 @@ impl Device {
         n.stp = crate::proto::Stp::new(self.vendor);
         n.stp.off = Vlans::all();
         n.ospf = None;
+        n.igp.clear();
         n.bgp = None;
         n.lldp = None;
         n.no_cdp = false;
@@ -1162,6 +1173,10 @@ impl Lab {
             left.sort_by_key(|r| r.distance);
             if dev.ospf.is_some() {
                 out.extend(self.ospf().routes.get(&d).into_iter().flatten().cloned());
+            }
+            if !dev.igp.is_empty() {
+                let st = self.igp();
+                out.extend(crate::igp::P::ALL.iter().filter_map(|p| st.routes.get(&(*p, d))).flatten().cloned());
             }
             if bgp && dev.bgp.is_some() {
                 out.extend(self.bgp().routes.get(&d).into_iter().flatten().cloned());

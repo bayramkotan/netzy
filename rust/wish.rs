@@ -54,7 +54,12 @@ impl Lab {
             let l = l.trim_start().strip_prefix("no ").unwrap_or(l.trim_start());
             ["ip dhcp ", "ip nat ", "service dhcp", "crypto ", "tunnel protection", "tunnel mode ipsec"].iter().any(|w| l.starts_with(w))
         };
-        let arista = dev.vendor == Vendor::Arista && lines.iter().any(services);
+        // RIP and IS-IS too.
+        let igp = |l: &String| {
+            let l = l.trim_start().strip_prefix("no ").unwrap_or(l.trim_start());
+            ["router rip", "router isis", "router eigrp", "ip router isis", "isis ", "redistribute rip", "redistribute isis", "redistribute eigrp"].iter().any(|w| l.starts_with(w))
+        };
+        let arista = dev.vendor == Vendor::Arista && lines.iter().any(|l| services(l) || igp(l));
         if !wished(dev.vendor) && !arista {
             // Cisco and Arista are spoken to as they are; only tried out.
             let mut lab = self.copy();

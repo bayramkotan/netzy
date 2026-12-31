@@ -119,6 +119,8 @@ pub fn ios_ospf_config(d: &Device) -> Vec<String> {
     if o.statics {
         t.push(format!(" redistribute static{more}"));
     }
+    let with = |l: String| if matches!(d.vendor, Vendor::Cisco | Vendor::Ruijie) { format!(" {l}{more}") } else { format!(" {l}") };
+    t.extend(crate::igp::shares(d, &o.share).into_iter().map(with));
     if o.passive {
         t.push(" passive-interface default".into());
     }
@@ -195,6 +197,7 @@ pub fn vrp_ospf_config(d: &Device) -> Vec<String> {
     if o.statics {
         t.push(" import-route static".into());
     }
+    t.extend(crate::igp::shares(d, &o.share).into_iter().map(|l| format!(" {l}")));
     if o.passive {
         t.push(" silent-interface all".into());
     }
@@ -562,11 +565,20 @@ impl Lab {
             let rest = self.ios_proto_show(d, "sh-protocols2", a).out;
             let own = self.bgp();
             let yes = |x: bool| if x { "enabled" } else { "disabled" };
-            t.push(format!("{rest}\n\nRouting Protocol is \"bgp {}\"\n  Outgoing update filter list for all interfaces is not set\n  Incoming update filter list for all interfaces is not set\n  IGP synchronization is disabled\n  Automatic route summarization is disabled\n  Redistributing connected is {}, static is {}, ospf is {}\n  Neighbor(s):\n    Address          AS", b.asn, yes(b.connected), yes(b.statics), yes(b.ospf)));
+            t.push(format!("{rest}\n\nRouting Protocol is \"bgp {}\"\n  Outgoing update filter list for all interfaces is not set\n  Incoming update filter list for all interfaces is not set\n  IGP synchronization is disabled\n  Automatic route summarization is disabled\n  Redistributing connected is {}, static is {}, ospf is {}{}\n  Neighbor(s):\n    Address          AS", b.asn, yes(b.connected), yes(b.statics), yes(b.ospf), b.share.iter().map(|s| format!(", {} is enabled", s.name())).collect::<String>()));
             t.extend(b.peers.iter().map(|(i, p)| format!("    {:<17}{}", i.to_string(), p.asn)));
             t.push("  Routing Information Sources:\n    Gateway         Distance      Last Update".into());
             t.extend(own.talks.get(&d).into_iter().flatten().filter(|x| x.why.is_none()).map(|x| format!("    {:<16}{:<14}00:00:00", x.peer.to_string(), if x.external { 20 } else { 200 })));
             t.push("  Distance: external 20 internal 200 local 200".into());
+            return ok(t.join("\n"));
+        }
+        if let ("sh-protocols" | "sh-protocols2", false) = (id, dev.igp.is_empty()) {
+            // These first, then OSPF if there is one.
+            t.extend(self.igp_protocols(d));
+            if dev.ospf.is_some() {
+                t.push(String::new());
+                t.push(self.ios_proto_show(d, "sh-protocols3", a).out);
+            }
             return ok(t.join("\n"));
         }
         let st = self.ospf();

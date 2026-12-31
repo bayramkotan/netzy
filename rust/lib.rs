@@ -25,6 +25,7 @@ mod peers;
 mod policy;
 pub mod gear;
 pub mod bgp;
+pub mod igp;
 mod meet;
 pub mod rules;
 pub mod gate;

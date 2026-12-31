@@ -63,6 +63,9 @@ Every device answers in its own language, and all of them work in one network. `
 | VLANs, trunks, static routes | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Spanning tree | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✓ | ✓ | ✓ | ✓ |
 | OSPF | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| IS-IS | ✓ | ✓ | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✓ |
+| RIP | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✓ | ✓ | – | ✓ |
+| EIGRP | ✓ | – | – | – | – | – | – | – | – | – | – |
 | BGP | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | BGP with prefix lists, route policies, passwords, groups, summaries, route reflectors | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | LLDP neighbours | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -253,6 +256,10 @@ It asks who is there, which of ten usual ports are open, and, where a device ans
 | Ethernet | MAC learning and ageing, flooding, VLANs, access and trunk ports, native and allowed VLANs, trunk negotiation |
 | Spanning tree | on from the start; a tree per VLAN on Cisco (PVST+, Rapid PVST+), one for all on the others (MSTP, RSTP), and all of them in one network. SR Linux has none, as on the device. Priorities, `root primary`, costs, port priorities, edge ports |
 | OSPF | areas and border routers, router IDs, costs, passive interfaces, designated routers, default route, redistribution; all vendors as neighbours. A missing neighbour is explained: `no neighbour R2: area 0 here, area 1 there` |
+| IS-IS | level 1 and level 2, areas and the way out of them, NET, metrics, passive interfaces, default route, all vendors that have it as neighbours. `nz check` says why two are none: `no neighbour R2: area 49.0001 here, area 49.0002 there, and only level 2 joins areas` |
+| RIP | versions 1 and 2, whole classes and automatic summaries, silent interfaces, fifteen hops. Junos tells nothing until a policy lets it out, and netzy says so |
+| EIGRP | the composite metric with bandwidth and delay, successors and spare ways, `variance`, routes from outside, topology table; only on Cisco, as on real devices |
+| Redistribution | connected and static routes, OSPF, RIP, EIGRP and IS-IS into each other and into BGP, in the words of every vendor. Cisco wants a metric for RIP and EIGRP and tells nothing without one |
 | IPv4 | ARP and proxy ARP, longest match, static, default and floating static routes, subinterfaces (802.1Q), VLAN interfaces, loopbacks, secondary addresses, TTL |
 | Access lists | permit and deny by source, destination and protocol (ip, icmp, tcp, udp), in or out at interfaces with an address: Cisco, Arista and Aruba lists, Huawei and HPE `acl`, Junos firewall filters, SR Linux ACLs, RouterOS `/ip firewall filter` in the forward chain. A dropped packet names the rule. Ports of TCP and UDP (`eq`, `range`, `gt`, `lt`) in all eleven languages; `neq` and logging are not simulated |
 | DHCP | address pools with exclusions, gateway and name server, relays, and computers that ask (`ip dhcp`); in the words of every vendor. SR Linux has only the relay. Lease times are read and not simulated |
@@ -273,7 +280,7 @@ It asks who is there, which of ten usual ports are open, and, where a device ans
 
 ## What is not
 
-A command that exists on real devices but not here says so (`% netzy does not simulate this command yet.`) instead of pretending. Spanning tree and OSPF are always in the state they settle in, and convergence takes no time. Their messages can be watched and recorded: `nz talk ospf` tells the way from the first hello to the full neighbour, with real hello, database, request, update and acknowledge packets, and `nz talk stp` the election of the root. A loop of switches without spanning tree ends as a reported broadcast storm. Bundles on Juniper, Nokia, MikroTik and Aruba, OSPFv3 on Nokia and MikroTik, access lists for IPv6, and IS-IS are planned on the same engine; until then a device exchanged for one of these says what was left out.
+A command that exists on real devices but not here says so (`% netzy does not simulate this command yet.`) instead of pretending. Spanning tree and the routing protocols are always in the state they settle in, and convergence takes no time. Their messages can be watched and recorded: `nz talk ospf` tells the way from the first hello to the full neighbour, with real hello, database, request, update and acknowledge packets, and `nz talk stp` the election of the root. A loop of switches without spanning tree ends as a reported broadcast storm. The messages of RIP, EIGRP and IS-IS cannot be watched yet. Access lists for IPv6, MPLS, VXLAN and quality of service are planned on the same engine. A device exchanged for one of a vendor that does not have something says what was left out.
 
 ## As a library
 

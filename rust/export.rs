@@ -71,7 +71,8 @@ pub(crate) fn write(n: &Device, compact: bool) -> (Vec<String>, Vec<String>) {
                 && f.six == Default::default()
                 && f.gates.is_empty()
                 && f.relay.is_empty()
-                && (f.stp_cost, f.stp_prio, f.ospf_cost, f.ospf_prio, f.ospf_area) == (None, None, None, None, None);
+                && (f.stp_cost, f.stp_prio, f.ospf_cost, f.ospf_prio, f.ospf_area) == (None, None, None, None, None)
+                && f.igp.is_empty();
             Port { f, name: f.name.clone(), area: area_of(n, i), quiet: passive(n, i), touched: !compact || !(plain || matches!(f.kind, PortKind::Svi(1)) && f.ips.is_empty() && f.six == Default::default()) }
         })
         .collect();
@@ -251,7 +252,7 @@ fn mikrotik(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
         if let Some(always) = o.default {
             l += &format!(" originate-default={}", if always { "always" } else { "if-installed" });
         }
-        let share: Vec<&str> = [(o.connected, "connected"), (o.statics, "static")].into_iter().filter(|x| x.0).map(|x| x.1).collect();
+        let share: Vec<&str> = [(o.connected, "connected"), (o.statics, "static")].into_iter().filter(|x| x.0).map(|x| x.1).chain(o.share.iter().map(|s| s.name())).collect();
         if !share.is_empty() {
             l += &format!(" redistribute={}", share.join(","));
         }
@@ -275,6 +276,7 @@ fn mikrotik(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             }
         }
     }
+    crate::igp::ros_write(d, &iface, &mut t);
     for p in list.iter().filter(|p| !p.f.ips.is_empty()) {
         for (way, a) in [("in", &p.f.acl_in), ("out", &p.f.acl_out)] {
             let Some((name, a)) = a.as_ref().and_then(|a| d.acls.get_key_value(a)) else { continue };
@@ -571,6 +573,7 @@ fn juniper(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             }
         }
     }
+    crate::igp::junos_write(d, &unit, &mut t);
     crate::tunnel::junos_write(d, &unit, &mut t);
     crate::peers::junos(d, &unit, &mut t);
     services_junos(d, list, &unit, &mut t, notes);
@@ -851,7 +854,7 @@ fn nokia(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
                 t.push(format!("{l} priority {c}"));
             }
         }
-        if o.statics || o.connected || o.default.is_some() {
+        if o.statics || o.connected || o.default.is_some() || !o.share.is_empty() {
             // One policy says what else is told to the neighbours.
             let y = "set / routing-policy policy ospf-out";
             let default = d.routes.iter().any(|r| r.net.len == 0);
@@ -861,7 +864,7 @@ fn nokia(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
                 t.push(format!("{y} statement 10 match prefix-set default-route"));
                 t.push(format!("{y} statement 10 action policy-result {}", if o.default.is_some() { "accept" } else { "reject" }));
             }
-            for (on, n, word) in [(o.statics, 20, "static"), (o.connected, 30, "local")] {
+            for (on, n, word) in [(o.statics, 20, "static"), (o.connected, 30, "local"), (o.share.contains(&crate::igp::Src::Isis), 40, "isis")] {
                 if on {
                     t.push(format!("{y} statement {n} match protocol {word}"));
                     t.push(format!("{y} statement {n} action policy-result accept"));
@@ -873,6 +876,7 @@ fn nokia(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             }
         }
     }
+    crate::igp::srl_write(d, &unit, &mut t);
     crate::peers::srl(d, &unit, &mut t);
     for p in list.iter().filter(|p| !p.f.ips.is_empty()) {
         t.extend(p.f.relay.iter().map(|s| format!("{} ipv4 dhcp-relay server {s}", set(&unit(p.f)))));
@@ -953,6 +957,7 @@ fn aruba(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
         if o.statics {
             t.push("    redistribute static".into());
         }
+        t.extend(crate::igp::shares(d, &o.share).into_iter().map(|l| format!("    {l}")));
         if let Some(always) = o.default {
             t.push(format!("    default-information originate{}", if always { " always" } else { "" }));
         }
@@ -961,6 +966,7 @@ fn aruba(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
         areas.dedup();
         t.extend(areas.iter().map(|a| format!("    area {}", area_text(*a))));
     }
+    t.extend(crate::igp::ios_config(d));
     t.extend(crate::six::config(d));
     if d.ifaces.iter().any(|f| !f.gates.is_empty()) {
         t.push("router vrrp enable".into());
@@ -1022,6 +1028,7 @@ fn aruba(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             own.extend(crate::gate::config(d, i));
             own.extend(crate::acl::ios_iface(d, i));
             own.extend(crate::services::iface_config(d, i));
+            own.extend(crate::igp::ios_iface(d, i));
         }
         if let Some(a) = p.area {
             own.push(format!("ip ospf {process} area {}", area_text(a)));

@@ -74,7 +74,7 @@ impl Engine {
     /// Reads a saved lab. The second part lists configuration lines that did not work.
     pub fn load(v: &Value) -> Result<(Engine, Vec<Value>), String> {
         match v["netzy"].as_u64() {
-            Some(1..=14) => {}
+            Some(1..=15) => {}
             Some(_) => return Err("this lab was written by a newer netzy".into()),
             None => return Err("this is not a netzy lab".into()),
         }
@@ -203,6 +203,7 @@ impl Engine {
             }
         };
         let version = if l.devices.iter().any(late) { 14 } else { version };
+        let version = if l.devices.iter().any(|d| !d.igp.is_empty() || d.ifaces.iter().any(|f| f.bandwidth.is_some() || f.delay.is_some())) { 15 } else { version };
         let mut v = json!({"netzy": version, "name": l.name, "devices": devices, "links": links});
         if !l.plan.is_null() {
             v["plan"] = l.plan.clone();
@@ -249,7 +250,7 @@ impl Engine {
             json!({
                 "process": o.process, "router_id": st.ids.get(&d).map(|i| i.to_string()), "own_id": o.id.map(|i| i.to_string()),
                 "networks": o.nets.iter().map(|(ip, w, a)| json!({"address": ip.to_string(), "wildcard": w.to_string(), "area": a})).collect::<Vec<_>>(),
-                "passive": o.passive, "default": o.default.map(|a| if a { "always" } else { "known" }), "static": o.statics, "connected": o.connected,
+                "passive": o.passive, "default": o.default.map(|a| if a { "always" } else { "known" }), "static": o.statics, "connected": o.connected, "takes": o.share.iter().map(|s| s.name()).collect::<Vec<_>>(),
                 "neighbors": st.neighbors.get(&d).into_iter().flatten().map(|n| json!({"interface": name(n.iface), "device": l.devices[n.dev].name, "address": n.ip.to_string(), "id": n.id.to_string(), "area": n.area, "state": n.state})).collect::<Vec<_>>(),
                 "problems": st.problems.get(&d).into_iter().flatten().map(|(i, w)| json!({"interface": name(*i), "text": w})).collect::<Vec<_>>(),
             })
@@ -322,7 +323,7 @@ impl Engine {
             let st = l.bgp();
             json!({
                 "as": b.asn, "router_id": st.ids.get(&d).map(|i| i.to_string()), "own_id": b.id.map(|i| i.to_string()), "networks": b.nets.iter().map(|n| n.to_string()).collect::<Vec<_>>(),
-                "connected": b.connected, "static": b.statics, "ospf": b.ospf,
+                "connected": b.connected, "static": b.statics, "ospf": b.ospf, "takes": b.share.iter().map(|s| s.name()).collect::<Vec<_>>(),
                 "peers": st.talks.get(&d).into_iter().flatten().map(|t| {
                     let p = &b.peers[&t.peer];
                     json!({"address": t.peer.to_string(), "as": t.asn, "device": t.dev.map(|x| l.devices[x].name.clone()), "up": t.why.is_none(), "problem": t.why, "external": t.external, "description": p.desc, "weight": p.weight, "default": p.default, "next_self": p.next_self, "off": p.off, "from": t.mine.map(|x| x.to_string()),
@@ -341,7 +342,7 @@ impl Engine {
             "x": v.pos.map(|p| p.0), "y": v.pos.map(|p| p.1), "gateway": v.gateway.map(|g| g.to_string()),
             "interfaces": ifaces,
             "vlans": v.vlans.iter().map(|(n, x)| json!({"id": n, "name": x})).collect::<Vec<_>>(),
-            "routes": routes, "tree": tree, "ospf": ospf, "bgp": bgp,
+            "routes": routes, "tree": tree, "ospf": ospf, "bgp": bgp, "igp": l.igp_state(d), "can_route": crate::igp::P::ALL.iter().filter(|p| v.vendor.routes_with(**p)).map(|p| p.name()).collect::<Vec<_>>(),
             "six": self.state6(d), "ip_routing": v.ip_routing, "banner": v.banner, "saved": v.startup.as_ref().is_some_and(|s| *s == dialect::config(v, true)), "startup": v.startup.is_some(),
             "statics": v.routes.iter().map(|r| json!({"network": r.net.to_string(), "via": r.via.map(|x| x.to_string()), "interface": r.out, "distance": r.distance, "name": r.name})).collect::<Vec<_>>(),
             "acls": v.acls.iter().map(|(n, a)| json!({"name": n, "basic": a.basic, "rules": a.rules.iter().map(|r| json!({"seq": r.seq, "permit": r.permit, "protocol": r.proto.name(), "from_port": r.sport.map(crate::acl::ports_text), "to_port": r.dport.map(crate::acl::ports_text),
@@ -1003,8 +1004,8 @@ pub fn commands(kind: Kind, vendor: Vendor) -> Vec<Value> {
         return crate::tree::commands(vendor, kind).iter().map(|(m, c)| json!({"mode": m, "command": c})).collect();
     }
     let modes: &[(char, &str)] = match vendor.family() {
-        Vendor::Cisco => &[('U', "user"), ('P', "privileged"), ('C', "config"), ('I', "interface"), ('V', "vlan"), ('R', "router"), ('L', "access list"), ('D', "dhcp pool"), ('M', "route map"), ('B', "bgp"), ('X', "ospfv3"), ('K', "ike proposal"), ('T', "ipsec transform"), ('Y', "ipsec profile"), ('O', "ip security")],
-        _ => &[('U', "user"), ('S', "system"), ('I', "interface"), ('V', "vlan"), ('R', "ospf"), ('A', "ospf area"), ('L', "access list"), ('D', "address pool"), ('B', "bgp"), ('X', "ospfv3"), ('K', "ike proposal"), ('T', "ipsec proposal"), ('Y', "ipsec profile"), ('Z', "ike peer"), ('W', "ike keychain"), ('M', "route policy")],
+        Vendor::Cisco => &[('U', "user"), ('P', "privileged"), ('C', "config"), ('I', "interface"), ('V', "vlan"), ('R', "router"), ('L', "access list"), ('D', "dhcp pool"), ('M', "route map"), ('B', "bgp"), ('X', "ospfv3"), ('K', "ike proposal"), ('T', "ipsec transform"), ('Y', "ipsec profile"), ('O', "ip security"), ('6', "rip"), ('7', "eigrp"), ('8', "isis")],
+        _ => &[('U', "user"), ('S', "system"), ('I', "interface"), ('V', "vlan"), ('R', "ospf"), ('A', "ospf area"), ('L', "access list"), ('D', "address pool"), ('B', "bgp"), ('X', "ospfv3"), ('K', "ike proposal"), ('T', "ipsec proposal"), ('Y', "ipsec profile"), ('Z', "ike peer"), ('W', "ike keychain"), ('M', "route policy"), ('6', "rip"), ('8', "isis")],
     };
     let mut own = modes.to_vec();
     if vendor.is_kin() {
@@ -1018,6 +1019,7 @@ pub fn commands(kind: Kind, vendor: Vendor) -> Vec<Value> {
         'R' | 'A' | 'B' | 'X' | 'M' => kind != Kind::Switch,
         'W' => kind != Kind::Switch && vendor == Vendor::Comware,
         'O' => kind != Kind::Switch && vendor == Vendor::Arista,
+        c @ '6'..='8' => kind != Kind::Switch && crate::igp::commands(vendor).iter().any(|x| x.modes.contains(c)),
         'K' | 'T' | 'Y' | 'Z' => kind != Kind::Switch && vendor.encrypts(),
         _ => true,
     }) {

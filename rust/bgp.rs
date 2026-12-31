@@ -48,6 +48,8 @@ pub struct Bgp {
     pub connected: bool,
     pub statics: bool,
     pub ospf: bool,
+    /// What it takes from RIP, EIGRP and IS-IS.
+    pub share: std::collections::BTreeSet<crate::igp::Src>,
     /// Settings that several neighbours share. The neighbours have them as well; this is what the configuration says.
     pub groups: BTreeMap<String, Peer>,
     /// Many networks told as one, and whether that is all that is told.
@@ -285,8 +287,9 @@ impl Lab {
             // Exactly this network has to be in the table.
             table.iter().filter(|r| r.net == *n && r.code != 'L').take(1).for_each(|r| add(r, 'i'));
         }
-        for r in table.iter().filter(|r| r.net.len > 0) {
-            if r.code == 'C' && b.connected || r.code == 'S' && b.statics || r.code == 'O' && b.ospf {
+        let taken: Vec<Net> = if b.share.is_empty() { vec![] } else { let st = self.igp(); b.share.iter().flat_map(|s| self.known_to(d, *s, Some(&st.routes))).collect() };
+        for r in table.iter().filter(|r| r.net.len > 0 && r.code != 'L') {
+            if r.code == 'C' && b.connected || r.code == 'S' && b.statics || r.code == 'O' && b.ospf || taken.contains(&r.net) {
                 add(r, '?');
             }
         }
@@ -874,6 +877,7 @@ pub fn config(d: &Device) -> Vec<String> {
                     p(format!("redistribute {w}"));
                 }
             }
+            crate::igp::shares(d, &b.share).into_iter().for_each(&mut p);
             t.insert(0, format!("router bgp {}", b.asn));
             t.push("!".into());
         }
@@ -928,6 +932,7 @@ pub fn config(d: &Device) -> Vec<String> {
                     inner.push(format!("import-route {w}"));
                 }
             }
+            inner.extend(crate::igp::shares(d, &b.share));
             if hp {
                 p("address-family ipv4 unicast".into());
             }
@@ -970,6 +975,7 @@ pub fn config(d: &Device) -> Vec<String> {
                     inner.push(format!("redistribute {w}"));
                 }
             }
+            inner.extend(crate::igp::shares(d, &b.share));
             t.push("    address-family ipv4 unicast".into());
             t.extend(inner.into_iter().map(|l| format!("        {l}")));
             t.push("    exit-address-family".into());

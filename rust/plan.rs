@@ -937,6 +937,11 @@ impl Lab {
             for t in self.bgp().talks.get(&d).into_iter().flatten().filter(|t| t.why.as_deref().is_some_and(|w| !w.starts_with("switched off"))) {
                 say("warn", "bgp_problem", name, json!({"peer": t.peer.to_string(), "why": t.why}), none.clone());
             }
+            for p in crate::igp::P::ALL {
+                for (i, w) in self.igp().problems.get(&(p, d)).into_iter().flatten() {
+                    say("warn", "igp_problem", name, json!({"protocol": p.plain(), "port": dev.ifaces[*i].name, "why": w}), none.clone());
+                }
+            }
             for ((_, i), s) in self.tunnels().iter().filter(|x| x.0 .0 == d) {
                 if let Some(w) = &s.problem {
                     say(if s.works { "warn" } else { "bad" }, "tunnel_problem", name, json!({"port": dev.ifaces[*i].name, "why": w}), none.clone());

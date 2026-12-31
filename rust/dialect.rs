@@ -191,10 +191,10 @@ impl Lab {
                     Vendor::Cisco => {
                         t.starts_with("Building configuration")
                             || t.starts_with("Current configuration")
-                            || t.starts_with("version ")
+                            || t.starts_with("version ") && !matches!(t, "version 1" | "version 2")
                             || matches!(t, "end" | "configure terminal" | "conf t") || matches!(t, "enable" | "en") && !l.starts_with(' ')
                     }
-                    _ => t.starts_with("version ") || t.starts_with(['!', '<']) || t.starts_with("[V") || matches!(t, "return" | "system-view" | "sys"),
+                    _ => t.starts_with("version ") && !matches!(t, "version 1" | "version 2") || t.starts_with(['!', '<']) || t.starts_with("[V") || matches!(t, "return" | "system-view" | "sys"),
                 };
             if s.banner.is_none() && frame {
                 continue;

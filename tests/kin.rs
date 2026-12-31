@@ -78,6 +78,8 @@ fn every_command_in_the_list_is_understood() {
                     "dhcp relay group" => vec!["enable", "configure terminal", "ip dhcp relay server group 1"],
                     "bgp neighbor" => vec!["enable", "configure terminal", "router bgp 1", "neighbor 1.1.1.1"],
                     "bgp neighbor ipv4" => vec!["enable", "configure terminal", "router bgp 1", "neighbor 1.1.1.1", "remote-as 2", "address-family ipv4 unicast"],
+                    "rip" => vec!["enable", "configure terminal", "router rip"],
+                    "isis" => vec!["enable", "configure terminal", "router isis"],
                     "vrrp group" => vec!["enable", "configure terminal", i, "vrrp-group 1"],
                     m => panic!("{v}: what is {m}? {c}"),
                 };
