@@ -12,6 +12,7 @@ pub(crate) fn settle(d: &mut Device, text: Vec<String>) {
         // What was learned points at interfaces by their position.
         n.forget();
     }
+    n.sync_lags();
     n.leases.retain(|_, l| n.pools.contains_key(&l.1));
     n.text = text;
     if n.vendor == Vendor::Mikrotik {
@@ -178,7 +179,7 @@ impl Lab {
         let mut s = Session::config();
         let mut bad = vec![];
         // The relatives of Cisco have sections inside sections: a line further out leaves those inside.
-        let nested = !host && self.devices[d].vendor.is_kin() && text.lines().any(|l| l.starts_with(' '));
+        let nested = !host && (self.devices[d].vendor.is_kin() && text.lines().any(|l| l.starts_with(' ')) || self.devices[d].vendor == Vendor::Arista && text.lines().any(|l| l.starts_with("ip security")));
         let mut depth: Vec<usize> = vec![];
         for (n, l) in text.lines().enumerate() {
             let t = l.trim();

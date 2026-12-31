@@ -28,6 +28,7 @@ static MENUS: &[Menu] = &[
     m("system identity", "name", false),
     m("system note", "show-at-login note", false),
     m("interface ethernet", "name disabled comment", true),
+    m("interface bonding", "name slaves mode transmit-hash-policy lacp-rate comment disabled", true),
     m("interface bridge", "name protocol-mode priority vlan-filtering disabled comment", true),
     m("interface bridge port", "bridge interface pvid edge path-cost priority frame-types comment disabled", true),
     m("interface bridge vlan", "bridge tagged untagged vlan-ids comment disabled", true),
@@ -47,7 +48,8 @@ static MENUS: &[Menu] = &[
     m("ip dhcp-relay", "name interface dhcp-server local-address comment disabled", true),
     m("ip firewall nat", "chain in-interface out-interface src-address dst-address protocol src-port dst-port action to-addresses to-ports comment disabled", true),
     m("ip firewall address-list", "list address comment disabled", true),
-    m("routing bgp connection", "name remote.address remote.as as router-id local.role local.address multihop output.network output.redistribute output.default-originate nexthop-choice comment disabled", true),
+    m("routing filter rule", "chain rule comment disabled", true),
+    m("routing bgp connection", "name remote.address remote.as as router-id local.role local.address multihop output.network output.redistribute output.default-originate nexthop-choice input.filter output.filter-chain tcp-md5-key hold-time keepalive-time comment disabled", true),
     m("routing ospf instance", "name version router-id originate-default redistribute comment disabled", true),
     m("routing ospf area", "name area-id instance type comment disabled", true),
     m("routing ospf interface-template", "area interfaces networks cost priority passive type comment disabled", true),
@@ -55,7 +57,7 @@ static MENUS: &[Menu] = &[
 /// Menus that only show something.
 static VIEWS: &[&str] = &["interface", "interface bridge host", "ip arp", "ip dhcp-server lease", "ip firewall connection", "ip neighbor", "ip ipsec active-peers", "ip ipsec installed-sa", "ipv6 neighbor", "routing bgp session", "routing ospf neighbor", "routing ospf interface", "system resource"];
 const LATER: &str = "caps-man certificate console disk dude file log mpls partitions port ppp queue radius snmp special-login tool user zerotier wifi container ipv6/firewall ipv6/nd ipv6/dhcp-server ipv6/dhcp-client ipv6/pool ipv6/settings \
-    routing/filter ip/firewall/mangle ip/firewall/raw ip/dhcp-client ip/dns ip/service ip/settings ip/ssh interface/bonding interface/list interface/wireguard interface/eoip system/ntp system/clock system/package system/scheduler system/script system/user system/logging system/routerboard";
+    ip/firewall/mangle ip/firewall/raw ip/dhcp-client ip/dns ip/service ip/settings ip/ssh interface/list interface/wireguard interface/eoip system/ntp system/clock system/package system/scheduler system/script system/user system/logging system/routerboard";
 
 #[derive(Clone, PartialEq, Debug)]
 struct Item {
@@ -293,6 +295,27 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
             n.ifaces[i].name = x.get("name").into();
         }
     }
+    // ---- cables as one ----
+    for (k, x) in all("interface bonding") {
+        use crate::lag::Bond;
+        let name = x.get("name");
+        let mut m = name.trim_start_matches(|c: char| !c.is_ascii_digit()).parse::<u16>().ok().filter(|m| (1..=128).contains(m)).unwrap_or(1);
+        while n.lag(m).is_some() {
+            m += 1;
+        }
+        let how = if x.get("mode") == "802.3ad" { Bond::Active } else { Bond::On };
+        let mut f = n.blank(name.into(), PortKind::Lag(m));
+        f.mac = Mac(f.mac.0 + 0x80 + m as u64);
+        (f.desc, f.shutdown, f.bundle, f.mode) = (x.get("comment").into(), x.yes("disabled"), Some((m, how)), Mode::Routed);
+        n.ifaces.push(f);
+        for s in x.get("slaves").split(',').filter(|s| !s.is_empty()) {
+            match n.iface(s).filter(|i| *i < n.ports) {
+                Some(i) if n.ifaces[i].bundle.is_none() => n.ifaces[i].bundle = Some((m, how)),
+                Some(_) => bad.push((k, format!("{s} is in another bundle already"))),
+                None => bad.push((k, format!("there is no port {s}"))),
+            }
+        }
+    }
     // ---- bridges ----
     let ports: Vec<(usize, &Item)> = of("interface bridge port").collect();
     let mut main: Option<&Item> = None;
@@ -341,7 +364,7 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
     }
     for (k, x) in ports.iter().filter(|x| !bridge.is_empty() && x.1.get("bridge") == bridge) {
         let name = x.get("interface");
-        let Some(i) = n.iface(name).filter(|i| *i < n.ports) else {
+        let Some(i) = n.iface(name).filter(|i| *i < n.ports || matches!(n.ifaces[*i].kind, PortKind::Lag(_))) else {
             bad.push((*k, format!("there is no port {name}")));
             continue;
         };
@@ -467,6 +490,36 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
         }
         b.nets.sort();
         n.bgp = Some(b);
+    }
+    {
+        let rules: Vec<(usize, String, String, String)> = of("routing filter rule").filter(|x| !x.1.yes("disabled")).map(|(k, x)| (k, x.get("chain").to_string(), x.get("rule").to_string(), x.get("comment").to_string())).collect();
+        let known = crate::policy::ros_read(&rules, n.bgp.as_ref().map(|b| b.asn).unwrap_or(0), &mut bad);
+        if let Some(b) = &mut n.bgp {
+            for (k, x) in &peers {
+                let Some(p) = x.get("remote.address").split('/').next().and_then(|a| a.parse::<Ip>().ok()).and_then(|a| b.peers.get_mut(&a)) else { continue };
+                for (key, map, list) in [("input.filter", &mut p.map_in, &mut p.prefix_in), ("output.filter-chain", &mut p.map_out, &mut p.prefix_out)] {
+                    let c = x.get(key).to_string();
+                    if known.maps.contains_key(&c) {
+                        *map = c;
+                    } else if known.lists.contains_key(&c) {
+                        *list = c;
+                    } else if !c.is_empty() {
+                        bad.push((*k, format!("{key}: there is no chain {c}")));
+                    }
+                }
+                p.key = Some(x.get("tcp-md5-key").to_string()).filter(|k| !k.is_empty());
+                p.client = x.get("local.role") == "ibgp-rr";
+                let time = |k: &str| crate::policy::seconds(x.get(k));
+                p.timers = match (time("keepalive-time"), time("hold-time")) {
+                    (None, None) => None,
+                    (a, h) => {
+                        let h = h.unwrap_or(180);
+                        Some((a.unwrap_or(h / 3), h))
+                    }
+                };
+            }
+        }
+        (n.policies, n.prefixes) = (known.maps, known.lists);
     }
     for (k, x) in of("ipv6 address") {
         let on = x.get("interface");
@@ -652,7 +705,29 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
         }
     }
     // ---- OSPF ----
-    if let Some((_, x)) = of("routing ospf instance").next().filter(|_| n.kind != Kind::Switch) {
+    let area = |a: &Item| u32::from(a.get("area-id").parse::<Ip>().unwrap_or(Ip::UNSPECIFIED));
+    let shares = |x: &Item, w: &str| x.get("redistribute").split(',').any(|y| y == w);
+    let six = of("routing ospf instance").find(|x| x.1.get("version") == "3").map(|x| x.1.clone()).filter(|_| n.kind != Kind::Switch);
+    if let Some(x) = &six {
+        let mut o = crate::six::Ospf6::new(1);
+        o.id = x.get("router-id").parse().ok();
+        o.default = match x.get("originate-default") {
+            "always" => Some(true),
+            "if-installed" => Some(false),
+            _ => None,
+        };
+        (o.statics, o.connected) = (shares(x, "static"), shares(x, "connected"));
+        for (_, t) in of("routing ospf interface-template") {
+            let Some(a) = of("routing ospf area").find(|a| a.1.get("instance") == x.get("name") && a.1.get("name") == t.get("area")).map(|a| area(a.1)) else { continue };
+            let names: Vec<&str> = t.get("interfaces").split(',').filter(|x| !x.is_empty()).collect();
+            for f in n.ifaces.iter_mut().filter(|f| f.six.area.is_none() && (names.contains(&f.name.as_str()) || names.contains(&"all"))) {
+                (f.six.area, f.six.quiet, f.six.cost) = (Some(a), t.yes("passive"), t.get("cost").parse().ok());
+            }
+        }
+        n.ospf6 = Some(o);
+    }
+    let sixth = |t: &Item| six.as_ref().is_some_and(|x| of("routing ospf area").any(|a| a.1.get("instance") == x.get("name") && a.1.get("name") == t.get("area")));
+    if let Some((_, x)) = of("routing ospf instance").find(|x| x.1.get("version") != "3").filter(|_| n.kind != Kind::Switch) {
         let mut o = crate::proto::Ospf::new(1);
         o.id = x.get("router-id").parse().ok();
         o.default = match x.get("originate-default") {
@@ -663,7 +738,7 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
         let share: Vec<&str> = x.get("redistribute").split(',').collect();
         (o.statics, o.connected) = (share.contains(&"static"), share.contains(&"connected"));
         let areas: BTreeMap<&str, u32> = of("routing ospf area").filter(|a| a.1.get("instance") == x.get("name")).map(|a| (a.1.get("name"), u32::from(a.1.get("area-id").parse::<Ip>().unwrap_or(Ip::UNSPECIFIED)))).collect();
-        for (k, t) in of("routing ospf interface-template") {
+        for (k, t) in of("routing ospf interface-template").filter(|t| !sixth(t.1)) {
             let Some(area) = areas.get(t.get("area")).copied() else {
                 bad.push((k, format!("there is no OSPF area {}", t.get("area"))));
                 continue;
@@ -705,6 +780,7 @@ fn value(path: &str, k: &str, v: &str) -> Result<String, String> {
     let fail = || Err(format!("input does not match any value of {k}"));
     let ok = |v: &str| Ok(v.to_string());
     match (path, k) {
+        ("routing filter rule", "chain") => ok(v),
         (_, "disabled" | "vlan-filtering" | "blackhole" | "passive" | "show-at-login") => is_yes(v).map(String::from).ok_or(format!("input does not match any value of {k}")),
         (_, "edge") if matches!(v, "auto" | "yes" | "no" | "yes-discover" | "no-discover") => ok(v),
         (_, "edge") => fail(),
@@ -729,7 +805,9 @@ fn value(path: &str, k: &str, v: &str) -> Result<String, String> {
         ("ip firewall address-list", "address") => Net::parse(v).map(|n| Net::new(n.network(), n.len).to_string()).ok_or("invalid value for argument address".into()),
         ("routing bgp connection", "remote.address" | "local.address") => v.split('/').next().unwrap_or("").parse::<Ip>().map(|i| i.to_string()).map_err(|_| format!("invalid value for argument {k}")),
         (_, "remote.as" | "as") => v.parse::<u32>().ok().filter(|n| *n > 0).map(|n| n.to_string()).ok_or(format!("value of {k} out of range (1..4294967295)")),
-        (_, "local.role") if matches!(v, "ebgp" | "ibgp") => ok(v),
+        (_, "local.role") if matches!(v, "ebgp" | "ibgp" | "ibgp-rr") => ok(v),
+        (_, "hold-time" | "keepalive-time") => crate::policy::seconds(v).map(|s| format!("{s}s")).ok_or(format!("invalid value of {k}, time expected")),
+        ("routing filter rule", "rule") => crate::policy::ros_rule(v, 0).map(|_| v.to_string()),
         (_, "multihop" | "preemption-mode") => is_yes(v).map(String::from).ok_or(format!("input does not match any value of {k}")),
         (_, "output.default-originate") if matches!(v, "never" | "always" | "if-installed") => ok(v),
         (_, "nexthop-choice") if matches!(v, "default" | "force-self") => ok(v),
@@ -762,6 +840,10 @@ fn value(path: &str, k: &str, v: &str) -> Result<String, String> {
         (_, "protocol-mode") => fail(),
         (_, "originate-default") if matches!(v, "never" | "always" | "if-installed") => ok(v),
         (_, "originate-default") => fail(),
+        ("interface bonding", "mode") if matches!(v, "802.3ad" | "balance-xor" | "balance-rr" | "active-backup" | "broadcast" | "balance-tlb" | "balance-alb") => ok(v),
+        ("interface bonding", "mode") => fail(),
+        (_, "transmit-hash-policy") if matches!(v, "layer-2" | "layer-2-and-3" | "layer-3-and-4") => ok(v),
+        (_, "transmit-hash-policy") => fail(),
         (_, "version") if matches!(v, "2" | "3") => ok(v),
         (_, "version") => fail(),
         _ => ok(v),
@@ -889,6 +971,27 @@ impl Lab {
         match verb {
             "export" => return ok(self.ros_export(d, path)),
             "print" => return self.ros_print(d, path, args),
+            "monitor" if path == "interface bonding" => {
+                let dev = &self.devices[d];
+                let m = self.members();
+                let mut t = vec![];
+                for (n, l) in dev.ifaces.iter().enumerate().filter_map(|(l, f)| if let PortKind::Lag(n) = f.kind { Some((n, l)) } else { None }) {
+                    if args.first().is_some_and(|x| !dev.ifaces[l].name.eq_ignore_ascii_case(&unquote(&x.1)) && !x.1.contains('=') && x.1 != "once") {
+                        continue;
+                    }
+                    let all = dev.lag_members(n);
+                    let works = |i: &usize| m.get(&(d, *i)).is_some_and(|x| x.works);
+                    let names = |on: bool| all.iter().filter(|i| works(i) == on).map(|i| dev.ifaces[*i].name.clone()).collect::<Vec<_>>().join(",");
+                    let lacp = dev.ifaces[l].bundle.is_some_and(|b| b.1 != crate::lag::Bond::On);
+                    t.push(format!("                    mode: {}\n            active-ports: {}\n          inactive-ports: {}", if lacp { "802.3ad" } else { "balance-xor" }, names(true), names(false)));
+                    if lacp {
+                        let far = all.iter().find(|i| works(i)).and_then(|i| dev.ifaces[*i].peer).map(|p| self.devices[p.0].base_mac().to_string().to_uppercase()).unwrap_or_default();
+                        t.push(format!("          lacp-system-id: {}\n    lacp-system-priority: 65535\n  lacp-partner-system-id: {far}", dev.base_mac().to_string().to_uppercase()));
+                    }
+                    t.extend(all.iter().filter_map(|i| m.get(&(d, *i))?.why.clone().map(|w| format!("# netzy: {}: {w}", dev.ifaces[*i].name))));
+                }
+                return if t.is_empty() { err("invalid", "no such item") } else { ok(t.join("\n")) };
+            }
             "reboot" if path == "system" => {
                 self.reload(d);
                 *s = Session::default();
@@ -1043,7 +1146,7 @@ impl Lab {
                     // Everything that mentions the old name follows, as on a device.
                     let mut all: Vec<Item> = items(&self.devices[d].text).into_iter().filter(|x| x.path != path).collect();
                     for x in all.iter_mut() {
-                        for (k, v) in x.kv.iter_mut().filter(|x| matches!(x.0.as_str(), "interface" | "in-interface" | "out-interface" | "bridge" | "tagged" | "untagged" | "interfaces" | "gateway" | "area" | "instance")) {
+                        for (k, v) in x.kv.iter_mut().filter(|x| matches!(x.0.as_str(), "interface" | "in-interface" | "out-interface" | "bridge" | "tagged" | "untagged" | "interfaces" | "gateway" | "area" | "instance" | "slaves")) {
                             for (a, b) in &moved {
                                 let _ = &k;
                                 *v = v.split(',').map(|p| if p == a { b.clone() } else { p.replace(&format!("%{a}"), &format!("%{b}")) }).collect::<Vec<_>>().join(",");
@@ -1127,10 +1230,11 @@ impl Lab {
                             PortKind::Physical => "ether",
                             PortKind::Loopback => "bridge",
                             PortKind::Tunnel(_) => "gre-tunnel",
+                            PortKind::Lag(_) => "bond",
                             PortKind::Svi(1) if items(&dev.text).iter().any(|x| x.path == "interface bridge" && x.get("name") == f.name) => "bridge",
                             _ => "vlan",
                         };
-                        let fl = if f.shutdown { "X".into() } else { format!("{}{}", if up(i) { "R" } else { "" }, if dev.is_switchport(i) { "S" } else { "" }) };
+                        let fl = if f.shutdown { "X".into() } else { format!("{}{}", if up(i) { "R" } else { "" }, if dev.is_switchport(i) || f.bundle.is_some() && f.kind == PortKind::Physical { "S" } else { "" }) };
                         vec![n.to_string(), fl, f.name.clone(), kind.into(), "1500".into(), f.mac.to_string().to_uppercase(), f.desc.clone()]
                     })
                     .collect();
@@ -1190,7 +1294,7 @@ impl Lab {
             }
             "ip dhcp-server lease" => t.push(table(&["#", "", "ADDRESS", "MAC-ADDRESS", "SERVER", "STATUS"], dev.leases.iter().enumerate().map(|(n, (ip, l))| vec![n.to_string(), "D".into(), ip.to_string(), l.0.to_string().to_uppercase(), l.1.clone(), "bound".into()]).collect())),
             "ip firewall connection" => t.push(table(&["#", "", "PROTOCOL", "SRC-ADDRESS", "DST-ADDRESS", "REPLY-DST-ADDRESS"], dev.nat_table.iter().enumerate().map(|(n, x)| vec![n.to_string(), "s".into(), x.l4.into(), x.inside.to_string(), x.to.to_string(), x.outside.to_string()]).collect())),
-            "ipv6 address" | "ipv6 route" | "ip pool" | "ip dhcp-server" | "ip dhcp-server network" | "ip dhcp-relay" | "ip firewall nat" | "ip firewall filter" | "ip firewall address-list" | "routing bgp connection" | "routing ospf instance" | "routing ospf area" | "routing ospf interface-template" => {
+            "ipv6 address" | "ipv6 route" | "ip pool" | "ip dhcp-server" | "ip dhcp-server network" | "ip dhcp-relay" | "ip firewall nat" | "ip firewall filter" | "ip firewall address-list" | "interface bonding" | "routing filter rule" | "routing bgp connection" | "routing ospf instance" | "routing ospf area" | "routing ospf interface-template" => {
                 t.push("Flags: X - disabled".into());
                 t.extend(self.ros_items(d, path).iter().enumerate().map(|(n, x)| format!("{n:>2} {} {}", flag(x), x.kv.iter().filter(|x| x.0 != "disabled").map(|(k, v)| format!("{k}={}", quote(v))).collect::<Vec<_>>().join(" "))));
             }
@@ -1241,6 +1345,9 @@ impl Lab {
                     t.push(format!("{n:>2}  D instance=ospf1 area={} address={} router-id={} state=\"{}\" interface={}", area_text(x.area), x.ip, x.id, if self.state_word(&st, d, x) == "FULL" { "Full" } else { "TwoWay" }, dev.ifaces[x.iface].name));
                 }
                 t.extend(self.hints(&st, d));
+                if dev.ospf6.is_some() {
+                    t.extend(self.six_show(d, "s6-ospf-near", &[]).out.lines().map(String::from));
+                }
             }
             "routing ospf interface" => {
                 let st = self.ospf();
@@ -1425,12 +1532,13 @@ fn key(x: &Item) -> Vec<(String, String)> {
         "interface bridge vlan" => &["bridge", "vlan-ids"],
         "ip address" | "ipv6 address" => &["address"],
         "ip route" | "ipv6 route" => &["dst-address", "gateway"],
-        "routing ospf interface-template" => &["interfaces", "networks"],
+        "routing ospf interface-template" => &["interfaces", "networks", "area"],
         "routing bgp connection" => &["remote.address"],
         "interface vrrp" => &["interface", "vrid"],
         "ip firewall address-list" => &["list", "address"],
         "ip firewall nat" => &["chain", "in-interface", "out-interface", "src-address", "dst-address", "protocol", "src-port", "dst-port", "action", "to-addresses", "to-ports", "comment"],
         "ip dhcp-server network" => &["address"],
+        "routing filter rule" => &["chain", "rule", "comment"],
         "ip firewall filter" => &["chain", "in-interface", "out-interface", "src-address", "dst-address", "protocol", "src-port", "dst-port", "action", "comment"],
         _ => &["name"],
     };
@@ -1466,6 +1574,18 @@ pub(crate) fn between(old: &[String], goal: &[String], gone: &[String]) -> Vec<S
         now.retain(|x| x.path != "routing bgp connection");
         gone.retain(|x| x.path != "routing bgp connection");
     }
+    // Rules are asked in their order, and new ones come last: a chain that changes is written anew.
+    let chain = |t: &[Item], c: &str| -> Vec<Item> { t.iter().filter(|x| x.path == "routing filter rule" && x.get("chain") == c).cloned().collect() };
+    let mut chains: Vec<String> = want.iter().filter(|x| x.path == "routing filter rule").map(|x| x.get("chain").to_string()).collect();
+    chains.dedup();
+    for c in chains {
+        let (a, b) = (chain(&now, &c), chain(&want, &c));
+        if !a.is_empty() && !b.starts_with(&a) {
+            out.push(format!("/routing filter rule remove [find chain={}]", quote(&c)));
+            now.retain(|x| x.path != "routing filter rule" || x.get("chain") != c);
+            gone.retain(|x| x.path != "routing filter rule" || x.get("chain") != c);
+        }
+    }
     // Backwards: what stands on something else goes first.
     for x in now.iter().rev().filter(|x| gone.contains(x) && !want.contains(x)) {
         if twin(x, &want).is_none() && MENUS.iter().any(|m| m.path == x.path && m.list) {
@@ -1499,7 +1619,7 @@ pub(crate) fn between(old: &[String], goal: &[String], gone: &[String]) -> Vec<S
                         "multihop" => set.push("multihop=no".into()),
                         "preemption-mode" => set.push("preemption-mode=yes".into()),
                         "priority" if x.path == "interface vrrp" => set.push("priority=100".into()),
-                        "output.redistribute" | "output.network" => set.push(format!("{k}=\"\"")),
+                        "output.redistribute" | "output.network" | "input.filter" | "output.filter-chain" | "tcp-md5-key" => set.push(format!("{k}=\"\"")),
                         "originate-default" => set.push("originate-default=never".into()),
                         "comment" | "redistribute" | "tagged" | "untagged" | "note" => set.push(format!("{k}=\"\"")),
                         "priority" if x.path == "interface bridge" => set.push("priority=0x8000".into()),

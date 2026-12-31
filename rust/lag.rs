@@ -47,7 +47,9 @@ impl Vendor {
             Vendor::Zte => &["smartgroup"],
             Vendor::Huawei => &["Eth-Trunk"],
             Vendor::Comware => &["Bridge-Aggregation", "Route-Aggregation"],
-            _ => &[],
+            Vendor::Aruba | Vendor::Nokia => &["lag"],
+            Vendor::Juniper => &["ae"],
+            Vendor::Mikrotik => &["bond"],
         }
     }
     pub fn lag_name(self, n: u16, routed: bool) -> String {
@@ -59,10 +61,21 @@ impl Vendor {
 /// The number in a bundle's name, whoever gave it.
 pub fn number_of(name: &str) -> Option<u16> {
     let low = name.to_lowercase();
-    ["port-channel", "aggregateport", "smartgroup", "eth-trunk", "bridge-aggregation", "route-aggregation"].iter().find_map(|w| low.strip_prefix(w)).and_then(|n| n.parse().ok())
+    ["port-channel", "aggregateport", "smartgroup", "eth-trunk", "bridge-aggregation", "route-aggregation", "lag", "bond", "ae"].iter().find_map(|w| low.strip_prefix(w)).and_then(|n| n.parse().ok())
+}
+
+impl Vendor {
+    /// Is it said once at the bundle, and not at every member, whether LACP is spoken?
+    pub fn once(self) -> bool {
+        self.family() == Vendor::Huawei || self.written() || self == Vendor::Aruba
+    }
 }
 
 impl Device {
+    /// Ports as a list shows them: a bundle in the place of its members.
+    pub fn faces(&self) -> Vec<usize> {
+        (0..self.ifaces.len()).filter(|&i| matches!(self.ifaces[i].kind, PortKind::Lag(_)) || i < self.ports && self.ifaces[i].bundle.is_none()).collect()
+    }
     pub fn lag(&self, n: u16) -> Option<usize> {
         self.ifaces.iter().position(|f| f.kind == PortKind::Lag(n))
     }
@@ -85,8 +98,7 @@ impl Device {
             (f.mode, f.negotiate, f.access, f.native, f.edge, f.stp_cost, f.stp_prio) = (l.mode, l.negotiate, l.access, l.native, l.edge, l.stp_cost, l.stp_prio);
             (f.allowed, f.untagged) = (l.allowed, l.untagged);
             f.ips.clear();
-            // Huawei and HPE say it once, at the bundle.
-            if self.vendor.family() == Vendor::Huawei {
+            if self.vendor.once() {
                 f.bundle = Some((n, l.bundle.map(|b| b.1).unwrap_or(how)));
             }
         }
@@ -248,9 +260,12 @@ impl Lab {
                     }
                     dev.join_lag(i, n(), how);
                 }
-                "lg-join" => {
+                "lg-join" | "lg-into" => {
                     if !physical {
                         return no("Only a port with a cable can be a member of a bundle.");
+                    }
+                    if id == "lg-into" && dev.lag(n()).is_none() {
+                        return no(&format!("lag {} does not exist: create it first with interface lag {}", n(), n()));
                     }
                     let Some(l) = dev.lag(n()) else { return no("The bundle does not exist: create its interface first.") };
                     let how = dev.ifaces[l].bundle.map(|b| b.1).unwrap_or(Bond::On);
@@ -267,7 +282,7 @@ impl Lab {
                     if dev.ifaces[i].bundle.is_some() && physical {
                         dev.ifaces[i].bundle = None;
                         dev.macs.retain(|_, m| m.iface != i);
-                        if matches!(v, Vendor::Arista | Vendor::Huawei) {
+                        if matches!(v, Vendor::Arista | Vendor::Huawei | Vendor::Aruba) {
                             // The port was only what the bundle was.
                             let mut f = dev.blank(dev.ifaces[i].name.clone(), PortKind::Physical);
                             (f.mac, f.peer, f.desc, f.shutdown, f.count) = { let o = &dev.ifaces[i]; (o.mac, o.peer, o.desc.clone(), o.shutdown, o.count.clone()) };
@@ -298,6 +313,9 @@ impl Lab {
         };
         let huawei = dev.vendor.family() == Vendor::Huawei;
         let mut t: Vec<String> = vec![];
+        if dev.vendor.written() || dev.vendor == Vendor::Aruba {
+            return self.lacp_show(d, &lags);
+        }
         if lags.is_empty() {
             return Reply { out: if huawei { "Info: No valid trunk in the system.".into() } else { "Number of channel-groups in use: 0".into() }, ..Default::default() };
         }
@@ -330,6 +348,67 @@ impl Lab {
         let _ = id;
         for &(n, _) in &lags {
             t.extend(dev.lag_members(n).into_iter().filter_map(|i| state(i).why.map(|w| format!("{}netzy: {}: {w}", if huawei { "" } else { "% " }, dev.ifaces[i].name))));
+        }
+        Reply { out: t.join("\n").trim_end().to_string(), ..Default::default() }
+    }
+}
+
+impl Lab {
+    /// The same at Aruba, Juniper and Nokia.
+    fn lacp_show(&self, d: usize, lags: &[(u16, usize)]) -> Reply {
+        let dev = &self.devices[d];
+        let m = self.members();
+        let mut t: Vec<String> = vec![];
+        if lags.is_empty() {
+            return Reply { out: "There is no bundle of cables here.".into(), ..Default::default() };
+        }
+        let of = |i: usize| m.get(&(d, i)).cloned().unwrap_or_default();
+        let mode = |l: usize| dev.ifaces[l].bundle.map(|b| b.1).unwrap_or(Bond::On);
+        let far = |i: usize| dev.ifaces[i].peer.map(|p| (self.devices[p.0].base_mac().to_string(), p.1 + 1));
+        match dev.vendor {
+            Vendor::Aruba => {
+                t.push("State abbreviations :\nA - Active        P - Passive      F - Aggregable I - Individual\nS - Short-timeout L - Long-timeout N - InSync     O - OutofSync\nC - Collecting    D - Distributing\n".into());
+                t.push(format!("Actor details of all interfaces:\n{0}\n{1:<13}{2:<11}{3:<6}{4:<8}{5:<9}{6:<19}{7:<8}{8}\n{0}", "-".repeat(90), "Intf", "Aggr", "Port", "Port", "State", "System-ID", "System", "Forwarding"));
+                for &(n, l) in lags {
+                    for i in dev.lag_members(n) {
+                        let x = of(i);
+                        t.push(format!("{:<13}{:<11}{:<6}{:<8}{:<9}{:<19}{:<8}{}", dev.ifaces[i].name, format!("lag{n}"), i + 1, 1, if mode(l) == Bond::On { "-" } else if x.works { "ALFNCD" } else { "ALFOE" }, dev.base_mac().to_string(), 65534, if x.works { "up" } else { "down" }));
+                    }
+                }
+            }
+            Vendor::Juniper => {
+                for &(n, l) in lags {
+                    if mode(l) == Bond::On {
+                        t.push(format!("Aggregated interface: ae{n}\n    LACP is not configured here\n"));
+                        continue;
+                    }
+                    t.push(format!("Aggregated interface: ae{n}\n    LACP state:       Role   Exp   Def  Dist  Col  Syn  Aggr  Timeout  Activity"));
+                    for i in dev.lag_members(n) {
+                        let w = if of(i).works { ("No", "Yes") } else { ("Yes", "No") };
+                        for role in ["Actor", "Partner"] {
+                            t.push(format!("      {:<14}{role:>9}    No{:>6}{:>6}{:>5}{:>5}   Yes     Fast{:>10}", dev.ifaces[i].name, w.0, w.1, w.1, w.1, if mode(l) == Bond::Passive && role == "Actor" { "Passive" } else { "Active" }));
+                        }
+                    }
+                    t.push("    LACP protocol:        Receive State  Transmit State          Mux State".into());
+                    t.extend(dev.lag_members(n).into_iter().map(|i| if of(i).works { format!("      {:<20}Current   Fast periodic Collecting distributing", dev.ifaces[i].name) } else { format!("      {:<20}Defaulted Fast periodic           Detached", dev.ifaces[i].name) }));
+                    t.push(String::new());
+                }
+            }
+            _ => {
+                let line = "-".repeat(100);
+                for &(n, l) in lags {
+                    let kind = if mode(l) == Bond::On { "static" } else { "lacp" };
+                    t.push(format!("{line}\nLACP State for lag{n}\n{line}\nLag Id         : lag{n}\nLag type       : {kind}\nInterval       : FAST\nMode           : {}\nOper state     : {}\n{line}", if mode(l) == Bond::Passive { "PASSIVE" } else { "ACTIVE" }, if self.up(d, l) { "up" } else { "down" }));
+                    t.push(format!("{:<16}{:<13}{:<10}{:<12}{:<14}{}", "Members", "Oper state", "Activity", "Timeout", "State", "Partner Id"));
+                    for i in dev.lag_members(n) {
+                        let x = of(i);
+                        t.push(format!("{:<16}{:<13}{:<10}{:<12}{:<14}{}", dev.ifaces[i].name, if x.works { "up" } else { "down" }, "ACTIVE", "SHORT", if x.works { "IN_SYNC/True" } else { "OUT_SYNC" }, far(i).filter(|_| x.works).map(|p| p.0).unwrap_or("-".into())));
+                    }
+                }
+            }
+        }
+        for &(n, _) in lags {
+            t.extend(dev.lag_members(n).into_iter().filter_map(|i| of(i).why.map(|w| format!("% netzy: {}: {w}", dev.ifaces[i].name))));
         }
         Reply { out: t.join("\n").trim_end().to_string(), ..Default::default() }
     }

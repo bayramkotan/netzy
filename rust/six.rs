@@ -231,7 +231,9 @@ pub fn passes_on(v: Vendor) -> bool {
 
 /// Whose OSPFv3 is simulated.
 pub fn speaks3(v: Vendor) -> bool {
-    !matches!(v, Vendor::Mikrotik | Vendor::Nokia)
+    // Everybody by now.
+    let _ = v;
+    true
 }
 
 impl Device {

@@ -38,6 +38,8 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
             }
             PortKind::Svi(v) => to.vlan_iface(v),
             // Without a name at the new one it is left out below.
+            // What is encrypted is another interface at Juniper.
+            PortKind::Tunnel(k) if to == Vendor::Juniper && f.tunnel.as_ref().is_some_and(|t| t.guard.is_some()) => format!("st0.{k}"),
             PortKind::Tunnel(k) => to.tunnel_name(k).unwrap_or(f.name.clone()),
             PortKind::Lag(k) => to.lag_name(k, f.mode == Mode::Routed),
             PortKind::Loopback => {

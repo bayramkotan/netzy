@@ -173,15 +173,16 @@ fn passwords_summaries_and_groups() {
 }
 
 #[test]
-fn what_cannot_be_written_is_said() {
-    for to in ["aruba", "juniper", "nokia", "mikrotik"] {
+fn rules_go_along_to_another_vendor() {
+    for to in ["aruba", "juniper", "nokia", "mikrotik", "zte"] {
         let mut e = pair("cisco", "cisco");
-        run(&mut e, "A", &["enable", "conf t", "ip prefix-list P permit 172.16.0.0/16 le 24", "route-map M permit 10", "set local-preference 200", "router bgp 65001", "neighbor 10.0.0.2 route-map M in", "neighbor 10.0.0.2 password x", "neighbor 10.0.0.2 route-reflector-client", "aggregate-address 10.0.0.0 255.0.0.0", "end"]);
+        run(&mut e, "A", &["enable", "conf t", "ip prefix-list P permit 172.16.0.0/16 le 24", "route-map M permit 10", "match ip address prefix-list P", "set local-preference 200", "set weight 7", "router bgp 65001", "neighbor 10.0.0.2 route-map M in", "end"]);
+        let before = routes(&mut e, "A");
+        assert_ne!(before, ALL, "the rule keeps something back");
         let n = call(&mut e, json!({"op": "vendor", "device": "A", "to": to}))["notes"].to_string();
-        for w in ["rules for routes", "passwords", "summary networks", "route reflector"] {
-            assert!(n.contains(w), "{to}: {w}: {n}");
-        }
-        assert_eq!(routes(&mut e, "A"), ALL, "{to}");
+        // Only what a language really has no word for is left out, and said.
+        assert_eq!(n.contains("weight was left out"), !matches!(to, "aruba" | "zte"), "{to}: {n}");
+        assert_eq!(routes(&mut e, "A"), before, "{to}");
     }
 }
 

@@ -34,10 +34,10 @@ impl Vendor {
 
 /// Modes that only the relatives have. S s: VLANs of ports, Q q: spanning tree, A a: LACP, H h: VRRP, J j: tags of
 /// subinterfaces, W: LLDP (all ZTE; the small letter is a port inside). N n: a neighbour of BGP and what it says of IPv4 (Dell).
-const OWN: &str = "SsQqAaHhJjWwNn";
+const OWN: &str = "SsQqAaHhJjWwNn12345";
 pub(crate) const MODES: &[(char, &str)] = &[
     ('S', "switchvlan"), ('s', "switchvlan port"), ('Q', "spantree"), ('q', "spantree port"), ('A', "lacp"), ('a', "lacp port"), ('H', "vrrp"), ('h', "vrrp port"),
-    ('J', "vlan tags"), ('j', "vlan tags port"), ('W', "lldp"), ('w', "lldp port"), ('N', "bgp neighbor"), ('n', "bgp neighbor ipv4"), ('G', "vrrp group"),
+    ('J', "vlan tags"), ('j', "vlan tags port"), ('W', "lldp"), ('w', "lldp port"), ('1', "dhcp"), ('2', "dhcp interface"), ('3', "gre-config"), ('4', "gre-config interface"), ('5', "dhcp relay group"), ('N', "bgp neighbor"), ('n', "bgp neighbor ipv4"), ('G', "vrrp group"),
 ];
 
 static RUIJIE: &[Cmd] = crate::commands! {
@@ -78,9 +78,8 @@ static RUIJIE: &[Cmd] = crate::commands! {
     "I" "rl" "no ipv6 nd suppress-ra" "v6i-speak"
 };
 static NOT_RUIJIE: &[&str] = &[
-    "cdp ", "show cdp", "lldp run", "lldp transmit", "lldp receive", "standby", "show standby", "crypto ", "show crypto", "tunnel protection", "encryption", "hash", "authentication", "group", "lifetime", "mode ", "set transform-set",
-    "set pfs", "set security", "ip inspect", "show ip inspect", "switchport mode dynamic", "switchport nonegotiate", "switchport trunk encapsulation", "spanning-tree mode", "spanning-tree extend", "spanning-tree vlan",
-    "channel-group", "show etherchannel", "ipv6 unicast-routing", "ipv6 nd ra", "show ip ospf neighbor", "show mac", "clear mac", "match interface", "encr", "tunnel mode ipsec",
+    "cdp ", "show cdp", "lldp run", "lldp transmit", "lldp receive", "standby", "show standby", "encr ", "ip inspect", "show ip inspect", "switchport mode dynamic", "switchport nonegotiate", "switchport trunk encapsulation", "spanning-tree mode", "spanning-tree extend", "spanning-tree vlan",
+    "channel-group", "show etherchannel", "ipv6 unicast-routing", "ipv6 nd ra", "show ip ospf neighbor", "show mac", "clear mac", "match interface",
 ];
 
 static DELL: &[Cmd] = crate::commands! {
@@ -297,16 +296,97 @@ static ZTE: &[Cmd] = crate::commands! {
     "R" "rl" "no notify default route" "p-no-default"
     "B" "rl" "network A.B.C.D MASK" "kn-net"
     "B" "rl" "no network A.B.C.D MASK" "kn-no-net"
+    "C" "rl" "ip prefix-list WORD seq <1-4294967295> permit A.B.C.D <0-32>" "ru-pl-psm"
+    "C" "rl" "ip prefix-list WORD seq <1-4294967295> permit A.B.C.D <0-32> le <0-32>" "ru-pl-psml"
+    "C" "rl" "ip prefix-list WORD seq <1-4294967295> permit A.B.C.D <0-32> ge <0-32>" "ru-pl-psmg"
+    "C" "rl" "ip prefix-list WORD seq <1-4294967295> permit A.B.C.D <0-32> ge <0-32> le <0-32>" "ru-pl-psmgl"
+    "C" "rl" "ip prefix-list WORD seq <1-4294967295> deny A.B.C.D <0-32>" "ru-pl-dsm"
+    "C" "rl" "ip prefix-list WORD seq <1-4294967295> deny A.B.C.D <0-32> le <0-32>" "ru-pl-dsml"
+    "C" "rl" "ip prefix-list WORD seq <1-4294967295> deny A.B.C.D <0-32> ge <0-32>" "ru-pl-dsmg"
+    "C" "rl" "ip prefix-list WORD seq <1-4294967295> deny A.B.C.D <0-32> ge <0-32> le <0-32>" "ru-pl-dsmgl"
+    "M" "rl" "match ip address prefix-list WORD" "ru-prefix"
+    "M" "rl" "no match ip address prefix-list" "ru-no-prefix"
+    "M" "rl" "no match ip address prefix-list WORD" "ru-no-prefix"
+    "C" "rl" "no ip prefix-list WORD" "ru-no-pl"
+    "C" "rl" "no ip prefix-list WORD seq <1-4294967295>" "ru-no-pl-s"
     "I" "rl" "ipv6 nd suppress-ra" "v6i-quiet"
     "I" "rl" "no ipv6 nd suppress-ra" "v6i-speak"
+    "C" "rl" "gre-config" "kn-3"
+    "3" "rl" "interface IFACE" "kn-in"
+    "4" "rl" "tunnel mode ip" "tn-gre"
+    "4" "rl" "tunnel source ipv4 A.B.C.D" "tn-src"
+    "4" "rl" "no tunnel source" "tn-no-src"
+    "4" "rl" "tunnel destination ipv4 A.B.C.D" "tn-dst"
+    "4" "rl" "no tunnel destination" "tn-no-dst"
+    "C" "rl" "ip nat start" "nothing"
+    "C" "rl" "no ip nat start" "nothing"
+    "I" "rl" "ip nat inside" "sv-inside"
+    "I" "rl" "ip nat outside" "sv-outside"
+    "I" "rl" "no ip nat inside" "sv-no-side"
+    "I" "rl" "no ip nat outside" "sv-no-side"
+    "C" "rl" "ip nat inside source list WORD interface IFACE overload" "sv-nat"
+    "C" "rl" "no ip nat inside source list WORD interface IFACE overload" "sv-no-nat"
+    "C" "rl" "no ip nat inside source list WORD" "sv-no-nat"
+    "C" "rl" "ip nat inside source static A.B.C.D A.B.C.D" "dr-1"
+    "C" "rl" "no ip nat inside source static A.B.C.D A.B.C.D" "dr-no-1"
+    "C" "rl" "ip nat inside source static tcp A.B.C.D <1-65535> A.B.C.D <1-65535>" "dr-t"
+    "C" "rl" "no ip nat inside source static tcp A.B.C.D <1-65535> A.B.C.D <1-65535>" "dr-no-t"
+    "C" "rl" "ip nat inside source static udp A.B.C.D <1-65535> A.B.C.D <1-65535>" "dr-u"
+    "C" "rl" "no ip nat inside source static udp A.B.C.D <1-65535> A.B.C.D <1-65535>" "dr-no-u"
+    "UP" "rl" "show ip nat translations" "sv-show-nat"
+    "P" "rl" "clear ip nat translations *" "sv-clear-nat"
+    "C" "" "ip pool WORD" "sv-pool"
+    "C" "" "no ip pool WORD" "sv-no-pool"
+    "C" "" "ip dhcp pool WORD" "sv-pool"
+    "C" "" "no ip dhcp pool WORD" "sv-no-pool"
+    "D" "" "range A.B.C.D A.B.C.D MASK" "sv-range-mask"
+    "D" "" "no range A.B.C.D A.B.C.D MASK" "sv-no-range"
+    "D" "" "no range A.B.C.D A.B.C.D" "sv-no-range"
+    "D" "" "exclude A.B.C.D" "sv-skip"
+    "D" "" "exclude A.B.C.D A.B.C.D" "sv-skip"
+    "D" "" "no exclude A.B.C.D" "sv-no-skip"
+    "D" "" "no exclude A.B.C.D A.B.C.D" "sv-no-skip"
+    "D" "" "ip-pool WORD" "sv-from"
+    "D" "" "no ip-pool WORD" "nothing"
+    "D" "" "default-router A.B.C.D" "sv-gw"
+    "D" "" "no default-router" "sv-no-gw"
+    "D" "" "dns-server A.B.C.D" "sv-dns"
+    "D" "" "dns-server A.B.C.D A.B.C.D" "sv-dns"
+    "D" "" "no dns-server" "sv-no-dns"
+    "C" "" "ip dhcp policy <1-32> <1-32>" "kn-policy"
+    "C" "" "no ip dhcp policy <1-32> <1-32>" "nothing"
+    "D" "" "dhcp-pool WORD" "nothing"
+    "D" "" "no dhcp-pool WORD" "nothing"
+    "C" "" "ip dhcp relay server group <1-16>" "kn-5"
+    "C" "" "no ip dhcp relay server group <1-16>" "kn-no-group"
+    "5" "" "server <1-8> A.B.C.D" "kn-server"
+    "5" "" "no server <1-8>" "kn-no-server"
+    "5" "" "no server <1-8> A.B.C.D" "kn-no-server"
+    "C" "" "dhcp" "kn-1"
+    "1" "" "enable" "sv-on"
+    "1" "" "disable" "sv-off"
+    "1" "" "interface IFACE" "kn-in"
+    "2" "" "mode server" "sv-serve"
+    "2" "" "mode relay" "sv-no-serve"
+    "2" "" "no mode" "kn-no-mode"
+    "2" "" "policy <1-32>" "nothing"
+    "2" "" "no policy <1-32>" "nothing"
+    "2" "" "relay agent A.B.C.D" "nothing"
+    "2" "" "no relay agent" "nothing"
+    "2" "" "no relay agent A.B.C.D" "nothing"
+    "2" "" "relay server group <1-16>" "kn-relay"
+    "2" "" "no relay server group <1-16>" "kn-no-relay"
+    "UP" "" "show ip dhcp pool" "sv-show-pool"
+    "UP" "" "show ip dhcp server user" "sv-show-lease"
+    "P" "" "clear ip dhcp server user" "sv-clear-lease"
 };
 static NOT_ZTE: &[&str] = &[
-    "cdp ", "show cdp", "lldp run", "lldp transmit", "lldp receive", "show lldp neighbors", "standby", "show standby", "crypto ", "show crypto", "tunnel ", "encryption", "encr", "hash", "authentication", "group", "lifetime", "mode ", "set ",
-    "ip inspect", "show ip inspect", "switchport", "spanning-tree", "show spanning-tree", "show etherchannel", "channel-group", "vlan VLANS", "ipv6 unicast-routing", "ipv6 nd ra", "match ", "ip nat", "show ip nat", "clear ip nat", "ip dhcp",
+    "cdp ", "show cdp", "lldp run", "lldp transmit", "lldp receive", "show lldp neighbors", "standby", "show standby", "crypto ", "show crypto", "tunnel ", "encryption", "encr", "hash", "authentication", "group", "lifetime", "mode ", "set transform-set", "set pfs", "set security",
+    "ip inspect", "show ip inspect", "switchport", "spanning-tree", "show spanning-tree", "show etherchannel", "channel-group", "vlan VLANS", "ipv6 unicast-routing", "ipv6 nd ra", "match interface", "match ip address WORD", "match ip address", "ip nat", "show ip nat", "clear ip nat", "ip dhcp",
     "service dhcp", "show ip dhcp", "clear ip dhcp", "default-router", "dns-server", "lease", "domain-name", "network A.B.C.D MASK", "ip helper-address", "ip default-gateway", "ip routing", "ip access", "access-list", "<1-2147483647>",
     "permit LINE", "deny LINE", "remark", "show access-lists", "show ip access-lists", "clear access-list", "show interfaces", "show ip interface", "show ip route", "show ip ospf neighbor", "show mac", "clear mac", "show vlan", "vrrp <1-255>",
-    "default-information", "encapsulation", "network A.B.C.D mask", "neighbor WORD", "neighbor A.B.C.D peer-group", "neighbor A.B.C.D password", "neighbor A.B.C.D timers", "neighbor A.B.C.D soft", "neighbor A.B.C.D route-", "neighbor A.B.C.D prefix",
-    "neighbor A.B.C.D send", "neighbor A.B.C.D activate", "address-family", "exit-address-family", "aggregate-address", "bgp default", "timers bgp", "ip prefix-list", "route-map", "show ip prefix-list", "show route-map", "show ip bgp neighbors",
+    "default-information", "encapsulation", "network A.B.C.D mask", "neighbor WORD", "neighbor A.B.C.D peer-group",
+    "neighbor A.B.C.D send", "neighbor A.B.C.D activate", "address-family", "exit-address-family", "bgp default", "ip prefix-list", "show ip bgp neighbors",
     "ip domain", "synchronization", "auto-summary", "redistribute static subnets", "redistribute connected subnets", "show bgp",
 ];
 
@@ -315,8 +395,8 @@ fn made(own: &'static [Cmd], not: &[&str], v: Vendor) -> Vec<Cmd> {
     for c in CMDS {
         let bare = c.pat.strip_prefix("no ").unwrap_or(c.pat);
         let gone = not.iter().any(|n| bare == *n || bare.starts_with(n) && !matches!(*n, "enable" | "disable" | "network" | "name"));
-        // ZTE has neither pools nor route-maps here.
-        if gone || v == Vendor::Zte && matches!(c.modes, "D" | "M") || c.id == "later" || own.iter().any(|o| o.pat == c.pat && o.modes.chars().any(|m| c.modes.contains(m))) {
+        // ZTE has pools of its own.
+        if gone || v == Vendor::Zte && c.modes == "D" || c.id == "later" || own.iter().any(|o| o.pat == c.pat && o.modes.chars().any(|m| c.modes.contains(m))) {
             continue;
         }
         // What works everywhere works in the sections of the relatives too, and their layer 2 switches have routes.
@@ -397,6 +477,8 @@ pub(crate) fn prompt(d: &Device, s: &Session, h: &str) -> Option<String> {
             At::Router(n) => format!("config-ospf-{n}"),
             At::Bgp(_) => "config-bgp".into(),
             At::Acl(_) => "config-ipv4-acl".into(),
+            At::Pool(n) => if n.is_empty() { "config-dhcp-policy".into() } else { "config-ip-pool".into() },
+            At::Map(..) => "config-route-map".into(),
             At::Kin(c, v) => {
                 let word = match c.to_ascii_uppercase() {
                     'S' => "config-swvlan",
@@ -404,6 +486,9 @@ pub(crate) fn prompt(d: &Device, s: &Session, h: &str) -> Option<String> {
                     'A' => "config-lacp",
                     'H' => "config-vrrp",
                     'J' => "config-vlan",
+                    '1' | '2' => "config-dhcp",
+                    '3' | '4' => "config-gre",
+                    '5' => return Some(format!("{h}(config-dhcp-relay-group-{})#", v[0])),
                     _ => "config-lldp",
                 };
                 v.first().map(|n| format!("{word}-if-{n}")).unwrap_or(word.into())
@@ -662,7 +747,37 @@ pub(crate) fn out(d: &Device, lines: Vec<String>) -> Vec<String> {
             hello.push(format!(" interface {}", f.name));
             hello.push(format!("  {}", if f.shy.tx && f.shy.rx { "lldp disable" } else if f.shy.tx { "lldp-tx disable" } else { "lldp-rx disable" }));
         }
-        for (word, l) in [("lacp", lacp), ("switchvlan-configuration", sw), ("vrrp", vrrp), ("lldp", hello)] {
+        let mut gre: Vec<String> = vec![];
+        for f in &d.ifaces {
+            let Some(x) = &f.tunnel else { continue };
+            use crate::tunnel::From;
+            let from = match &x.from {
+                Some(From::Ip(i)) => Some(*i),
+                Some(From::Port(p)) => d.iface(p).and_then(|i| d.ifaces[i].ips.first()).map(|n| n.ip),
+                None => None,
+            };
+            if from.is_some() || x.to.is_some() {
+                gre.push(format!(" interface {}", f.name));
+                gre.push("  tunnel mode ip".into());
+                gre.extend(from.map(|i| format!("  tunnel source ipv4 {i}")));
+                gre.extend(x.to.map(|i| format!("  tunnel destination ipv4 {i}")));
+            }
+        }
+        let mut dhcp: Vec<String> = if d.dhcp_on { vec![" enable".into()] } else { vec![] };
+        for f in d.ifaces.iter().filter(|f| f.serve || !f.relay.is_empty()) {
+            dhcp.push(format!(" interface {}", f.name));
+            if f.serve {
+                dhcp.push("  mode server".into());
+                if !d.pools.is_empty() {
+                    dhcp.push("  policy 1".into());
+                }
+                continue;
+            }
+            dhcp.push("  mode relay".into());
+            dhcp.extend(f.ips.first().map(|n| format!("  relay agent {}", n.ip)));
+            dhcp.extend(d.relays.iter().find(|g| g.1.values().eq(f.relay.iter())).map(|g| format!("  relay server group {}", g.0)));
+        }
+        for (word, l) in [("lacp", lacp), ("switchvlan-configuration", sw), ("vrrp", vrrp), ("lldp", hello), ("gre-config", gre), ("dhcp", dhcp)] {
             if !l.is_empty() {
                 all.push(word.into());
                 all.extend(l);
@@ -733,7 +848,6 @@ fn dell_bgp(own: &[String]) -> Vec<String> {
 
 /// What has no counterpart, and what is said another way.
 pub(crate) fn convert(n: &mut Device, notes: &mut Vec<String>) {
-    let lang = n.vendor.language();
     match n.vendor {
         Vendor::Dell => {
             // A VLAN and its interface are one thing.
@@ -753,9 +867,12 @@ pub(crate) fn convert(n: &mut Device, notes: &mut Vec<String>) {
             }
         }
         Vendor::Zte => {
-            if n.ifaces.iter().any(|f| !f.relay.is_empty()) {
-                notes.push(format!("DHCP: the relay was left out: netzy does not write it for {lang} yet"));
-                n.ifaces.iter_mut().for_each(|f| f.relay.clear());
+            // Servers stand in groups with a number: the same servers, the same group.
+            n.relays.clear();
+            for f in &n.ifaces {
+                if !f.relay.is_empty() && !n.relays.values().any(|g| g.values().eq(f.relay.iter())) {
+                    n.relays.insert(n.relays.len() as u16 + 1, (1..).zip(f.relay.iter().copied()).collect());
+                }
             }
         }
         _ => {}
@@ -804,6 +921,8 @@ fn stem(l: &str) -> String {
     let first = |n: usize| w[..n.min(w.len())].join(" ");
     match &w[..] {
         ["ip", "address", rest @ ..] if rest.last() != Some(&"secondary") => first(2),
+        ["crypto", "ipsec", "transform-set", _, ..] | ["tunnel", "protection", ..] => first(4),
+        ["encryption" | "hash" | "authentication" | "group", ..] => first(1),
         ["neighbor", _, "prefix-list" | "route-map", ..] => l.into(),
         ["neighbor", _, _, ..] => first(3),
         ["spanning-tree", "vlan", _, "priority", _] => first(4),
@@ -855,15 +974,15 @@ fn take(v: Vendor, l: &str) -> String {
 fn stays(v: Vendor, h: &str, deep: bool) -> bool {
     let w: Vec<&str> = h.split(' ').collect();
     match &w[..] {
-        ["switchvlan-configuration" | "spantree" | "lacp" | "vrrp" | "vlan-configuration" | "lldp"] | ["address-family", ..] => true,
-        ["interface", n, ..] => deep || !["vlan", "loopback", "port-channel", "aggregateport", "smartgroup", "tunnel"].iter().any(|x| n.to_lowercase().starts_with(x)) && !h.contains('.') || h.to_lowercase().replace(' ', "") == format!("interface{}", v.vlan_iface(1).to_lowercase()),
+        ["switchvlan-configuration" | "spantree" | "lacp" | "vrrp" | "vlan-configuration" | "lldp" | "dhcp" | "gre-config"] | ["address-family", ..] => true,
+        ["interface", n, ..] => deep || !["vlan", "loopback", "port-channel", "aggregateport", "smartgroup", "tunnel", "gre_tunnel"].iter().any(|x| n.to_lowercase().starts_with(x)) && !h.contains('.') || h.to_lowercase().replace(' ', "") == format!("interface{}", v.vlan_iface(1).to_lowercase()),
         _ => false,
     }
 }
 
 fn opens(v: Vendor, h: &str, deep: bool) -> bool {
     let w = h.split(' ').next().unwrap_or("");
-    stays(v, h, deep) || matches!(w, "interface" | "router" | "vlan" | "route-map" | "ipv4-access-list" | "vrrp-group") || h.starts_with("ip access-list") || h.starts_with("ip dhcp pool") || h == "ip dhcp server" || h.starts_with("ipv6 router")
+    stays(v, h, deep) || matches!(w, "interface" | "router" | "vlan" | "ipv4-access-list" | "vrrp-group") || w == "route-map" && !deep || h.starts_with("ip access-list") || h.starts_with("crypto isakmp policy") || h.starts_with("crypto ipsec ") || h.starts_with("ip dhcp pool") || h.starts_with("ip pool ") || h.starts_with("ip dhcp policy ") || h.starts_with("ip dhcp relay server group ") || h == "ip dhcp server" || h.starts_with("ipv6 router")
         || v == Vendor::Dell && deep && (w == "pool" || h.starts_with("neighbor "))
 }
 
@@ -892,10 +1011,10 @@ fn walk(v: Vendor, old: &[Node], new: &[Node], deep: bool, t: &mut Vec<String>) 
     }
     if !deep {
         // An interface goes before its VLAN, a list after everything that uses it.
-        let late = |l: &String| if l.starts_with("no vlan") || l.starts_with("no ip access-list") || l.starts_with("no ipv4-access-list") || l.starts_with("no route-map") || l.starts_with("no ip prefix-list") { 1 } else { 0 };
+        let late = |l: &String| if l.starts_with("no vlan") || l.starts_with("no ip access-list") || l.starts_with("no ipv4-access-list") || l.starts_with("no route-map") || l.starts_with("no crypto") || l.starts_with("no ip prefix-list") { 1 } else { 0 };
         away.sort_by_key(late);
     }
-    let (now, later): (Vec<String>, Vec<String>) = if deep { (away, vec![]) } else { away.into_iter().partition(|l| !(l.starts_with("no ip access-list") || l.starts_with("no ipv4-access-list") || l.starts_with("no route-map") || l.starts_with("no ip prefix-list"))) };
+    let (now, later): (Vec<String>, Vec<String>) = if deep { (away, vec![]) } else { away.into_iter().partition(|l| !(l.starts_with("no ip access-list") || l.starts_with("no ipv4-access-list") || l.starts_with("no route-map") || l.starts_with("no crypto") || l.starts_with("no ip prefix-list"))) };
     t.extend(now);
     for n in new {
         let was = old.iter().find(|o| o.text == n.text);
@@ -927,7 +1046,7 @@ pub(crate) fn between(v: Vendor, old: &[String], new: &[String]) -> Vec<String> 
     let (mut skip, mut vlans) = (false, false);
     t.retain(|l| {
         vlans |= l == "switchvlan-configuration";
-        vlans &= l != "lacp" && l != "vrrp";
+        vlans &= !matches!(l.as_str(), "lacp" | "vrrp" | "lldp" | "gre-config" | "dhcp");
         if gone.contains(l) || vlans && routed.contains(l) {
             skip = true;
             return false;
@@ -952,7 +1071,7 @@ impl Lab {
     /// A line inside a section of a relative: the same work as at Cisco, at the place the section stands for.
     pub(crate) fn kin_inside(&mut self, d: usize, s: &mut Session, id: &str, a: &[String]) -> Option<Reply> {
         let At::Kin(c, names) = s.at.clone() else { return None };
-        if matches!(id, "up" | "end" | "do" | "nothing" | "kn-in" | "kn-peer-af") {
+        if matches!(id, "up" | "end" | "do" | "nothing" | "kn-in" | "kn-peer-af" | "kn-server" | "kn-no-server") {
             return None;
         }
         let back = s.at.clone();
@@ -989,10 +1108,53 @@ impl Lab {
         let num = |i: usize| a[i].parse::<u16>().unwrap_or(1);
         let ports = |l: &Lab, s: &Session| -> Vec<usize> { if let At::If(n) = &s.at { n.iter().filter_map(|n| l.devices[d].iface(n)).collect() } else { vec![] } };
         match id {
-            "kn-S" | "kn-Q" | "kn-A" | "kn-H" | "kn-J" | "kn-W" => s.at = At::Kin(id.chars().last().unwrap(), vec![]),
+            "kn-S" | "kn-Q" | "kn-A" | "kn-H" | "kn-J" | "kn-W" | "kn-1" | "kn-3" => s.at = At::Kin(id.chars().last().unwrap(), vec![]),
+            // Which pool comes first; netzy takes the one that fits the interface.
+            "kn-policy" => s.at = At::Pool(String::new()),
+            "kn-5" => {
+                self.devices[d].relays.entry(num(0)).or_default();
+                s.at = At::Kin('5', vec![a[0].clone()]);
+            }
+            "kn-no-group" => {
+                let dev = &mut self.devices[d];
+                if let Some(l) = dev.relays.remove(&num(0)) {
+                    let l: Vec<Ip> = l.into_values().collect();
+                    dev.ifaces.iter_mut().filter(|f| f.relay == l).for_each(|f| f.relay.clear());
+                }
+            }
+            "kn-server" | "kn-no-server" => {
+                let At::Kin(_, g) = &s.at else { return Reply::default() };
+                let dev = &mut self.devices[d];
+                let l = dev.relays.entry(g[0].parse().unwrap_or(1)).or_default();
+                let old: Vec<Ip> = l.values().copied().collect();
+                if id == "kn-server" {
+                    l.insert(num(0), a[1].parse().unwrap_or(Ip::UNSPECIFIED));
+                } else {
+                    l.remove(&num(0));
+                }
+                // Whoever asks this group asks the new servers.
+                let new: Vec<Ip> = l.values().copied().collect();
+                dev.ifaces.iter_mut().filter(|f| !old.is_empty() && f.relay == old).for_each(|f| f.relay = new.clone());
+            }
+            "kn-relay" => {
+                let Some(l) = self.devices[d].relays.get(&num(0)).map(|l| l.values().copied().collect::<Vec<Ip>>()) else {
+                    return Reply { out: format!("% There is no group {}: ip dhcp relay server group {}", a[0], a[0]), error: Some("rejected"), closed: false };
+                };
+                for i in ports(self, s) {
+                    let f = &mut self.devices[d].ifaces[i];
+                    (f.relay, f.serve) = (l.clone(), false);
+                }
+            }
+            "kn-no-relay" | "kn-no-mode" => {
+                for i in ports(self, s) {
+                    let f = &mut self.devices[d].ifaces[i];
+                    f.relay.clear();
+                    f.serve &= id == "kn-no-relay";
+                }
+            }
             "kn-in" => {
                 if let At::Kin(c, _) = &s.at {
-                    let c = c.to_ascii_lowercase();
+                    let c = match c { '1' => '2', '3' => '4', c => c.to_ascii_lowercase() };
                     if c == 'j' {
                         self.devices[d].ensure_iface(&a[0]);
                     } else if self.devices[d].iface(&a[0]).is_none() {

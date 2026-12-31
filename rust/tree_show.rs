@@ -98,12 +98,12 @@ impl Lab {
                 for i in dev.ordered() {
                     let f = &dev.ifaces[i];
                     let mut row = |name: &str, proto: &str, addr: String| t.push(format!("{name:<24}{:<6}{:<5}{proto:<9}{addr}", admin(i), state(i)).trim_end().to_string());
-                    if f.kind == PortKind::Physical {
+                    if matches!(f.kind, PortKind::Physical | PortKind::Lag(_)) {
                         row(&f.name, "", String::new());
                     }
                     if dev.is_switchport(i) {
                         row(&self.unit(d, i), "eth-switch", String::new());
-                    } else if !f.ips.is_empty() || f.kind != PortKind::Physical {
+                    } else if !f.ips.is_empty() || !matches!(f.kind, PortKind::Physical | PortKind::Lag(_)) {
                         let mut ips = f.ips.iter();
                         row(&self.unit(d, i), "inet", ips.next().map(|n| if f.kind == PortKind::Loopback { format!("{:<22}--> 0/0", n.ip) } else { n.to_string() }).unwrap_or_default());
                         t.extend(ips.map(|n| format!("{:44}{n}", "")));
@@ -122,7 +122,7 @@ impl Lab {
                 for i in dev.ordered().into_iter().filter(|&i| want.as_ref().is_none_or(|w| w.as_deref() == Some(&dev.ifaces[i].name))) {
                     let f = &dev.ifaces[i];
                     let word = if f.shutdown { "Administratively down" } else { "Enabled" };
-                    if f.kind == PortKind::Physical {
+                    if matches!(f.kind, PortKind::Physical | PortKind::Lag(_)) {
                         t.push(format!("Physical interface: {}, {word}, Physical link is {}", f.name, if self.up(d, i) { "Up" } else { "Down" }));
                         if !f.desc.is_empty() {
                             t.push(format!("  Description: {}", f.desc));
@@ -131,7 +131,7 @@ impl Lab {
                         t.push(format!("  Current address: {}, Hardware address: {}", f.mac, f.mac));
                         t.push(format!("    Input packets : {}\n    Output packets: {}", f.count.rx, f.count.tx));
                     }
-                    if !f.ips.is_empty() || dev.is_switchport(i) || f.kind != PortKind::Physical {
+                    if !f.ips.is_empty() || dev.is_switchport(i) || !matches!(f.kind, PortKind::Physical | PortKind::Lag(_)) {
                         t.push(format!("\n  Logical interface {}", self.unit(d, i)));
                         t.push(format!("    Flags: {} Encapsulation: {}", if self.up(d, i) { "Up" } else { "Down" }, match f.tag { Some((v, _)) => format!("VLAN-Tag [ 0x8100.{v} ]"), None => "ENET2".into() }));
                         if dev.is_switchport(i) {
@@ -208,7 +208,7 @@ impl Lab {
                         continue;
                     }
                     t.push(format!("default-switch          {name:<22}{v}"));
-                    for i in (0..dev.ports).filter(|&i| dev.is_switchport(i) && self.carries(d, i, *v)) {
+                    for i in dev.faces().into_iter().filter(|&i| dev.is_switchport(i) && self.carries(d, i, *v)) {
                         t.push(format!("{:59}{}{}", "", self.unit(d, i), if self.up(d, i) { "*" } else { "" }));
                     }
                 }
@@ -224,7 +224,7 @@ impl Lab {
             }
             "sh-eth" => {
                 t.push("Logical          Vlan          TAG   STP state        Tagging".into());
-                for i in (0..dev.ports).filter(|&i| dev.is_switchport(i)) {
+                for i in dev.faces().into_iter().filter(|&i| dev.is_switchport(i)) {
                     t.push(format!("{}", self.unit(d, i)));
                     for (v, name) in dev.vlans.iter().filter(|(v, _)| self.carries(d, i, **v)) {
                         t.push(format!("{:17}{name:<14}{v:<6}{:<17}{}", "", if self.blocked(d, i, *v) { "Discarding" } else { "Forwarding" }, if self.sends_tagged(d, i, *v) { "tagged" } else { "untagged" }));
@@ -248,8 +248,8 @@ impl Lab {
                     t.push(format!("  Local parameters\n    Bridge ID                       : {}", id_of(d)));
                 } else {
                     t.push("\nSpanning tree interface parameters for instance 0\n\nInterface                  Port ID    Designated         Designated         Port    State  Role\n                                       port ID           bridge ID          Cost".into());
-                    for i in 0..dev.ports {
-                        let Some(r) = tree.role.get(&(d, i)) else { continue };
+                    for i in dev.faces() {
+                        let Some(r) = tree.role.get(&(d, self.face(d, i))) else { continue };
                         let (p, n) = self.port_id(d, i);
                         let (st, role) = match r {
                             Role::Root => ("FWD", "ROOT"),
@@ -336,10 +336,10 @@ impl Lab {
                     if want.is_none() && f.shutdown {
                         continue;
                     }
-                    if f.kind == PortKind::Physical {
+                    if matches!(f.kind, PortKind::Physical | PortKind::Lag(_)) {
                         t.push(format!("{} is {}{}", f.name, state(i), if self.up(d, i) { ", speed 1G, type None".into() } else { format!(", reason {}", if f.shutdown { "port-admin-disabled" } else { "lower-layer-down" }) }));
                     }
-                    if !f.ips.is_empty() || dev.is_switchport(i) || f.kind != PortKind::Physical {
+                    if !f.ips.is_empty() || dev.is_switchport(i) || !matches!(f.kind, PortKind::Physical | PortKind::Lag(_)) {
                         t.push(format!("  {} is {}", self.unit(d, i), state(i)));
                         t.push(format!("    Network-instances:\n      * Name: {}", if dev.is_switchport(i) { "mac-vrf" } else { "default" }));
                         t.push(format!("    Encapsulation   : {}", f.tag.map(|x| format!("vlan-id {}", x.0)).unwrap_or("null".into())));
@@ -421,6 +421,9 @@ impl Lab {
                 t.push(format!("Total Learnt Macs             : {}", rows.len()));
             }
             "sh-ospf-nei" | "sh-ospf-if" => {
+                if dev.ospf.is_none() && dev.ospf6.is_some() {
+                    return self.six_show(d, "s6-ospf-near", &[]);
+                }
                 if dev.ospf.is_none() {
                     return ok("OSPF is not configured in network-instance default");
                 }

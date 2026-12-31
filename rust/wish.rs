@@ -52,7 +52,7 @@ impl Lab {
         // Arista has its own words for addresses from a server and for translation.
         let services = |l: &String| {
             let l = l.trim_start().strip_prefix("no ").unwrap_or(l.trim_start());
-            ["ip dhcp ", "ip nat ", "service dhcp"].iter().any(|w| l.starts_with(w))
+            ["ip dhcp ", "ip nat ", "service dhcp", "crypto ", "tunnel protection", "tunnel mode ipsec"].iter().any(|w| l.starts_with(w))
         };
         let arista = dev.vendor == Vendor::Arista && lines.iter().any(services);
         if !wished(dev.vendor) && !arista {

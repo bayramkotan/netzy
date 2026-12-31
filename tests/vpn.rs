@@ -171,7 +171,7 @@ fn no_vpn_where_none_can_be() {
     let mut e = world("nokia", "cisco");
     let r = e.call(&json!({"op": "vpn", "a": "A", "b": "B", "key": "x"}));
     assert_eq!(r["ok"], false);
-    let mut e = world("juniper", "cisco");
+    let mut e = world("dell", "cisco");
     assert!(e.call(&json!({"op": "vpn", "a": "A", "b": "B", "key": "x"}))["error"].as_str().unwrap().contains("--plain"));
     let mut e = world("cisco", "cisco");
     wish(&mut e, "P", "interface g0/1\nshutdown");

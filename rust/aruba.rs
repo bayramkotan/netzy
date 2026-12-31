@@ -187,10 +187,13 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
         if l.starts_with(|c: char| c.is_ascii_digit()) {
             return l.split(' ').next().unwrap_or(l).into();
         }
+        if l.starts_with("ip prefix-list ") {
+            return l.split(' ').take(5).collect::<Vec<_>>().join(" ");
+        }
         if let Some((x, _)) = l.split_once(" mode gre") {
             return x.into();
         }
-        for s in ["source ip", "destination ip", "ip ospf cost", "ip ospf priority", "spanning-tree cost", "spanning-tree port-priority", "spanning-tree priority", "spanning-tree port-type", "spanning-tree mode", "description", "router-id", "name", "banner motd", "hostname", "default-information originate"] {
+        for s in ["source ip", "destination ip", "tunnel source", "tunnel destination", "tunnel mode", "tunnel ipsec profile", "ip ospf cost", "ip ospf priority", "spanning-tree cost", "spanning-tree port-priority", "spanning-tree priority", "spanning-tree port-type", "spanning-tree mode", "lacp mode", "set local-preference", "set metric", "set weight", "set as-path prepend", "set ip next-hop", "match ip address prefix-list", "description", "router-id", "name", "banner motd", "hostname", "default-information originate"] {
             if l == s || l.starts_with(&format!("{s} ")) {
                 return s.into();
             }
@@ -221,14 +224,53 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
             }
             continue;
         }
+        if h == "ip security" {
+            // Policies and profiles inside, each a section of its own.
+            let parts = |l: &[String]| -> Vec<(String, Vec<String>)> {
+                let mut t: Vec<(String, Vec<String>)> = vec![];
+                for x in l {
+                    match x.strip_prefix("    ") {
+                        Some(y) if !t.is_empty() => t.last_mut().unwrap().1.push(y.into()),
+                        _ => t.push((x.clone(), vec![])),
+                    }
+                }
+                t
+            };
+            let (a, b) = (was.map(|w| parts(&w.1)).unwrap_or_default(), parts(own));
+            let mut c: Vec<String> = a.iter().rev().filter(|x| !b.iter().any(|y| y.0 == x.0)).map(|x| format!("no {}", x.0)).collect();
+            for (head, l) in &b {
+                let had = a.iter().find(|x| x.0 == *head).map(|x| x.1.clone());
+                if had.as_ref() == Some(l) {
+                    continue;
+                }
+                let word = |x: &str| x.split(' ').take(if x.starts_with("esp ") { 2 } else { 1 }).collect::<Vec<_>>().join(" ");
+                c.push(head.clone());
+                let had = had.unwrap_or_default();
+                c.extend(had.iter().filter(|x| !l.iter().any(|y| word(y) == word(x))).map(|x| format!("no {}", word(x))));
+                c.extend(l.iter().filter(|x| !had.contains(x)).cloned());
+                c.push("exit".into());
+            }
+            if was.is_none() || !c.is_empty() {
+                out.push(h.clone());
+                out.extend(c);
+                out.push("exit".into());
+            }
+            continue;
+        }
         let none = vec![];
         let had = was.map(|o| &o.1).unwrap_or(&none);
         if h.starts_with("router bgp") {
+            // What a line is about: rules count once for each direction.
+            let about = |l: &str| -> String {
+                let w: Vec<&str> = l.split(' ').collect();
+                let rule = matches!(w.get(2), Some(&"route-map" | &"prefix-list"));
+                w[..w.len().min(3)].join(" ") + if rule { w.last().unwrap() } else { "" }
+            };
             let (mut first, mut c, mut last) = (vec![], vec![], vec![]);
             for l in had.iter().rev().filter(|l| !own.contains(l)) {
                 match l.strip_prefix(AF) {
-                    Some(x) if own.iter().any(|n| n.split(' ').take(3).eq(l.split(' ').take(3))) && x.starts_with("neighbor") => {}
-                    Some(x) => first.push(format!("no {}", if x.starts_with("neighbor") { x.split(' ').take(3).collect::<Vec<_>>().join(" ") } else { x.to_string() })),
+                    Some(x) if own.iter().any(|n| about(n) == about(l)) && x.starts_with("neighbor") => {}
+                    Some(x) => first.push(format!("no {}", if x.starts_with("neighbor") && !about(l).ends_with("in") && !about(l).ends_with("out") { x.split(' ').take(3).collect::<Vec<_>>().join(" ") } else { x.to_string() })),
                     // The number of a neighbour is not taken away when another one comes.
                     None if own.iter().any(|n| n.split(' ').take(3).eq(l.split(' ').take(3))) => {}
                     None => c.push(format!("no {}", l.split(' ').take(if l.starts_with("neighbor") { 3 } else { 2 }).collect::<Vec<_>>().join(" "))),

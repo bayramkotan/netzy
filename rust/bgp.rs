@@ -950,13 +950,20 @@ pub fn config(d: &Device) -> Vec<String> {
                 }
                 x.hops.into_iter().for_each(|h| p(format!("ebgp-multihop {h}")));
                 x.source.iter().for_each(|s| p(format!("update-source {s}")));
+                x.key.iter().for_each(|k| p(format!("password plaintext {k}")));
+                x.timers.iter().for_each(|(k, h)| p(format!("timers {k} {h}")));
                 inner.push(format!("{}neighbor {ip} activate", if x.active == Some(false) { "no " } else { "" }));
-                for (on, w) in [(x.next_self, "next-hop-self".to_string()), (x.weight.is_some(), format!("weight {}", x.weight.unwrap_or(0))), (x.default, "default-originate".into())] {
+                for (on, w) in [(x.next_self, "next-hop-self".to_string()), (x.weight.is_some(), format!("weight {}", x.weight.unwrap_or(0))), (x.default, "default-originate".into()), (x.client, "route-reflector-client".into()), (x.soft, "soft-reconfiguration inbound".into())] {
                     if on {
                         inner.push(format!("neighbor {ip} {w}"));
                     }
                 }
+                for l in [named("prefix-list", &x.prefix_in, "in"), named("prefix-list", &x.prefix_out, "out"), named("route-map", &x.map_in, "in"), named("route-map", &x.map_out, "out")].into_iter().flatten() {
+                    inner.push(format!("neighbor {ip} {l}"));
+                }
             }
+            t.extend(b.timers.map(|(k, h)| format!("    timers bgp {k} {h}")));
+            inner.extend(b.sums.iter().map(|(n, only)| format!("aggregate-address {n}{}", if *only { " summary-only" } else { "" })));
             inner.extend(b.nets.iter().map(|n| format!("network {n}")));
             for (on, w) in [(b.connected, "connected"), (b.statics, "static"), (b.ospf, "ospf")] {
                 if on {
@@ -977,8 +984,7 @@ pub fn convert(n: &mut Device, names: &[(String, String)], notes: &mut Vec<Strin
     let to = n.vendor;
     let Some(b) = &mut n.bgp else {
         if matches!(to, Vendor::Aruba | Vendor::Zte) || to.written() {
-            n.policies.clear();
-            n.prefixes.clear();
+            crate::policy::convert(n, notes);
         }
         return;
     };
@@ -996,33 +1002,42 @@ pub fn convert(n: &mut Device, names: &[(String, String)], notes: &mut Vec<Strin
             notes.push(format!("BGP: {} announces the default route only while the device has one itself", to.language()));
         }
     }
-    if matches!(to, Vendor::Aruba | Vendor::Zte) || to.written() {
-        // What is not written there yet is said, and does not go on working unseen.
-        let lang = to.language();
-        let ruled = |p: &Peer| ![&p.map_in, &p.map_out, &p.prefix_in, &p.prefix_out].iter().all(|x| x.is_empty());
-        if b.peers.values().any(ruled) {
-            notes.push(format!("BGP: the rules for routes were left out: netzy does not write them for {lang} yet"));
+    if matches!(to, Vendor::Aruba | Vendor::Zte) {
+        if to == Vendor::Zte && b.quiet {
+            // ZTE sends IPv4 to everybody.
+            b.quiet = false;
+            b.peers.values_mut().for_each(|p| p.off |= !p.active.unwrap_or(false));
         }
-        if b.peers.values().any(|p| p.key.is_some()) {
-            notes.push(format!("BGP: the passwords were left out: netzy does not write them for {lang} yet; without them the sessions stay down"));
+        if to == Vendor::Zte {
+            b.peers.values_mut().for_each(|p| (p.off, p.active) = (p.off || p.active == Some(false), None));
         }
-        if !b.sums.is_empty() {
-            notes.push(format!("BGP: the summary networks were left out: netzy does not write them for {lang} yet"));
+        b.groups.clear();
+        b.peers.values_mut().for_each(|p| (p.group, p.community) = (None, false));
+    }
+    if to.written() {
+        crate::policy::alone(b, to, notes);
+        if to == Vendor::Mikrotik && !b.sums.is_empty() {
+            let sums = std::mem::take(&mut b.sums);
+            for (s, only) in sums {
+                if !b.nets.contains(&s) {
+                    b.nets.push(s);
+                }
+                if !n.routes.iter().any(|r| r.net == s) {
+                    n.routes.push(Static { net: s, via: None, out: Some(to.null().into()), distance: 254, name: String::new() });
+                }
+                if only {
+                    notes.push(format!("BGP: RouterOS tells the summary {s} together with its parts; a filter at output.filter-chain keeps them back"));
+                }
+            }
+            b.nets.sort();
         }
-        if b.peers.values().any(|p| p.client) {
-            notes.push(format!("BGP: the route reflector was left out: netzy does not write it for {lang} yet"));
-        }
-        let quiet = b.quiet;
-        for p in b.peers.values_mut() {
-            *p = Peer { asn: p.asn, source: p.source.clone(), hops: p.hops, next_self: p.next_self, off: p.off || !p.active.unwrap_or(!quiet), desc: p.desc.clone(), weight: p.weight, default: p.default, ..Default::default() };
-        }
-        *b = Bgp { asn: b.asn, id: b.id, peers: std::mem::take(&mut b.peers), nets: std::mem::take(&mut b.nets), connected: b.connected, statics: b.statics, ospf: b.ospf, ..Default::default() };
-        n.policies.clear();
-        n.prefixes.clear();
     }
     for s in b.peers.values_mut().chain(b.groups.values_mut()).filter_map(|p| p.source.as_mut()) {
         if let Some(x) = names.iter().find(|x| x.0 == *s) {
             *s = x.1.clone();
         }
+    }
+    if matches!(to, Vendor::Aruba | Vendor::Zte) || to.written() {
+        crate::policy::convert(n, notes);
     }
 }

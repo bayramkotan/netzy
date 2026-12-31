@@ -25,6 +25,14 @@ static JUNOS: &[Cmd] = crate::commands! {
     "1" "" "interfaces IFACE description LINE" "desc"
     "" "" "interfaces IFACE disable" "off"
     "" "" "interfaces IFACE vlan-tagging" "tagging"
+    "1" "" "interfaces IFACE ether-options 802.3ad WORD" "k-in"
+    "1" "" "interfaces IFACE gigether-options 802.3ad WORD" "k-in"
+    "1" "" "interfaces IFACE aggregated-ether-options lacp active" "k-active"
+    "1" "" "interfaces IFACE aggregated-ether-options lacp passive" "k-passive"
+    "1" "" "interfaces IFACE aggregated-ether-options lacp periodic fast" "-"
+    "1" "" "interfaces IFACE aggregated-ether-options lacp periodic slow" "-"
+    "1" "" "interfaces IFACE aggregated-ether-options minimum-links <1-64>" "-"
+    "1" "" "chassis aggregated-devices ethernet device-count <1-512>" "-"
     "" "" "interfaces IFACE flexible-vlan-tagging" "tagging"
     "1" "sl" "interfaces IFACE native-vlan-id <1-4094>" "native"
     "" "" "interfaces IFACE unit <0-16385>" "unit"
@@ -140,6 +148,29 @@ static JUNOS: &[Cmd] = crate::commands! {
     "1" "" "forwarding-options dhcp-relay group WORD active-server-group WORD" "x-active"
     "1" "" "forwarding-options dhcp-relay active-server-group WORD" "x-active-all"
     "" "" "forwarding-options dhcp-relay group WORD interface WORD" "x-relay"
+    "1" "rl" "security ike proposal WORD authentication-method pre-shared-keys" "v-kp"
+    "1" "rl" "security ike proposal WORD dh-group WORD" "v-kp-group"
+    "1" "rl" "security ike proposal WORD authentication-algorithm WORD" "v-kp-hash"
+    "1" "rl" "security ike proposal WORD encryption-algorithm WORD" "v-kp-enc"
+    "1" "rl" "security ike proposal WORD lifetime-seconds <180-86400>" "v-kp"
+    "1" "rl" "security ike policy WORD mode main" "-"
+    "" "rl" "security ike policy WORD proposals WORD" "v-kq-prop"
+    "1" "rl" "security ike policy WORD pre-shared-key ascii-text LINE" "v-kq-key"
+    "1" "rl" "security ike gateway WORD ike-policy WORD" "v-gw-pol"
+    "1" "rl" "security ike gateway WORD address A.B.C.D" "v-gw-to"
+    "1" "rl" "security ike gateway WORD external-interface IFACE" "v-gw-out"
+    "1" "rl" "security ike gateway WORD local-address A.B.C.D" "v-gw-me"
+    "1" "rl" "security ike gateway WORD version v1-only" "-"
+    "1" "rl" "security ipsec proposal WORD protocol esp" "v-sp"
+    "1" "rl" "security ipsec proposal WORD authentication-algorithm WORD" "v-sp-hash"
+    "1" "rl" "security ipsec proposal WORD encryption-algorithm WORD" "v-sp-enc"
+    "1" "rl" "security ipsec proposal WORD lifetime-seconds <180-86400>" "v-sp"
+    "1" "rl" "security ipsec policy WORD perfect-forward-secrecy keys WORD" "v-sq-pfs"
+    "" "rl" "security ipsec policy WORD proposals WORD" "v-sq-prop"
+    "1" "rl" "security ipsec vpn WORD bind-interface IFACE" "v-vpn-bind"
+    "1" "rl" "security ipsec vpn WORD ike gateway WORD" "v-vpn-gw"
+    "1" "rl" "security ipsec vpn WORD ike ipsec-policy WORD" "v-vpn-pol"
+    "1" "rl" "security ipsec vpn WORD establish-tunnels immediately" "-"
     "" "rl" "security nat source rule-set WORD from interface WORD" "x-from"
     "" "rl" "security nat source rule-set WORD to interface WORD" "x-to"
     "" "rl" "security nat source rule-set WORD rule WORD match source-address PREFIX" "x-src"
@@ -156,7 +187,40 @@ static JUNOS: &[Cmd] = crate::commands! {
     "" "rl" "policy-options policy-statement WORD from route-filter PREFIX exact" "p-filter"
     "1" "rl" "policy-options policy-statement WORD then accept" "p-accept"
     "1" "rl" "policy-options policy-statement WORD then reject" "p-reject"
+    "" "rl" "policy-options policy-statement WORD from protocol bgp" "p-bgp"
+    "" "rl" "policy-options policy-statement WORD from protocol aggregate" "p-aggregate"
+    "" "rl" "policy-options policy-statement WORD from policy WORD" "p-use"
+    "" "rl" "policy-options policy-statement WORD from route-filter PREFIX orlonger" "p-long"
+    "" "rl" "policy-options policy-statement WORD from route-filter PREFIX longer" "p-longer"
+    "" "rl" "policy-options policy-statement WORD from route-filter PREFIX upto WORD" "p-upto"
+    "" "rl" "policy-options policy-statement WORD from route-filter PREFIX prefix-length-range WORD" "p-range"
+    "1" "rl" "policy-options policy-statement WORD then local-preference <0-4294967295>" "p-pref"
+    "1" "rl" "policy-options policy-statement WORD then metric <0-4294967295>" "p-med"
+    "1" "rl" "policy-options policy-statement WORD then as-path-prepend LINE" "p-path"
+    "1" "rl" "policy-options policy-statement WORD then next-hop A.B.C.D" "p-hop"
+    "" "rl" "policy-options policy-statement WORD then next policy" "p-next"
+    "" "rl" "routing-options aggregate route PREFIX" "r-agg"
+    "" "rl" "routing-options aggregate route PREFIX discard" "r-agg"
+    "1" "rl" "protocols bgp group WORD cluster A.B.C.D" "bg-client"
+    "" "rl" "protocols bgp group WORD import WORD" "bg-in"
+    "1" "rl" "protocols bgp group WORD authentication-key LINE" "bg-key"
+    "1" "rl" "protocols bgp group WORD hold-time <3-65535>" "bg-hold"
+    "" "rl" "protocols bgp group WORD neighbor A.B.C.D import WORD" "bp-in"
+    "1" "rl" "protocols bgp group WORD neighbor A.B.C.D authentication-key LINE" "bp-key"
+    "1" "rl" "protocols bgp group WORD neighbor A.B.C.D hold-time <3-65535>" "bp-hold"
     "" "rl" "policy-options policy-statement WORD term WORD" "-"
+    "" "rl" "policy-options policy-statement WORD term WORD from protocol bgp" "pt-bgp"
+    "" "rl" "policy-options policy-statement WORD term WORD from protocol aggregate" "pt-aggregate"
+    "" "rl" "policy-options policy-statement WORD term WORD from policy WORD" "pt-use"
+    "" "rl" "policy-options policy-statement WORD term WORD from route-filter PREFIX orlonger" "pt-long"
+    "" "rl" "policy-options policy-statement WORD term WORD from route-filter PREFIX longer" "pt-longer"
+    "" "rl" "policy-options policy-statement WORD term WORD from route-filter PREFIX upto WORD" "pt-upto"
+    "" "rl" "policy-options policy-statement WORD term WORD from route-filter PREFIX prefix-length-range WORD" "pt-range"
+    "1" "rl" "policy-options policy-statement WORD term WORD then local-preference <0-4294967295>" "pt-pref"
+    "1" "rl" "policy-options policy-statement WORD term WORD then metric <0-4294967295>" "pt-med"
+    "1" "rl" "policy-options policy-statement WORD term WORD then as-path-prepend LINE" "pt-path"
+    "1" "rl" "policy-options policy-statement WORD term WORD then next-hop A.B.C.D" "pt-hop"
+    "" "rl" "policy-options policy-statement WORD term WORD then next policy" "pt-next"
     "" "rl" "policy-options policy-statement WORD term WORD from protocol static" "pt-static"
     "" "rl" "policy-options policy-statement WORD term WORD from protocol direct" "pt-direct"
     "" "rl" "policy-options policy-statement WORD term WORD from route-filter PREFIX exact" "pt-filter"
@@ -176,6 +240,16 @@ static SRL: &[Cmd] = crate::commands! {
     "1" "" "interface IFACE admin-state disable" "off"
     "1" "" "interface IFACE description LINE" "desc"
     "1" "" "interface IFACE vlan-tagging true" "tagging"
+    "1" "" "interface IFACE ethernet aggregate-id WORD" "k-in"
+    "1" "" "interface IFACE lag lag-type lacp" "k-active"
+    "1" "" "interface IFACE lag lag-type static" "-"
+    "1" "" "interface IFACE lag lacp lacp-mode ACTIVE" "-"
+    "1" "" "interface IFACE lag lacp lacp-mode PASSIVE" "k-passive"
+    "1" "" "interface IFACE lag lacp interval FAST" "-"
+    "1" "" "interface IFACE lag lacp interval SLOW" "-"
+    "1" "" "interface IFACE lag min-links <1-64>" "-"
+    "1" "rl" "network-instance WORD protocols ospf instance WORD version ospf-v3" "o-three"
+    "1" "rl" "network-instance WORD protocols ospf instance WORD address-family ipv6-unicast" "-"
     "1" "" "interface IFACE vlan-tagging false" "no-tagging"
     "" "" "interface IFACE subinterface <0-9999>" "unit"
     "1" "" "interface IFACE subinterface <0-9999> description LINE" "u-desc"
@@ -219,9 +293,39 @@ static SRL: &[Cmd] = crate::commands! {
     "" "" "acl interface WORD input acl-filter WORD type ipv4" "f-at-in"
     "" "" "acl interface WORD output acl-filter WORD type ipv4" "f-at-out"
     "" "rl" "routing-policy prefix-set WORD prefix PREFIX mask-length-range exact" "y-set"
+    "" "rl" "routing-policy prefix-set WORD prefix PREFIX mask-length-range WORD" "y-range"
+    "1" "rl" "routing-policy policy WORD default-action policy-result next-policy" "y-rest-next"
+    "1" "rl" "routing-policy policy WORD statement WORD match protocol aggregate" "y-agg"
+    "1" "rl" "routing-policy policy WORD statement WORD action policy-result next-policy" "y-next"
+    "1" "rl" "routing-policy policy WORD statement WORD action bgp local-preference set <0-4294967295>" "y-pref"
+    "1" "rl" "routing-policy policy WORD statement WORD action bgp med set <0-4294967295>" "y-med"
+    "1" "rl" "routing-policy policy WORD statement WORD action bgp as-path prepend as-number <1-4294967295>" "y-path"
+    "1" "rl" "routing-policy policy WORD statement WORD action bgp as-path prepend repeat-n <1-50>" "y-times"
+    "1" "rl" "routing-policy policy WORD statement WORD action bgp next-hop set A.B.C.D" "y-hop"
+    "" "rl" "network-instance WORD aggregate-routes route PREFIX" "b-agg"
+    "1" "rl" "network-instance WORD aggregate-routes route PREFIX admin-state enable" "b-agg"
+    "1" "rl" "network-instance WORD aggregate-routes route PREFIX summary-only true" "b-agg-only"
+    "1" "rl" "network-instance WORD aggregate-routes route PREFIX summary-only false" "b-agg"
+    "" "rl" "network-instance WORD protocols bgp group WORD import-policy WORD" "bg-in"
+    "1" "rl" "network-instance WORD protocols bgp group WORD authentication keychain WORD" "bg-chain"
+    "1" "rl" "network-instance WORD protocols bgp group WORD timers hold-time <3-65535>" "bg-hold"
+    "1" "rl" "network-instance WORD protocols bgp group WORD timers keepalive-interval <1-21845>" "bg-alive"
+    "1" "rl" "network-instance WORD protocols bgp group WORD route-reflector client true" "bg-client"
+    "1" "rl" "network-instance WORD protocols bgp group WORD route-reflector cluster-id A.B.C.D" "-"
+    "" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D import-policy WORD" "bp-in"
+    "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D authentication keychain WORD" "bp-chain"
+    "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D timers hold-time <3-65535>" "bp-hold"
+    "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D timers keepalive-interval <1-21845>" "bp-alive"
+    "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D route-reflector client true" "bp-client"
+    "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D route-reflector cluster-id A.B.C.D" "-"
+    "1" "rl" "system authentication keychain WORD admin-state enable" "-"
+    "1" "rl" "system authentication keychain WORD type tcp-md5" "-"
+    "1" "rl" "system authentication keychain WORD key <0-255> admin-state enable" "-"
+    "1" "rl" "system authentication keychain WORD key <0-255> algorithm md5" "-"
+    "1" "rl" "system authentication keychain WORD key <0-255> authentication-key LINE" "k-key"
     "" "rl" "routing-policy policy WORD" "-"
     "1" "rl" "routing-policy policy WORD default-action policy-result accept" "y-rest-accept"
-    "1" "rl" "routing-policy policy WORD default-action policy-result reject" "-"
+    "1" "rl" "routing-policy policy WORD default-action policy-result reject" "y-rest-reject"
     "" "rl" "routing-policy policy WORD statement WORD" "-"
     "1" "rl" "routing-policy policy WORD statement WORD match protocol static" "y-static"
     "1" "rl" "routing-policy policy WORD statement WORD match protocol local" "y-local"
@@ -258,7 +362,7 @@ static SRL: &[Cmd] = crate::commands! {
     "1" "rl" "network-instance WORD protocols bgp ebgp-default-policy export-reject-all true" "-"
     "" "rl" "network-instance WORD protocols bgp group WORD" "-"
     "1" "rl" "network-instance WORD protocols bgp group WORD peer-as <1-4294967295>" "bg-as"
-    "1" "rl" "network-instance WORD protocols bgp group WORD export-policy WORD" "bg-out"
+    "" "rl" "network-instance WORD protocols bgp group WORD export-policy WORD" "bg-out"
     "" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D" "b-peer"
     "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D peer-group WORD" "bp-group"
     "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D peer-as <1-4294967295>" "bp-as"
@@ -271,9 +375,9 @@ static SRL: &[Cmd] = crate::commands! {
     "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D next-hop-self true" "bp-self"
     "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D next-hop-self false" "b-peer"
     "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D send-default-route ipv4-unicast true" "bp-default"
-    "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D export-policy WORD" "bp-out"
+    "" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D export-policy WORD" "bp-out"
     "1" "rl" "routing-policy policy WORD statement WORD match protocol ospfv2" "y-ospf"
-    "1" "rl" "routing-policy policy WORD statement WORD match protocol bgp" "-"
+    "1" "rl" "routing-policy policy WORD statement WORD match protocol bgp" "y-bgp"
     "" "" "network-instance WORD static-routes route X:X::X/N" "-"
     "1" "" "network-instance WORD static-routes route X:X::X/N admin-state enable" "-"
     "1" "" "network-instance WORD static-routes route X:X::X/N next-hop-group WORD" "z6-group"
@@ -324,7 +428,7 @@ fn port_like(v: Vendor, s: &str) -> Option<String> {
     let digits = |t: &str, n: usize| t.split('/').count() == n && t.split('/').all(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit()));
     let base = s.split('.').next().unwrap_or("");
     let good = if v == Vendor::Juniper {
-        matches!(base, "irb" | "lo0" | "gr-0/0/0" | "me0" | "em0" | "fxp0" | "vme") || ["ge-", "xe-", "et-", "mge-"].iter().any(|p| base.strip_prefix(p).is_some_and(|r| digits(r, 3))) || base.strip_prefix("ae").is_some_and(|r| digits(r, 1))
+        matches!(base, "irb" | "lo0" | "gr-0/0/0" | "st0" | "me0" | "em0" | "fxp0" | "vme") || ["ge-", "xe-", "et-", "mge-"].iter().any(|p| base.strip_prefix(p).is_some_and(|r| digits(r, 3))) || base.strip_prefix("ae").is_some_and(|r| digits(r, 1))
     } else {
         matches!(base, "mgmt0" | "system0") || base.strip_prefix("ethernet-").is_some_and(|r| digits(r, 2)) || ["irb", "lo", "lag"].iter().any(|p| base.strip_prefix(p).is_some_and(|r| digits(r, 1)))
     };
@@ -414,7 +518,9 @@ fn put(list: &mut Vec<String>, t: &Told) {
     let line = t.words.join(" ");
     if t.value > 0 {
         let stem = t.words[..t.words.len() - t.value].join(" ") + " ";
-        if let Some(i) = list.iter().position(|l| l.starts_with(&stem)) {
+        // "then accept" takes the place of "then reject", not of "then metric 5".
+        let free = t.words.last().is_some_and(|w| w.starts_with('"'));
+        if let Some(i) = list.iter().position(|l| l.strip_prefix(&stem).is_some_and(|r| free || r.split(' ').count() == t.value)) {
             list[i] = line;
             return;
         }
@@ -709,8 +815,12 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
             p.line = k;
         }
     }
+    bundles(&mut n, &rows, &f, &mut bad);
     if v == Vendor::Juniper { junos(&mut n, &rows, f, &mut bad) } else { srl(&mut n, &rows, f, &mut bad) }
     routes6(&mut n, &rows, &mut bad);
+    if v == Vendor::Juniper {
+        crate::tunnel::junos_read(&mut n, &rows, &behind, &mut bad);
+    }
     crate::peers::read(&mut n, &rows, &behind, &mut bad);
     filters(&mut n, &rows, &mut bad);
     services(&mut n, &rows, &mut bad);
@@ -755,6 +865,19 @@ fn routes6(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], bad: &mu
                     n.ifaces[i].six.ra = Some(true);
                 }
             }
+            "o-if" | "o-quiet" | "o-cost" | "o-rid" if n.vendor == Vendor::Nokia && a[0] == "default" && rows.iter().any(|r| r.1 == "o-three" && r.2[1] == a[1]) => {
+                let o = n.ospf6.get_or_insert(Ospf6::new(1));
+                if *id == "o-rid" {
+                    o.id = a[2].parse().ok();
+                } else if let Some(i) = behind(n, &a[3]) {
+                    let s = &mut n.ifaces[i].six;
+                    s.area = a[2].parse::<Ip>().ok().map(u32::from);
+                    s.quiet |= *id == "o-quiet";
+                    if *id == "o-cost" {
+                        s.cost = a[4].parse().ok();
+                    }
+                }
+            }
             "o6-if" | "o6-quiet" | "o6-cost" => {
                 n.ospf6.get_or_insert(Ospf6::new(1));
                 if let Some(i) = behind(n, &a[1]) {
@@ -770,7 +893,7 @@ fn routes6(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], bad: &mu
         }
     }
     if let Some(o) = &mut n.ospf6 {
-        o.id = rows.iter().find(|r| r.1 == "rid").and_then(|r| r.2[0].parse().ok());
+        o.id = o.id.or(rows.iter().find(|r| r.1 == "rid" || r.1 == "ni-rid" && r.2[0] == "default").and_then(|r| r.2.last()?.parse().ok()));
     }
     for (_, _, a) in rows.iter().filter(|r| matches!(r.1, "s6-pref" | "z6-pref")) {
         let a = &a[a.len() - 2..];
@@ -1000,13 +1123,40 @@ fn services(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], bad: &m
 
 fn drop_it<T>(_: T, _: usize) {}
 
+/// Several cables as one: ae1 at Juniper, lag1 at Nokia.
+fn bundles(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], f: &Facts, bad: &mut Bad) {
+    use crate::lag::*;
+    let word = n.vendor.lags()[0];
+    let number = |s: &str| s.strip_prefix(word).and_then(|x| x.parse::<u16>().ok());
+    let mut all: Vec<u16> = f.ports.keys().filter_map(|p| number(p)).collect();
+    all.sort();
+    let how = |k: u16| {
+        let said = |id: &str| rows.iter().any(|r| r.1 == id && number(&r.2[0]) == Some(k));
+        if said("k-passive") { Bond::Passive } else if said("k-active") { Bond::Active } else { Bond::On }
+    };
+    for k in &all {
+        let i = n.ensure_iface(&n.vendor.lag_name(*k, false));
+        n.ifaces[i].mode = Mode::Routed;
+        n.ifaces[i].bundle = Some((*k, how(*k)));
+    }
+    for (line, _, a) in rows.iter().filter(|r| r.1 == "k-in") {
+        let Some(k) = number(&a[1]).filter(|k| all.contains(k)) else {
+            bad.push((*line, format!("{} is not configured under interface", a[1])));
+            continue;
+        };
+        if let Some(i) = n.iface(&a[0]).filter(|i| *i < n.ports) {
+            n.ifaces[i].bundle = Some((k, how(k)));
+        }
+    }
+}
+
 /// The interface behind a name in the text: `ge-0/0/0.0` is the port itself.
 fn behind(n: &Device, name: &str) -> Option<usize> {
     n.iface(name).or_else(|| n.iface(name.strip_suffix(".0")?))
 }
 
 fn physical(n: &mut Device, name: &str, p: &Port, bad: &mut Bad) -> Option<usize> {
-    let i = n.ifaces.iter().position(|f| f.kind == PortKind::Physical && f.name == name);
+    let i = n.ifaces.iter().position(|f| matches!(f.kind, PortKind::Physical | PortKind::Lag(_)) && f.name == name);
     match i {
         Some(i) => {
             n.ifaces[i].desc = p.desc.clone();
@@ -1231,6 +1381,21 @@ fn junos(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], mut f: Fac
                     addresses(n, n.ifaces.len() - 1, &x.ips, p.line, bad);
                 }
             }
+            "st0" => {
+                for (u, x) in &p.units {
+                    let mut k = *u;
+                    while n.ifaces.iter().any(|f| f.kind == PortKind::Tunnel(k)) || ports.get("gr-0/0/0").is_some_and(|g| g.units.contains_key(&k)) {
+                        k += 100;
+                    }
+                    let mut g = n.blank(format!("{name}.{u}"), PortKind::Tunnel(k));
+                    (g.desc, g.shutdown) = (x.desc.clone(), x.off || p.on == Some(false));
+                    // The end of a tunnel comes with the VPN that is bound to it.
+                    g.tunnel = Some(crate::tunnel::Tunnel { gre: Some(false), ..Default::default() });
+                    n.ifaces.push(g);
+                    addresses(n, n.ifaces.len() - 1, &x.ips, p.line, bad);
+                    addresses6(n, n.ifaces.len() - 1, x, bad);
+                }
+            }
             "lo0" => {
                 for (u, x) in &p.units {
                     let mut g = n.blank(format!("lo0.{u}"), PortKind::Loopback);
@@ -1311,7 +1476,9 @@ fn srl(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], mut f: Facts
     let mut ospf = crate::proto::Ospf::new(1);
     let mut on = false;
     let mut rid = None;
-    for (k, id, a) in rows {
+    // Instances of OSPFv3 are read with the rest of IPv6.
+    let three: Vec<&String> = rows.iter().filter(|r| r.1 == "o-three").map(|r| &r.2[1]).collect();
+    for (k, id, a) in rows.iter().filter(|r| !(r.1.starts_with("o-") && r.2.len() > 1 && three.contains(&&r.2[1]))) {
         let k = *k;
         let main = a.first().is_some_and(|x| x == "default");
         if (id.starts_with("ni") || id.starts_with("r-") || id.starts_with("g-") || id.starts_with('o')) && !matches!(*id, "on" | "off") {
@@ -1544,6 +1711,9 @@ static JUNOS_CLI: &[Cmd] = crate::commands! {
     "U" "sl" "show ethernet-switching interface" "sh-eth"
     "U" "sl" "show spanning-tree interface" "sh-stp-if"
     "U" "sl" "show spanning-tree bridge" "sh-stp-br"
+    "U" "" "show lacp interfaces" "ld-show"
+    "U" "rl" "show security ike security-associations" "vs-ike"
+    "U" "rl" "show security ipsec security-associations" "vs-esp"
     "U" "rl" "show bgp summary" "pb-sum"
     "U" "rl" "show vrrp" "pv-show"
     "U" "rl" "show route protocol bgp" "sh-route-bgp"
@@ -1632,6 +1802,8 @@ static SRL_CLI: &[Cmd] = crate::commands! {
     "UC" "" "show interface all ipv6" "s6-brief"
     "UC" "" "show network-instance default route-table" "sh-route"
     "UC" "" "show network-instance default route-table ipv4-unicast summary" "sh-route"
+    "UC" "" "show lag lacp-state" "ld-show"
+    "UC" "" "show lag brief" "ld-show"
     "UC" "rl" "show network-instance default protocols bgp neighbor" "pb-sum"
     "UC" "rl" "show network-instance default protocols ospf neighbor" "sh-ospf-nei"
     "UC" "rl" "show network-instance default protocols ospf interface" "sh-ospf-if"
@@ -1921,6 +2093,8 @@ impl Lab {
             "s6-trace" => return self.trace_six(d, a[0].parse().unwrap()),
             _ if id.starts_with("pb-") || id.starts_with("pv-") => return self.peers_show(d, id),
             _ if id.starts_with("s6-") => return self.six_show(d, id, a),
+            "ld-show" => return self.lag_show(d, id),
+            "vs-ike" | "vs-esp" => return self.vpn_show(d, id),
             "nothing" => {}
             "cli" => return ok(if junos { format!("Screen length or width set to {}", a[0]) } else { String::new() }),
             "later" => return err("unsupported", NOT_YET),
@@ -2307,6 +2481,34 @@ pub(crate) fn between(v: Vendor, kind: Kind, old: &[String], goal: &[String], go
         out.retain(|l| !l.contains(&format!("firewall family inet filter {name} ")));
         out.push(format!("delete firewall family inet filter {name}"));
         out.extend(terms(&goal, name).iter().map(|l| format!("{h}{l}")));
+    }
+    // The same goes for the policies of routes, and for the order in which a neighbour asks them.
+    let mut heads: Vec<(String, bool)> = vec![];
+    for l in &goal {
+        let w: Vec<&str> = l.split(' ').collect();
+        let h = match w[..] {
+            ["policy-options", "policy-statement", _, "term", ..] => (w[..3].join(" "), true),
+            ["routing-policy", "policy", _, "statement", ..] => (w[..3].join(" "), true),
+            [.., "export" | "import" | "export-policy" | "import-policy", _] => (w[..w.len() - 1].join(" "), false),
+            _ => continue,
+        };
+        if !heads.contains(&h) {
+            heads.push(h);
+        }
+    }
+    for (head, terms) in heads {
+        let of = |t: &[String]| -> Vec<String> { t.iter().filter(|l| under(l, &head)).cloned().collect() };
+        let names = |t: &[String]| -> Vec<String> {
+            let mut x: Vec<String> = of(t).iter().filter_map(|l| { let r = l[head.len()..].trim(); if terms { r.strip_prefix("term ").or(r.strip_prefix("statement "))?.split(' ').next().map(String::from) } else { Some(r.into()) } }).collect();
+            x.dedup();
+            x
+        };
+        if names(&now) != names(&goal) {
+            let own = format!("{h}{head} ");
+            out.retain(|l| !l.starts_with(&own) && !l.starts_with(&format!("delete {}{head} ", if v == Vendor::Nokia { "/ " } else { "" })));
+            out.push(format!("delete {}{head}", if v == Vendor::Nokia { "/ " } else { "" }));
+            out.extend(of(&goal).iter().map(|l| format!("{h}{l}")));
+        }
     }
     if out.is_empty() {
         return out;

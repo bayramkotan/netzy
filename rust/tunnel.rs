@@ -37,6 +37,8 @@ pub struct Esp {
     pub enc: Vec<&'static str>,
     pub hash: Vec<&'static str>,
     pub transport: bool,
+    /// New keys from this group. Only Arista says it here, all others at the profile.
+    pub pfs: Option<u8>,
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -55,6 +57,8 @@ pub struct Profile {
     pub set: Option<String>,
     pub peer: Option<String>,
     pub pfs: Option<u8>,
+    /// Only Arista says it here, all others at the proposal.
+    pub transport: Option<bool>,
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -64,6 +68,24 @@ pub struct Vpn {
     pub chains: BTreeMap<String, (Option<Ip>, Option<String>)>,
     pub sets: BTreeMap<String, Esp>,
     pub profiles: BTreeMap<String, Profile>,
+    /// The names of the proposals where they have names (Arista, Juniper).
+    pub titles: BTreeMap<u32, String>,
+}
+
+impl Vpn {
+    /// How a proposal for keys is called.
+    fn title(&self, n: u32) -> String {
+        self.titles.get(&n).cloned().unwrap_or(format!("IKE-{n}"))
+    }
+    /// The number of the proposal with this name; a new one gets the next that is free.
+    fn numbered(&mut self, name: &str) -> u32 {
+        if let Some((n, _)) = self.titles.iter().find(|x| x.1 == name) {
+            return *n;
+        }
+        let n = name.strip_prefix("IKE-").and_then(|x| x.parse().ok()).filter(|n| !self.ike.contains_key(n)).unwrap_or_else(|| (1..).map(|k| k * 10).find(|n| !self.ike.contains_key(n)).unwrap());
+        self.titles.insert(n, name.into());
+        n
+    }
 }
 
 /// How a tunnel stands.
@@ -98,20 +120,20 @@ impl Wrap {
     }
 }
 
-/// Every cipher and its name at Cisco, Huawei, HPE and MikroTik (key agreement, packets).
-const ENC: &[(&str, [&str; 5])] = &[
-    ("des", ["des", "des", "des-cbc", "des", "des"]),
-    ("3des", ["3des", "3des", "3des-cbc", "3des", "3des"]),
-    ("aes128", ["aes", "aes-128", "aes-cbc-128", "aes-128", "aes-128-cbc"]),
-    ("aes192", ["aes 192", "aes-192", "aes-cbc-192", "aes-192", "aes-192-cbc"]),
-    ("aes256", ["aes 256", "aes-256", "aes-cbc-256", "aes-256", "aes-256-cbc"]),
+/// Every cipher and its name at Cisco, Huawei, HPE, MikroTik (key agreement, packets), Arista and Juniper.
+const ENC: &[(&str, [&str; 7])] = &[
+    ("des", ["des", "des", "des-cbc", "des", "des", "des", "des-cbc"]),
+    ("3des", ["3des", "3des", "3des-cbc", "3des", "3des", "3des", "3des-cbc"]),
+    ("aes128", ["aes", "aes-128", "aes-cbc-128", "aes-128", "aes-128-cbc", "aes128", "aes-128-cbc"]),
+    ("aes192", ["aes 192", "aes-192", "aes-cbc-192", "aes-192", "aes-192-cbc", "aes192", "aes-192-cbc"]),
+    ("aes256", ["aes 256", "aes-256", "aes-cbc-256", "aes-256", "aes-256-cbc", "aes256", "aes-256-cbc"]),
 ];
-const HASH: &[(&str, [&str; 4])] = &[
-    ("md5", ["md5", "md5", "md5", "md5"]),
-    ("sha1", ["sha", "sha1", "sha", "sha1"]),
-    ("sha256", ["sha256", "sha2-256", "sha256", "sha256"]),
-    ("sha384", ["sha384", "sha2-384", "sha384", "sha384"]),
-    ("sha512", ["sha512", "sha2-512", "sha512", "sha512"]),
+const HASH: &[(&str, [&str; 7])] = &[
+    ("md5", ["md5", "md5", "md5", "md5", "", "md5", "md5"]),
+    ("sha1", ["sha", "sha1", "sha", "sha1", "", "sha1", "sha1"]),
+    ("sha256", ["sha256", "sha2-256", "sha256", "sha256", "", "sha256", "sha-256"]),
+    ("sha384", ["sha384", "sha2-384", "sha384", "sha384", "", "sha384", "sha-384"]),
+    ("sha512", ["sha512", "sha2-512", "sha512", "sha512", "", "sha512", "sha-512"]),
 ];
 const GROUPS: &[(u8, &str)] = &[(1, "modp768"), (2, "modp1024"), (5, "modp1536"), (14, "modp2048"), (15, "modp3072"), (16, "modp4096"), (19, "ecp256"), (20, "ecp384"), (21, "ecp521")];
 
@@ -120,6 +142,8 @@ fn column(v: Vendor) -> usize {
         Vendor::Huawei => 1,
         Vendor::Comware => 2,
         Vendor::Mikrotik => 3,
+        Vendor::Arista => 5,
+        Vendor::Juniper => 6,
         _ => 0,
     }
 }
@@ -153,7 +177,7 @@ impl Ike {
     /// What is so when nobody says anything.
     pub fn new(v: Vendor) -> Ike {
         match v {
-            Vendor::Huawei => Ike { enc: vec!["aes256"], hash: vec!["sha256"], group: vec![14] },
+            Vendor::Huawei | Vendor::Arista => Ike { enc: vec!["aes256"], hash: vec!["sha256"], group: vec![14] },
             Vendor::Mikrotik => Ike { enc: vec!["aes128", "3des"], hash: vec!["sha1"], group: vec![14, 2] },
             _ => Ike { enc: vec!["des"], hash: vec!["sha1"], group: vec![1] },
         }
@@ -162,9 +186,9 @@ impl Ike {
 impl Esp {
     pub fn new(v: Vendor) -> Esp {
         match v {
-            Vendor::Huawei => Esp { enc: vec!["aes256"], hash: vec!["sha256"], transport: false },
-            Vendor::Mikrotik => Esp { enc: vec!["aes256", "aes192", "aes128"], hash: vec!["sha1"], transport: true },
-            _ => Esp { enc: vec![], hash: vec![], transport: false },
+            Vendor::Huawei | Vendor::Arista => Esp { enc: vec!["aes256"], hash: vec!["sha256"], transport: false, pfs: None },
+            Vendor::Mikrotik => Esp { enc: vec!["aes256", "aes192", "aes128"], hash: vec!["sha1"], transport: true, pfs: None },
+            _ => Esp { enc: vec![], hash: vec![], transport: false, pfs: None },
         }
     }
 }
@@ -178,18 +202,23 @@ impl Vendor {
             Vendor::Aruba | Vendor::Dell => format!("tunnel{n}"),
             Vendor::Juniper => format!("gr-0/0/0.{n}"),
             Vendor::Mikrotik => format!("gre{n}"),
-            Vendor::Nokia | Vendor::Zte => return None,
+            Vendor::Zte => format!("gre_tunnel{n}"),
+            Vendor::Nokia => return None,
         })
     }
     /// Can it encrypt a tunnel here?
     pub fn encrypts(self) -> bool {
-        matches!(self, Vendor::Cisco | Vendor::Huawei | Vendor::Comware | Vendor::Mikrotik)
+        matches!(self, Vendor::Cisco | Vendor::Huawei | Vendor::Comware | Vendor::Mikrotik | Vendor::Juniper | Vendor::Arista | Vendor::Ruijie)
+    }
+    /// Does a profile name its other end and the key? Elsewhere the key belongs to the address.
+    pub fn paired(self) -> bool {
+        matches!(self, Vendor::Huawei | Vendor::Comware | Vendor::Juniper | Vendor::Arista)
     }
 }
 
 pub fn number(name: &str) -> Option<u32> {
     let l = name.to_lowercase();
-    let r = l.strip_prefix("tunnel")?;
+    let r = l.strip_prefix("gre_").unwrap_or(&l).strip_prefix("tunnel")?;
     r.strip_prefix("0/0/").unwrap_or(r).parse().ok()
 }
 
@@ -204,7 +233,7 @@ impl Device {
 
     /// The key for whoever is at the other end.
     fn key_for(&self, p: &Profile, to: Ip) -> Option<(String, Option<u32>, Option<u8>)> {
-        let own = matches!(self.vendor, Vendor::Huawei | Vendor::Comware);
+        let own = self.vendor.paired();
         let x = if own {
             self.vpn.peers.get(p.peer.as_ref()?)
         } else {
@@ -372,10 +401,12 @@ impl Lab {
         let (Some(enc), Some(hash)) = (shared(&none(&set.enc), &none(&set2.enc)), shared(&none(&set.hash), &none(&set2.hash))) else {
             return Err(format!("{name} encrypts packets in another way (cipher or checksum)"));
         };
-        if set.transport != set2.transport {
-            return Err(format!("{name} uses the {} mode, this device the {} mode", if set2.transport { "transport" } else { "tunnel" }, if set.transport { "transport" } else { "tunnel" }));
+        let mode = |d: &Device, p: &String, s: &Esp| d.vpn.profiles.get(p).and_then(|p| p.transport).unwrap_or(s.transport);
+        let (mine, theirs) = (mode(x, p, set), mode(y, q, set2));
+        if mine != theirs {
+            return Err(format!("{name} uses the {} mode, this device the {} mode", if theirs { "transport" } else { "tunnel" }, if mine { "transport" } else { "tunnel" }));
         }
-        if pfs != pfs2 {
+        if pfs.or(set.pfs) != pfs2.or(set2.pfs) {
             return Err(format!("{name} has another group for new keys (PFS)"));
         }
         let list = |l: &[&str]| l.iter().filter(|x| !x.is_empty()).map(|x| plain(x)).collect::<Vec<_>>().join(", ");
@@ -480,6 +511,19 @@ impl Lab {
         let num = first.parse::<u32>().unwrap_or(0);
         // Sections: one is opened, or taken away.
         match id {
+            // Arista: names instead of numbers, all in one place.
+            "vp-sec" => s.at = At::Vpn('O', String::new()),
+            "vp-no-sec" => *vpn = Vpn::default(),
+            "vp-ike-name" => {
+                let n = vpn.numbered(&first);
+                vpn.ike.entry(n).or_insert(Ike::new(v));
+                s.at = At::Vpn('K', n.to_string());
+            }
+            "vp-no-ike-name" => {
+                let Some(n) = vpn.titles.iter().find(|x| *x.1 == first).map(|x| *x.0) else { return no("There is no such policy.") };
+                vpn.titles.remove(&n);
+                vpn.ike.remove(&n);
+            }
             "vp-ike" => {
                 vpn.ike.entry(num).or_insert(Ike::new(v));
                 s.at = At::Vpn('K', first);
@@ -575,6 +619,23 @@ impl Lab {
                 Some(e) => vpn.sets.entry(name).or_insert(Esp::new(v)).hash = vec![e],
                 None => return bad(),
             },
+            "vt-pfs" => match group_of(&value) {
+                Some(g) => vpn.sets.entry(name).or_insert(Esp::new(v)).pfs = Some(g),
+                None => return bad(),
+            },
+            "vt-no-pfs" => vpn.sets.entry(name).or_insert(Esp::new(v)).pfs = None,
+            "vy-transport" | "vy-tunnel" => vpn.profiles.entry(name).or_default().transport = Some(id == "vy-transport"),
+            "vy-ike" => {
+                let n = vpn.numbered(&value);
+                vpn.profiles.entry(name.clone()).or_default().peer = Some(name.clone());
+                vpn.peers.entry(name).or_default().ike = Some(n);
+            }
+            "vy-no-ike" => vpn.peers.entry(name).or_default().ike = None,
+            "vy-key" => {
+                vpn.profiles.entry(name.clone()).or_default().peer = Some(name.clone());
+                vpn.peers.entry(name).or_default().key = Some(value);
+            }
+            "vy-no-key" => vpn.peers.entry(name).or_default().key = None,
             "vy-set" => vpn.profiles.entry(name).or_default().set = Some(value),
             "vy-no-set" => vpn.profiles.entry(name).or_default().set = None,
             "vy-peer" => vpn.profiles.entry(name).or_default().peer = Some(value),
@@ -613,15 +674,31 @@ impl Lab {
         let who = |x: Option<Ip>| x.map(|x| x.to_string()).unwrap_or("-".into());
         let mut t = vec![];
         match (id, dev.vendor) {
-            ("vs-ike", Vendor::Cisco) => {
+            ("vs-ike", Vendor::Cisco | Vendor::Ruijie) => {
                 t.push("IPv4 Crypto ISAKMP SA\ndst             src             state          conn-id status".into());
                 t.extend(on.iter().enumerate().map(|(n, x)| format!("{:<16}{:<16}{:<15}{:>7} ACTIVE", who(x.1.dst), who(x.1.src), "QM_IDLE", 1001 + n)));
             }
-            ("vs-esp", Vendor::Cisco) => {
+            ("vs-esp", Vendor::Cisco | Vendor::Ruijie) => {
                 for (f, s) in &mine {
                     let Some((_, esp)) = &s.deal else { continue };
                     t.push(format!("\ninterface: {}\n   local addr {}\n   current_peer {} port 500\n    #pkts encaps: {}, #pkts encrypt: {}\n    #pkts decaps: {}, #pkts decrypt: {}\n    protected with {esp}\n    Status: ACTIVE", f.name, who(s.src), who(s.dst), f.count.tx, f.count.tx, f.count.rx, f.count.rx));
                 }
+            }
+            ("vs-ike", Vendor::Juniper) => {
+                t.push("Index   State  Initiator cookie  Responder cookie  Mode           Remote Address".into());
+                t.extend(on.iter().enumerate().map(|(n, x)| format!("{:<8}UP     {:016x}  {:016x}  Main           {}", 5000 + n, 0x9c3e_11d0_5b7a_0001u64 + n as u64, 0x41f7_a2c6_08e9_0001u64 + n as u64, who(x.1.dst))));
+            }
+            ("vs-esp", Vendor::Juniper) => {
+                t.push(format!("  Total active tunnels: {}\n  ID      Algorithm                       SPI      Life:sec/kb  Mon lsys Port  Gateway", on.len()));
+                for (n, x) in on.iter().enumerate() {
+                    for way in ["<", ">"] {
+                        t.push(format!("  {way}{:<7}ESP:{:<28}{:08x} 3000/ unlim   -   root 500   {}", 131073 + n, x.1.deal.as_ref().unwrap().1.to_lowercase().replace(", ", "/"), 0xc0de0100u32 + n as u32 * 2 + (way == ">") as u32, who(x.1.dst)));
+                    }
+                }
+            }
+            ("vs-ike" | "vs-esp", Vendor::Arista) => {
+                t.push(format!("{:<18}{:<18}{:<14}{:<14}{:<14}{}", "Tunnel", "Source", "Dest", "Status", "Input", "Output"));
+                t.extend(on.iter().map(|(f, s)| format!("{:<18}{:<18}{:<14}{:<14}{:<14}{}", f.name, who(s.src), who(s.dst), "Established", format!("{} pkts", f.count.rx), format!("{} pkts", f.count.tx))));
             }
             ("vs-ike", _) => {
                 t.push(format!("    {:<12}{:<20}{:<8}{}\n    {}", "Conn-ID", "Peer", "Flag", "Phase", "-".repeat(44)));
@@ -671,13 +748,14 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
             l.extend(t.to.map(|x| format!("destination {x}")));
             l.extend(t.guard.as_ref().map(|g| if v == Vendor::Huawei { format!("ipsec profile {g}") } else { format!("tunnel protection ipsec profile {g}") }));
         }
+        Vendor::Zte => {} // in a section of its own
         Vendor::Aruba => {
             l.extend(t.from.as_ref().and_then(|f| match f { From::Ip(x) => Some(x.to_string()), From::Port(p) => port(p) }).map(|x| format!("source ip {x}")));
             l.extend(t.to.map(|x| format!("destination ip {x}")));
         }
         _ => {
             if v == Vendor::Arista {
-                l.push("tunnel mode gre".into());
+                l.push(if t.gre == Some(false) { "tunnel mode ipsec" } else { "tunnel mode gre" }.into());
             } else if t.gre == Some(false) {
                 l.push("tunnel mode ipsec ipv4".into());
             }
@@ -687,7 +765,7 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
                 From::Port(p) => format!("tunnel source {p}"),
             }));
             l.extend(t.to.map(|x| format!("tunnel destination {x}")));
-            l.extend(t.guard.as_ref().map(|g| format!("tunnel protection ipsec profile {g}")));
+            l.extend(t.guard.as_ref().map(|g| if v == Vendor::Arista { format!("tunnel ipsec profile {g}") } else { format!("tunnel protection ipsec profile {g}") }));
         }
     }
     l
@@ -699,9 +777,35 @@ pub fn config(d: &Device) -> Vec<String> {
     let mut t: Vec<String> = vec![];
     let one = |l: &[&'static str]| l.first().copied().unwrap_or("");
     match v {
-        Vendor::Cisco => {
+        Vendor::Arista if *x != Vpn::default() => {
+            t.push("ip security".into());
             for (n, p) in &x.ike {
-                t.extend([format!("crypto isakmp policy {n}"), format!(" encr {}", enc_word(v, one(&p.enc))), format!(" hash {}", hash_word(v, one(&p.hash))), " authentication pre-share".into(), format!(" group {}", p.group[0]), "!".into()]);
+                t.extend([format!("   ike policy {}", x.title(*n)), "      version 1".into(), format!("      integrity {}", hash_word(v, one(&p.hash))), format!("      encryption {}", enc_word(v, one(&p.enc))), format!("      dh-group {}", p.group[0])]);
+            }
+            for (n, s) in &x.sets {
+                t.push(format!("   sa policy {n}"));
+                if !s.hash.is_empty() {
+                    t.push(format!("      esp integrity {}", hash_word(v, one(&s.hash))));
+                }
+                if !s.enc.is_empty() {
+                    t.push(format!("      esp encryption {}", enc_word(v, one(&s.enc))));
+                }
+                t.extend(s.pfs.map(|g| format!("      pfs dh-group {g}")));
+            }
+            for (n, p) in &x.profiles {
+                t.push(format!("   profile {n}"));
+                let q = p.peer.as_ref().and_then(|q| x.peers.get(q));
+                t.extend(q.and_then(|q| q.ike).map(|k| format!("      ike-policy {}", x.title(k))));
+                t.extend(p.set.as_ref().map(|s| format!("      sa-policy {s}")));
+                t.push("      connection start".into());
+                t.extend(q.and_then(|q| q.key.as_ref()).map(|k| format!("      shared-key {k}")));
+                t.push(format!("      mode {}", if p.transport == Some(true) { "transport" } else { "tunnel" }));
+            }
+            t.push("!".into());
+        }
+        Vendor::Cisco | Vendor::Ruijie => {
+            for (n, p) in &x.ike {
+                t.extend([format!("crypto isakmp policy {n}"), format!(" {} {}", if v == Vendor::Ruijie { "encryption" } else { "encr" }, enc_word(v, one(&p.enc))), format!(" hash {}", hash_word(v, one(&p.hash))), " authentication pre-share".into(), format!(" group {}", p.group[0]), "!".into()]);
             }
             for p in x.peers.values() {
                 if let (Some(to), Some(k)) = (p.to, &p.key) {
@@ -805,8 +909,11 @@ pub fn config(d: &Device) -> Vec<String> {
 
 /// To another vendor. `names`: old and new names of the interfaces.
 pub fn convert(n: &mut Device, from: Vendor, names: &[(String, String)], notes: &mut Vec<String>) {
-    if matches!(n.vendor, Vendor::Nokia | Vendor::Zte) && n.tunneled() {
-        notes.push(if n.vendor == Vendor::Nokia { "SR Linux has no GRE tunnels of this kind: they were left out".into() } else { format!("GRE tunnels were left out: netzy does not write them for {} yet", n.vendor.language()) });
+    if n.vendor == Vendor::Zte && n.ifaces.iter().any(|f| f.kind == PortKind::Tunnel(0)) {
+        notes.push("gre_tunnel0: ZTE counts its tunnels from 1, give it another number".into());
+    }
+    if n.vendor == Vendor::Nokia && n.tunneled() {
+        notes.push("SR Linux has no GRE tunnels of this kind: they were left out".into());
         let gone: Vec<String> = n.ifaces.iter().filter(|f| f.tunnel.is_some()).map(|f| f.name.clone()).collect();
         n.routes.retain(|r| r.out.as_ref().is_none_or(|o| !gone.contains(o)));
         n.ifaces.retain(|f| f.tunnel.is_none());
@@ -819,9 +926,13 @@ pub fn convert(n: &mut Device, from: Vendor, names: &[(String, String)], notes: 
             }
         }
         t.gre.get_or_insert(true);
+        if n.vendor == Vendor::Juniper && t.guard.is_some() && t.gre == Some(true) {
+            notes.push(format!("{}: Junos encrypts at st0, with IPsec alone and without GRE; at the other end it has to be the same (tunnel mode ipsec)", f.name));
+            t.gre = Some(false);
+        }
         if !n.vendor.encrypts() || n.vendor == Vendor::Mikrotik && t.gre == Some(false) {
             if t.guard.is_some() && !n.vendor.encrypts() {
-                notes.push(format!("{}: the tunnel is not encrypted any more; netzy knows IPsec at Cisco, Huawei, HPE and MikroTik", f.name));
+                notes.push(format!("{}: the tunnel is not encrypted any more: {} has no IPsec for tunnels that netzy knows", f.name, n.vendor.language()));
                 t.guard = None;
             }
             if t.gre == Some(false) {
@@ -844,6 +955,24 @@ pub fn convert(n: &mut Device, from: Vendor, names: &[(String, String)], notes: 
             }
         }
     }
+    if from == Vendor::Arista && to != from {
+        // What Arista says at the one place, the others say at the other.
+        for (name, p) in x.profiles.iter_mut() {
+            let Some(s) = p.set.as_ref().and_then(|s| x.sets.get(s)).cloned() else { continue };
+            let want = Esp { transport: p.transport.take().unwrap_or(false), pfs: None, ..s.clone() };
+            p.pfs = s.pfs;
+            if want.transport != s.transport {
+                let set = p.set.clone().unwrap();
+                let own = if x.sets.iter().any(|q| q.0.starts_with(&format!("{set}-")) && *q.1 == want) { format!("{set}-{name}") } else { set };
+                x.sets.insert(own.clone(), want);
+                p.set = Some(own);
+            }
+        }
+        x.sets.values_mut().for_each(|s| s.pfs = None);
+    }
+    if !matches!(to, Vendor::Arista | Vendor::Juniper) {
+        x.titles.clear();
+    }
     // One cipher where only one can be said: the first.
     if to != Vendor::Mikrotik {
         for i in x.ike.values_mut() {
@@ -857,11 +986,15 @@ pub fn convert(n: &mut Device, from: Vendor, names: &[(String, String)], notes: 
     // A key without an address belongs to the tunnel that uses it.
     let uses: Vec<(usize, String, Ip)> = n.ifaces.iter().enumerate().filter_map(|(i, f)| f.tunnel.as_ref().and_then(|t| Some((i, t.guard.clone()?, t.to?)))).collect();
     for (_, g, at) in &uses {
-        if let Some(p) = x.profiles.get(g).and_then(|p| p.peer.clone()).and_then(|p| x.peers.get_mut(&p)) {
-            p.to.get_or_insert(*at);
+        let Some(name) = x.profiles.get(g).and_then(|p| p.peer.clone()) else { continue };
+        let Some(p) = x.peers.get_mut(&name) else { continue };
+        if *p.to.get_or_insert(*at) != *at && p.to != Some(Ip::UNSPECIFIED) && from == Vendor::Arista {
+            // One profile for several tunnels: the same key for each other end.
+            let more = Peer { to: Some(*at), ..p.clone() };
+            x.peers.entry(at.to_string()).or_insert(more);
         }
     }
-    if matches!(to, Vendor::Huawei | Vendor::Comware) {
+    if to.paired() {
         // Here a profile names its other end: one that serves several tunnels is written once for each.
         let first = x.ike.keys().next().copied();
         let mut taken: BTreeMap<String, Ip> = BTreeMap::new();
@@ -875,6 +1008,43 @@ pub fn convert(n: &mut Device, from: Vendor, names: &[(String, String)], notes: 
             n.ifaces[i].tunnel.as_mut().unwrap().guard = Some(name);
             let q = x.peers.get_mut(&peer).unwrap();
             q.ike = q.ike.or(first);
+        }
+        if to == Vendor::Juniper {
+            // Names without dots, and packets that are wrapped whole.
+            let word = |s: &str| if s.contains('.') { format!("gw-{}", s.replace('.', "-")) } else { s.to_string() };
+            x.peers = std::mem::take(&mut x.peers).into_iter().map(|(k, p)| (word(&k), p)).collect();
+            x.profiles.values_mut().for_each(|p| p.peer = p.peer.as_deref().map(word));
+            if x.sets.values().any(|s| s.transport) {
+                x.sets.values_mut().for_each(|s| s.transport = false);
+                notes.push("Junos wraps the whole packet: the mode is tunnel, at the other end it has to be the same".into());
+            }
+        }
+        if to == Vendor::Arista && from != to {
+            // Key and proposal stand at the profile itself, under its name.
+            for (name, p) in x.profiles.iter_mut() {
+                if let Some(q) = p.peer.as_ref().and_then(|q| x.peers.get(q)).cloned() {
+                    x.peers.insert(name.clone(), Peer { to: None, not: None, chain: None, ..q });
+                    p.peer = Some(name.clone());
+                }
+                let Some(s) = p.set.as_ref().and_then(|s| x.sets.get(s)).cloned() else { continue };
+                p.transport = Some(s.transport);
+                let pfs = p.pfs.take();
+                if pfs.is_some() && s.pfs != pfs {
+                    let set = p.set.clone().unwrap();
+                    let own = if s.pfs.is_some() { format!("{set}-{name}") } else { set };
+                    x.sets.insert(own.clone(), Esp { pfs, ..s });
+                    p.set = Some(own);
+                }
+            }
+            x.sets.values_mut().for_each(|s| s.transport = false);
+            x.chains.clear();
+            let used: Vec<String> = x.profiles.values().filter_map(|p| p.peer.clone()).collect();
+            x.peers.retain(|k, _| used.contains(k));
+            // Every policy gets the name it is called by.
+            for k in x.ike.keys().copied().collect::<Vec<_>>() {
+                let t = x.title(k);
+                x.titles.insert(k, t);
+            }
         }
         if to == Vendor::Comware {
             for (name, p) in &mut x.peers {
@@ -941,7 +1111,7 @@ pub(crate) fn ros_read(n: &mut Device, gre: &[(usize, BTreeMap<String, String>)]
         "" => Some(2),
         x => GROUPS.iter().find(|g| g.1 == x).map(|g| g.0),
     };
-    n.vpn.profiles.insert("default".into(), Profile { set: Some("default".into()), peer: None, pfs });
+    n.vpn.profiles.insert("default".into(), Profile { set: Some("default".into()), peer: None, pfs, transport: None });
 }
 
 /// Is it a value of these menus?
@@ -1105,6 +1275,11 @@ impl Lab {
     /// What two devices have to be told, in Cisco's words.
     pub fn vpn(&self, a: usize, b: usize, key: Option<&str>, net: Option<Net>, guard: bool) -> Result<Plan, String> {
         let mut notes = vec![];
+        // Junos encrypts without GRE, RouterOS here only with it.
+        let pure = guard && [a, b].iter().any(|d| self.devices[*d].vendor == Vendor::Juniper);
+        if let Some(d) = [a, b].into_iter().find(|d| pure && self.devices[*d].vendor == Vendor::Mikrotik) {
+            return Err(format!("{}: RouterOS encrypts GRE here and Junos has no GRE under IPsec; a tunnel without encryption works: --plain", self.devices[d].name));
+        }
         for d in [a, b] {
             let x = &self.devices[d];
             if !matches!(x.kind, Kind::Router | Kind::L3Switch) || !x.routes_packets() {
@@ -1156,17 +1331,20 @@ impl Lab {
                 }
                 let key = key.unwrap_or("netzy-lab");
                 say(&[&format!("crypto isakmp key {key} address {}", it.1)]);
-                let good = Esp { enc: vec!["aes256"], hash: vec!["sha256"], transport: true };
-                let set = own.sets.iter().find(|s| *s.1 == good).map(|s| s.0.clone()).unwrap_or("VPN".into());
+                let good = Esp { enc: vec!["aes256"], hash: vec!["sha256"], transport: !pure, pfs: None };
+                let set = own.sets.iter().find(|s| *s.1 == good).map(|s| s.0.clone()).unwrap_or_else(|| ["VPN".to_string()].into_iter().chain((2..).map(|k| format!("VPN-{k}"))).find(|n| !own.sets.contains_key(n)).unwrap());
                 if own.sets.get(&set) != Some(&good) {
-                    say(&[&format!("crypto ipsec transform-set {set} esp-aes 256 esp-sha256-hmac"), "mode transport", "exit"]);
+                    say(&[&format!("crypto ipsec transform-set {set} esp-aes 256 esp-sha256-hmac"), if pure { "mode tunnel" } else { "mode transport" }, "exit"]);
                 }
-                profile = own.profiles.iter().find(|p| p.1.set.as_ref() == Some(&set) && p.1.pfs.is_none() && !matches!(dev.vendor, Vendor::Huawei | Vendor::Comware)).map(|p| p.0.clone()).unwrap_or_else(|| ["VPN".to_string()].into_iter().chain((2..).map(|k| format!("VPN-{k}"))).find(|n| !own.profiles.contains_key(n)).unwrap());
+                profile = own.profiles.iter().find(|p| p.1.set.as_ref() == Some(&set) && p.1.pfs.is_none() && !dev.vendor.paired()).map(|p| p.0.clone()).unwrap_or_else(|| ["VPN".to_string()].into_iter().chain((2..).map(|k| format!("VPN-{k}"))).find(|n| !own.profiles.contains_key(n)).unwrap());
                 if !own.profiles.contains_key(&profile) {
                     say(&[&format!("crypto ipsec profile {profile}"), &format!("set transform-set {set}"), "exit"]);
                 }
             }
             say(&[&format!("interface Tunnel{n}"), &format!("description VPN to {}", self.devices[e].name), &format!("ip address {here} {}", net.mask())]);
+            if pure {
+                say(&["tunnel mode ipsec ipv4"]);
+            }
             say(&[&format!("tunnel source {}", me.1), &format!("tunnel destination {}", it.1)]);
             if guard {
                 say(&[&format!("tunnel protection ipsec profile {profile}")]);
@@ -1260,5 +1438,113 @@ impl Lab {
             return Err(format!("there is no tunnel between {} and {}", self.devices[a].name, self.devices[b].name));
         }
         Ok(Plan { steps, notes: vec![] })
+    }
+}
+
+// ---- Juniper ----
+
+/// `security ike` and `security ipsec`: keys, proposals, and which st0 they protect.
+pub(crate) fn junos_read(n: &mut Device, rows: &[crate::policy::Row], behind: &dyn Fn(&Device, &str) -> Option<usize>, bad: &mut Vec<(usize, String)>) {
+    let v = Vendor::Juniper;
+    let mine: Vec<&crate::policy::Row> = rows.iter().filter(|r| r.1.starts_with("v-")).collect();
+    if mine.is_empty() {
+        return;
+    }
+    let value = |id: &str, name: &str| mine.iter().find(|r| r.1 == id && r.2[0] == name).map(|r| r.2.last().unwrap().clone());
+    let names = |ids: &[&str]| { let mut l: Vec<String> = vec![]; mine.iter().filter(|r| ids.contains(&r.1)).for_each(|r| if !l.contains(&r.2[0]) { l.push(r.2[0].clone()) }); l };
+    for p in names(&["v-kp", "v-kp-enc", "v-kp-hash", "v-kp-group"]) {
+        let k = n.vpn.numbered(&p);
+        let mut i = Ike::new(v);
+        value("v-kp-enc", &p).and_then(|x| enc_of(v, &x)).into_iter().for_each(|x| i.enc = vec![x]);
+        value("v-kp-hash", &p).and_then(|x| hash_of(v, &x)).into_iter().for_each(|x| i.hash = vec![x]);
+        value("v-kp-group", &p).and_then(|x| group_of(&x)).into_iter().for_each(|x| i.group = vec![x]);
+        n.vpn.ike.insert(k, i);
+    }
+    for p in names(&["v-sp", "v-sp-enc", "v-sp-hash"]) {
+        let mut e = Esp::new(v);
+        value("v-sp-enc", &p).and_then(|x| enc_of(v, &x)).into_iter().for_each(|x| e.enc = vec![x]);
+        value("v-sp-hash", &p).and_then(|x| HMAC.iter().find(|h| h.1 == x)).into_iter().for_each(|x| e.hash = vec![x.0]);
+        n.vpn.sets.insert(p, e);
+    }
+    for g in names(&["v-gw-pol", "v-gw-to", "v-gw-out", "v-gw-me"]) {
+        let policy = value("v-gw-pol", &g).unwrap_or_default();
+        let ike = value("v-kq-prop", &policy).filter(|p| n.vpn.titles.values().any(|t| t == p)).map(|p| n.vpn.numbered(&p));
+        n.vpn.peers.insert(g.clone(), Peer { to: value("v-gw-to", &g).and_then(|x| x.parse().ok()), key: value("v-kq-key", &policy).map(|k| crate::tree::unquote(&k)), ike, not: None, chain: None });
+    }
+    for p in names(&["v-vpn-bind", "v-vpn-gw", "v-vpn-pol"]) {
+        let policy = value("v-vpn-pol", &p).unwrap_or_default();
+        let peer = value("v-vpn-gw", &p);
+        n.vpn.profiles.insert(p.clone(), Profile { set: value("v-sq-prop", &policy), peer: peer.clone(), pfs: value("v-sq-pfs", &policy).and_then(|x| group_of(&x)), transport: None });
+        let line = mine.iter().find(|r| r.2[0] == p && r.1.starts_with("v-vpn")).map(|r| r.0).unwrap_or(0);
+        for (what, id) in [("ike gateway", &peer), ("ike ipsec-policy", &value("v-vpn-pol", &p))] {
+            if id.is_none() {
+                bad.push((line, format!("vpn {p}: {what} is missing")));
+            }
+        }
+        if let Some(g) = peer.as_ref().filter(|g| !n.vpn.peers.contains_key(*g)) {
+            bad.push((line, format!("vpn {p}: gateway {g} is not defined")));
+        }
+        let Some(bind) = value("v-vpn-bind", &p) else { continue };
+        let from = peer.as_ref().and_then(|g| value("v-gw-me", g)).and_then(|x| x.parse().ok()).map(From::Ip).or_else(|| peer.as_ref().and_then(|g| value("v-gw-out", g)).and_then(|x| behind(n, &x)).map(|i| From::Port(n.ifaces[i].name.clone())));
+        let to = peer.as_ref().and_then(|g| n.vpn.peers.get(g)).and_then(|g| g.to);
+        match n.ifaces.iter_mut().find(|f| f.name == bind) {
+            Some(f) => f.tunnel = Some(Tunnel { from, to, gre: Some(false), guard: Some(p) }),
+            None => bad.push((line, format!("vpn {p}: {bind} is not configured under interfaces"))),
+        }
+    }
+}
+
+/// Checksums of packets at Junos.
+const HMAC: &[(&str, &str)] = &[("md5", "hmac-md5-96"), ("sha1", "hmac-sha1-96"), ("sha256", "hmac-sha-256-128"), ("sha384", "hmac-sha-384"), ("sha512", "hmac-sha-512")];
+
+pub(crate) fn junos_write(d: &Device, unit: &dyn Fn(&Iface) -> String, t: &mut Vec<String>) {
+    let (v, x) = (d.vendor, &d.vpn);
+    for (n, p) in &x.ike {
+        let h = format!("set security ike proposal {}", x.title(*n));
+        t.push(format!("{h} authentication-method pre-shared-keys"));
+        t.push(format!("{h} dh-group group{}", p.group[0]));
+        t.push(format!("{h} authentication-algorithm {}", hash_word(v, p.hash.first().copied().unwrap_or("sha1"))));
+        t.push(format!("{h} encryption-algorithm {}", enc_word(v, p.enc.first().copied().unwrap_or("des"))));
+    }
+    for (n, s) in &x.sets {
+        let h = format!("set security ipsec proposal {n}");
+        t.push(format!("{h} protocol esp"));
+        t.extend(s.hash.first().and_then(|h| HMAC.iter().find(|x| x.0 == *h)).map(|a| format!("{h} authentication-algorithm {}", a.1)));
+        t.extend(s.enc.first().map(|e| format!("{h} encryption-algorithm {}", enc_word(v, e))));
+    }
+    for (g, p) in &x.peers {
+        if let Some(k) = &p.key {
+            t.push(format!("set security ike policy {g} mode main"));
+            t.extend(p.ike.or(x.ike.keys().next().copied()).map(|k| format!("set security ike policy {g} proposals {}", x.title(k))));
+            t.push(format!("set security ike policy {g} pre-shared-key ascii-text \"{}\"", k.replace('"', "'")));
+        }
+        let by = d.ifaces.iter().find_map(|f| f.tunnel.as_ref().filter(|t| t.guard.as_ref().and_then(|g| x.profiles.get(g)).and_then(|p| p.peer.as_ref()) == Some(g)));
+        let to = p.to.filter(|i| *i != Ip::UNSPECIFIED).or(by.and_then(|t| t.to));
+        let h = format!("set security ike gateway {g}");
+        if p.key.is_some() {
+            t.push(format!("{h} ike-policy {g}"));
+        }
+        t.extend(to.map(|a| format!("{h} address {a}")));
+        let from = by.and_then(|t| t.from.as_ref());
+        let port = match from {
+            Some(From::Ip(ip)) => d.ifaces.iter().find(|f| f.ips.iter().any(|n| n.ip == *ip)),
+            Some(From::Port(p)) => d.iface(p).map(|i| &d.ifaces[i]),
+            None => None,
+        };
+        t.extend(port.map(|f| format!("{h} external-interface {}", unit(f))));
+        if let Some(From::Ip(ip)) = from {
+            t.push(format!("{h} local-address {ip}"));
+        }
+    }
+    for (n, p) in &x.profiles {
+        t.extend(p.pfs.map(|g| format!("set security ipsec policy {n} perfect-forward-secrecy keys group{g}")));
+        t.extend(p.set.as_ref().map(|s| format!("set security ipsec policy {n} proposals {s}")));
+        let h = format!("set security ipsec vpn {n}");
+        t.extend(d.ifaces.iter().find(|f| f.tunnel.as_ref().is_some_and(|t| t.guard.as_ref() == Some(n))).map(|f| format!("{h} bind-interface {}", unit(f))));
+        t.extend(p.peer.as_ref().map(|g| format!("{h} ike gateway {g}")));
+        if p.set.is_some() {
+            t.push(format!("{h} ike ipsec-policy {n}"));
+        }
+        t.push(format!("{h} establish-tunnels immediately"));
     }
 }

@@ -67,6 +67,7 @@ pub(crate) fn write(n: &Device, compact: bool) -> (Vec<String>, Vec<String>) {
                 && !n.ifaces.iter().any(|s| s.kind == PortKind::Sub { parent: i })
                 && (&f.acl_in, &f.acl_out) == (&None, &None)
                 && !f.serve
+                && f.bundle.is_none()
                 && f.six == Default::default()
                 && f.gates.is_empty()
                 && f.relay.is_empty()
@@ -131,6 +132,11 @@ fn ros_proto(p: crate::acl::Proto) -> &'static str {
     if p == crate::acl::Proto::Esp { "ipsec-esp" } else { p.name() }
 }
 
+/// A port of a switch that speaks for itself: no member of a bundle, and the bundle too.
+fn switched(f: &Iface) -> bool {
+    f.mode != Mode::Routed && (f.kind == PortKind::Physical && f.bundle.is_none() || matches!(f.kind, PortKind::Lag(_)))
+}
+
 fn mikrotik(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
     let mut t = vec![format!("/system identity set name={}", quoted(&d.hostname))];
     let iface = |f: &Iface| f.name.clone();
@@ -145,9 +151,14 @@ fn mikrotik(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
     for p in list.iter().filter(|p| p.f.kind == PortKind::Loopback) {
         t.push(format!("/interface bridge add name={}{}", iface(p.f), more(p.f)));
     }
+    for p in list {
+        let (PortKind::Lag(n), Some((_, how))) = (p.f.kind, p.f.bundle.or(Some((0, crate::lag::Bond::On)))) else { continue };
+        let slaves: Vec<String> = d.lag_members(n).into_iter().map(|i| d.ifaces[i].name.clone()).collect();
+        t.push(format!("/interface bonding add name={} slaves={} mode={} transmit-hash-policy=layer-2-and-3{}", p.name, slaves.join(","), if how == crate::lag::Bond::On { "balance-xor" } else { "802.3ad" }, more(p.f)));
+    }
     if d.kind.switches() {
         t.push(format!("/interface bridge add name=bridge1 protocol-mode={}{}", if d.stp.off == Vlans::all() { "none" } else if matches!(d.stp.mode, "stp" | "mstp") { d.stp.mode } else { "rstp" }, if d.stp.prio(1) != 32768 { format!(" priority=0x{:X}", d.stp.prio(1)) } else { String::new() }));
-        let ports: Vec<&Port> = list.iter().filter(|p| p.f.kind == PortKind::Physical && p.f.mode != Mode::Routed).collect();
+        let ports: Vec<&Port> = list.iter().filter(|p| switched(p.f)).collect();
         for p in &ports {
             let pvid = if trunk(p.f) { p.f.native } else { p.f.access };
             t.push(format!("/interface bridge port add bridge=bridge1 interface={}{}{}{}{}{}", p.name, if pvid != 1 { format!(" pvid={pvid}") } else { String::new() }, if p.f.edge { " edge=yes" } else { "" }, p.f.stp_cost.map(|c| format!(" path-cost={c}")).unwrap_or_default(), p.f.stp_prio.map(|c| format!(" priority=0x{c:X}")).unwrap_or_default(), if trunk(p.f) && !p.f.allowed.has(p.f.native) { " frame-types=admit-only-vlan-tagged" } else { "" }));
@@ -213,6 +224,24 @@ fn mikrotik(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             l += &format!(" comment={}", quoted(&r.name));
         }
         t.push(l);
+    }
+    if let Some(o) = &d.ospf6 {
+        let share: Vec<&str> = [(o.connected, "connected"), (o.statics, "static")].into_iter().filter(|x| x.0).map(|x| x.1).collect();
+        t.push(format!(
+            "/routing ospf instance add name=ospf-six version=3{}{}{}",
+            o.id.map(|i| format!(" router-id={i}")).unwrap_or_default(),
+            o.default.map(|a| format!(" originate-default={}", if a { "always" } else { "if-installed" })).unwrap_or_default(),
+            if share.is_empty() { String::new() } else { format!(" redistribute={}", share.join(",")) }
+        ));
+        let mut areas: Vec<u32> = list.iter().filter_map(|p| p.f.six.area).collect();
+        areas.sort();
+        areas.dedup();
+        t.extend(areas.iter().map(|a| format!("/routing ospf area add name=six{a} area-id={} instance=ospf-six", area_text(*a))));
+        for p in list {
+            if let Some(a) = p.f.six.area {
+                t.push(format!("/routing ospf interface-template add interfaces={} area=six{a}{}{}", iface(p.f), p.f.six.cost.map(|c| format!(" cost={c}")).unwrap_or_default(), if p.f.six.quiet { " passive" } else { "" }));
+            }
+        }
     }
     if let Some(o) = &d.ospf {
         let mut l = "/routing ospf instance add name=ospf1 version=2".to_string();
@@ -331,7 +360,7 @@ fn mikrotik(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
         t.push(format!("/system note set show-at-login=yes note={}", quoted(&d.banner).replace('\n', "\\n")));
     }
     // A bridge that treats all frames alike needs no filtering.
-    if d.kind.switches() && (d.vlans.len() > 1 || list.iter().any(|p| matches!(p.f.kind, PortKind::Svi(_)) && !p.f.ips.is_empty() || p.f.kind == PortKind::Physical && trunk(p.f))) {
+    if d.kind.switches() && (d.vlans.len() > 1 || list.iter().any(|p| matches!(p.f.kind, PortKind::Svi(_)) && !p.f.ips.is_empty() || switched(p.f) && trunk(p.f))) {
         // Last: until here a mistake cannot lock anybody out.
         t.push("/interface bridge set bridge1 vlan-filtering=yes".into());
     }
@@ -353,21 +382,33 @@ fn juniper(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
         let (i, n) = u.rsplit_once('.').unwrap_or((&u, "0"));
         format!("set interfaces {i} unit {n}")
     };
+    if let Some(n) = d.ifaces.iter().filter_map(|f| if let PortKind::Lag(n) = f.kind { Some(n) } else { None }).max() {
+        t.push(format!("set chassis aggregated-devices ethernet device-count {}", n + 1));
+    }
     for v in d.vlans.keys().filter(|v| **v != 1) {
         t.push(format!("set vlans {} vlan-id {v}", vname(*v)));
     }
     for p in list {
         let f = p.f;
         match f.kind {
-            PortKind::Physical => {
+            PortKind::Physical | PortKind::Lag(_) => {
                 if !p.touched {
                     continue;
+                }
+                if let (PortKind::Lag(_), Some((_, how))) = (f.kind, f.bundle) {
+                    if how != crate::lag::Bond::On {
+                        t.push(format!("set interfaces {} aggregated-ether-options lacp {}", p.name, how.name()));
+                    }
                 }
                 if !f.desc.is_empty() {
                     t.push(format!("set interfaces {} description {}", p.name, quoted(&f.desc)));
                 }
                 if f.shutdown {
                     t.push(format!("set interfaces {} disable", p.name));
+                }
+                if let (PortKind::Physical, Some((n, _))) = (f.kind, f.bundle) {
+                    t.push(format!("set interfaces {} ether-options 802.3ad ae{n}", p.name));
+                    continue;
                 }
                 if list.iter().any(|s| matches!(s.f.kind, PortKind::Sub { parent } if d.ifaces[parent].name == p.name)) {
                     t.push(format!("set interfaces {} vlan-tagging", p.name));
@@ -401,7 +442,7 @@ fn juniper(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             }
             _ => {}
         }
-        if let Some(x) = &f.tunnel {
+        if let Some(x) = f.tunnel.as_ref().filter(|x| x.gre != Some(false)) {
             let from = match &x.from {
                 Some(crate::tunnel::From::Ip(i)) => Some(*i),
                 Some(crate::tunnel::From::Port(p)) => d.iface(p).and_then(|i| d.ifaces[i].ips.first()).map(|n| n.ip),
@@ -410,7 +451,7 @@ fn juniper(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             t.extend(from.map(|i| format!("{} tunnel source {i}", set(f))));
             t.extend(x.to.map(|i| format!("{} tunnel destination {i}", set(f))));
         }
-        if f.kind != PortKind::Physical && !(!f.numbered() && f.tunnel.is_none() && f.kind != PortKind::Loopback && f.tag.is_none()) {
+        if !matches!(f.kind, PortKind::Physical | PortKind::Lag(_)) && !(!f.numbered() && f.tunnel.is_none() && f.kind != PortKind::Loopback && f.tag.is_none()) {
             if !f.desc.is_empty() {
                 t.push(format!("{} description {}", set(f), quoted(&f.desc)));
             }
@@ -516,7 +557,7 @@ fn juniper(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             if d.stp.prio(1) != 32768 {
                 t.push(format!("set protocols {mode} bridge-priority {}", if d.stp.prio(1) == 0 { "0".into() } else { format!("{}k", d.stp.prio(1) / 4096 * 4) }));
             }
-            for p in list.iter().filter(|p| p.f.kind == PortKind::Physical && p.f.mode != Mode::Routed) {
+            for p in list.iter().filter(|p| switched(p.f)) {
                 let head = format!("set protocols {mode} interface {}", p.name);
                 if p.f.edge {
                     t.push(format!("{head} edge"));
@@ -530,6 +571,7 @@ fn juniper(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             }
         }
     }
+    crate::tunnel::junos_write(d, &unit, &mut t);
     crate::peers::junos(d, &unit, &mut t);
     services_junos(d, list, &unit, &mut t, notes);
     for (name, a) in d.acls.iter().filter(|a| !for_nat(d, a.0)) {
@@ -636,13 +678,23 @@ fn nokia(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
     let mut bridged: Vec<(u16, String)> = vec![];
     for p in list {
         let f = p.f;
-        if f.kind == PortKind::Physical {
+        if matches!(f.kind, PortKind::Physical | PortKind::Lag(_)) {
             if !p.touched {
                 continue;
+            }
+            if let (PortKind::Lag(_), Some((_, how))) = (f.kind, f.bundle) {
+                t.push(format!("set / interface {} lag lag-type {}", p.name, if how == crate::lag::Bond::On { "static" } else { "lacp" }));
+                if how != crate::lag::Bond::On {
+                    t.push(format!("set / interface {} lag lacp lacp-mode {}", p.name, how.name().to_uppercase()));
+                }
             }
             t.push(format!("set / interface {} admin-state {}", p.name, if f.shutdown { "disable" } else { "enable" }));
             if !f.desc.is_empty() {
                 t.push(format!("set / interface {} description {}", p.name, quoted(&f.desc)));
+            }
+            if let (PortKind::Physical, Some((n, _))) = (f.kind, f.bundle) {
+                t.push(format!("set / interface {} ethernet aggregate-id lag{n}", p.name));
+                continue;
             }
             if f.mode != Mode::Routed && d.kind.switches() {
                 if trunk(f) {
@@ -674,7 +726,7 @@ fn nokia(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
         if let PortKind::Svi(v) = f.kind {
             bridged.push((v, u.clone()));
         }
-        if f.kind != PortKind::Physical {
+        if !matches!(f.kind, PortKind::Physical | PortKind::Lag(_)) {
             if !f.desc.is_empty() {
                 t.push(format!("{} description {}", set(&u), quoted(&f.desc)));
             }
@@ -757,6 +809,25 @@ fn nokia(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
         t.push(format!("{main} static-routes route {} next-hop-group {g}", r.net));
         if r.distance != d.vendor.static_distance() {
             t.push(format!("{main} static-routes route {} preference {}", r.net, r.distance));
+        }
+    }
+    if let Some(o) = &d.ospf6 {
+        let head = format!("{main} protocols ospf instance six");
+        t.push(format!("{head} version ospf-v3"));
+        t.push(format!("{head} address-family ipv6-unicast"));
+        t.push(format!("{head} admin-state enable"));
+        t.extend(o.id.map(|id| format!("{head} router-id {id}")));
+        for f in list.iter().map(|p| p.f) {
+            let Some(a) = f.six.area else { continue };
+            let l = format!("{head} area {} interface {}", area_text(a), unit(f));
+            t.push(l.clone());
+            if f.six.quiet {
+                t.push(format!("{l} passive true"));
+            }
+            t.extend(f.six.cost.map(|c| format!("{l} metric {c}")));
+        }
+        if o.default.is_some() || o.statics || o.connected {
+            notes.push("OSPFv3: what else is announced (default route, static, connected) was left out: netzy does not write the policy for SR Linux yet".into());
         }
     }
     if let Some(o) = &d.ospf {
@@ -900,6 +971,7 @@ fn aruba(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             PortKind::Svi(v) => format!("interface vlan {v}"),
             PortKind::Loopback => format!("interface loopback {}", number(&f.name).unwrap_or(0)),
             PortKind::Tunnel(n) => format!("interface tunnel {n} mode gre ipv4"),
+            PortKind::Lag(n) => format!("interface lag {n}"),
             _ => format!("interface {}", p.name),
         });
         let mut own = vec![];
@@ -910,7 +982,12 @@ fn aruba(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
         if f.kind != PortKind::Loopback {
             own.push(if f.shutdown { "shutdown" } else { "no shutdown" }.into());
         }
-        if f.kind == PortKind::Physical && f.mode != Mode::Routed && d.kind.switches() {
+        if let (PortKind::Physical, Some((n, _))) = (f.kind, f.bundle) {
+            own.push(format!("lag {n}"));
+            t.extend(own.into_iter().map(|l| format!("    {l}")));
+            continue;
+        }
+        if switched(f) && d.kind.switches() {
             own.push("no routing".into());
             if trunk(f) {
                 own.push(format!("vlan trunk native {}", f.native));
@@ -927,8 +1004,13 @@ fn aruba(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             if let Some(c) = f.stp_prio {
                 own.push(format!("spanning-tree port-priority {}", c / 16));
             }
-        } else if f.kind == PortKind::Physical && d.kind == Kind::L3Switch {
+        } else if matches!(f.kind, PortKind::Physical | PortKind::Lag(_)) && d.kind == Kind::L3Switch {
             own.push("routing".into());
+        }
+        if let (PortKind::Lag(_), Some((_, how))) = (f.kind, f.bundle) {
+            if how != crate::lag::Bond::On {
+                own.push(format!("lacp mode {}", how.name()));
+            }
         }
         if let Some((v, _)) = f.tag {
             own.push(format!("encapsulation dot1q {v}"));
@@ -963,6 +1045,7 @@ fn aruba(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
         t.push(format!("ip route {} {to}{}", r.net, if r.distance != d.vendor.static_distance() { format!(" distance {}", r.distance) } else { String::new() }));
     }
     t.extend(crate::six::routes_config(d));
+    t.extend(crate::rules::config(d));
     t.extend(crate::bgp::config(d));
     speed_note(list, notes);
     t

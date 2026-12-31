@@ -82,11 +82,15 @@ impl Device {
 pub fn config(d: &Device) -> Vec<String> {
     let mut t = vec![];
     match d.vendor {
-        Vendor::Cisco | Vendor::Arista | Vendor::Ruijie | Vendor::Dell => {
-            let pad = if d.vendor == Vendor::Arista { "   " } else { " " };
+        Vendor::Cisco | Vendor::Arista | Vendor::Ruijie | Vendor::Dell | Vendor::Zte | Vendor::Aruba => {
+            let pad = match d.vendor { Vendor::Arista => "   ", Vendor::Aruba => "    ", _ => " " };
+            let aruba = d.vendor == Vendor::Aruba;
             for (n, l) in &d.prefixes {
-                t.extend(l.iter().map(|p| format!("ip prefix-list {n} seq {} {}", p.seq, p.text(false))));
-                t.push("!".into());
+                // ZTE writes the network and its length apart.
+                t.extend(l.iter().map(|p| { let x = p.text(false); format!("ip prefix-list {n} seq {} {}", p.seq, if d.vendor == Vendor::Zte { x.replacen('/', " ", 1) } else { x }) }));
+                if !aruba {
+                    t.push("!".into());
+                }
             }
             for (n, l) in &d.policies {
                 for s in l {
@@ -108,7 +112,9 @@ pub fn config(d: &Device) -> Vec<String> {
                         p(format!("set as-path prepend {}", numbers(&s.prepend)));
                     }
                     s.hop.iter().for_each(|x| p(format!("set ip next-hop {x}")));
-                    t.push("!".into());
+                    if !aruba {
+                        t.push("!".into());
+                    }
                 }
             }
         }

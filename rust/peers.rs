@@ -21,14 +21,6 @@ fn address_of(d: &Device, name: &str) -> Option<Ip> {
     d.ifaces.iter().find(|f| f.name == name)?.ips.first().map(|n| n.ip)
 }
 
-/// What a policy lets out: protocols, networks, and whether the own address is put in front.
-#[derive(Default)]
-struct Policy {
-    from: Vec<&'static str>,
-    nets: Vec<Net>,
-    own: bool,
-}
-
 /// Reads the statements of Junos and SR Linux.
 pub(crate) fn read(n: &mut Device, rows: &[Row], behind: &dyn Fn(&Device, &str) -> Option<usize>, bad: &mut Bad) {
     let net = |s: &String| Net::parse(s).unwrap_or(Net::new(Ip::UNSPECIFIED, 0));
@@ -51,37 +43,10 @@ pub(crate) fn read(n: &mut Device, rows: &[Row], behind: &dyn Fn(&Device, &str) 
         }
     }
     let srl = n.vendor == Vendor::Nokia;
-    // Policies, by name.
-    let mut policies: BTreeMap<&String, Policy> = BTreeMap::new();
-    if srl {
-        for (_, _, a) in rows.iter().filter(|r| r.1 == "y-accept") {
-            let of = |id: &str| rows.iter().any(|r| r.1 == id && r.2[..2] == a[..2]);
-            let p = policies.entry(&a[0]).or_default();
-            for (id, w) in [("y-static", "static"), ("y-local", "direct"), ("y-ospf", "ospf")] {
-                if of(id) {
-                    p.from.push(w);
-                }
-            }
-            for s in rows.iter().filter(|r| r.1 == "y-use" && r.2[..2] == a[..2]) {
-                p.nets.extend(rows.iter().filter(|r| r.1 == "y-set" && r.2[0] == s.2[2]).map(|r| net(&r.2[1])));
-            }
-        }
-    } else {
-        for (_, id, a) in rows.iter().filter(|r| matches!(r.1, "p-accept" | "pt-accept" | "p-self" | "pt-self")) {
-            let (head, n) = if id.starts_with("pt") { ("pt", 2) } else { ("p", 1) };
-            let of = |w: &str| rows.iter().filter(|r| r.1 == format!("{head}-{w}") && r.2[..n] == a[..n]).collect::<Vec<_>>();
-            let p = policies.entry(&a[0]).or_default();
-            if id.ends_with("self") {
-                p.own = true;
-                continue;
-            }
-            let nets: Vec<Net> = of("filter").iter().map(|r| net(&r.2[n])).collect();
-            if nets.is_empty() {
-                p.from.extend(["static", "direct", "ospf"].into_iter().filter(|w| !of(w).is_empty()));
-            }
-            p.nets.extend(nets);
-        }
-    }
+    let known = if srl { crate::policy::srl_read(rows) } else { crate::policy::junos_read(rows) };
+    let policies = &known.sources;
+    n.policies = known.maps.clone();
+    n.prefixes = known.lists.clone();
     let last = |id: &str| rows.iter().rev().find(|r| r.1 == id);
     let peers: Vec<&Row> = rows.iter().filter(|r| r.1 == "b-peer" || r.1.starts_with("bp-")).collect();
     let mine = last("b-as");
@@ -110,23 +75,41 @@ pub(crate) fn read(n: &mut Device, rows: &[Row], behind: &dyn Fn(&Device, &str) 
         }
     }
     let mut late: Bad = vec![];
+    // A rule at a neighbour: a policy of its own, or only a prefix list.
+    let rule = |b: &mut Bgp, ip: Ip, name: &String, back: bool| -> bool {
+        let x = b.peers.get_mut(&ip).unwrap();
+        let name = known.alias.get(name).unwrap_or(name);
+        if known.maps.contains_key(name) {
+            *(if back { &mut x.map_in } else { &mut x.map_out }) = name.clone();
+        } else if known.lists.contains_key(name) {
+            *(if back { &mut x.prefix_in } else { &mut x.prefix_out }) = name.clone();
+        } else {
+            return false;
+        }
+        true
+    };
     let mut out = |b: &mut Bgp, ip: Ip, k: usize, name: &String| {
+        if rule(b, ip, name, false) {
+            return;
+        }
         let Some(p) = policies.get(name) else {
             if !rows.iter().any(|r| (r.1.starts_with("y-") || r.1.starts_with('p')) && r.2.first() == Some(name)) {
                 late.push((k, format!("policy {name} is not defined")));
             }
             return;
         };
-        b.connected |= p.from.contains(&"direct");
-        b.statics |= p.from.contains(&"static");
-        b.ospf |= p.from.contains(&"ospf");
         let x = b.peers.get_mut(&ip).unwrap();
-        x.next_self |= p.own;
-        for n in &p.nets {
-            if n.len == 0 {
-                x.default = true;
-            } else if !b.nets.contains(n) {
-                b.nets.push(*n);
+        for p in std::iter::once(p).chain(p.asks.iter().filter_map(|a| policies.get(a))) {
+            b.connected |= p.from.contains(&"direct");
+            b.statics |= p.from.contains(&"static");
+            b.ospf |= p.from.contains(&"ospf");
+            x.next_self |= p.own;
+            for n in &p.nets {
+                if n.len == 0 {
+                    x.default = true;
+                } else if !b.nets.contains(n) {
+                    b.nets.push(*n);
+                }
             }
         }
     };
@@ -151,8 +134,29 @@ pub(crate) fn read(n: &mut Device, rows: &[Row], behind: &dyn Fn(&Device, &str) 
             desc: of("bp-desc").first().map(|r| crate::tree::unquote(&r.2[2])).unwrap_or_default(),
             weight: None,
             default: !of("bp-default").is_empty(),
+            key: if srl {
+                let chain = of("bp-chain").first().or(ofg("bg-chain").first()).map(|r| r.2.last().unwrap().clone());
+                chain.and_then(|c| rows.iter().find(|r| r.1 == "k-key" && r.2[0] == c)).map(|r| crate::tree::unquote(r.2.last().unwrap()))
+            } else {
+                of("bp-key").first().or(ofg("bg-key").first()).map(|r| crate::tree::unquote(r.2.last().unwrap()))
+            },
+            timers: {
+                let num = |a: &str, b: &str| of(a).first().or(ofg(b).first()).and_then(|r| r.2.last()?.parse::<u16>().ok());
+                match (num("bp-alive", "bg-alive"), num("bp-hold", "bg-hold")) {
+                    (None, None) => None,
+                    (k, h) => { let h = h.unwrap_or(90); Some((k.unwrap_or(h / 3), h)) }
+                }
+            },
+            client: !of("bp-client").is_empty() || !ofg("bg-client").is_empty() && number == asn,
             ..Default::default()
         };
+        let own = of("bp-in");
+        for r in if own.is_empty() { ofg("bg-in") } else { own } {
+            let name = r.2.last().unwrap();
+            if !rule(&mut b, ip, name, true) {
+                bad.push((r.0, format!("policy {name} is not defined")));
+            }
+        }
         let own = of("bp-out");
         for r in if own.is_empty() { ofg("bg-out") } else { own } {
             out(&mut b, ip, r.0, r.2.last().unwrap());
@@ -160,11 +164,24 @@ pub(crate) fn read(n: &mut Device, rows: &[Row], behind: &dyn Fn(&Device, &str) 
     }
     bad.extend(late);
     b.nets.sort();
+    // Many networks told as one.
+    for (_, _, a) in rows.iter().filter(|r| matches!(r.1, "r-agg" | "b-agg")) {
+        let s = net(a.last().unwrap());
+        let only = if srl { rows.iter().any(|r| r.1 == "b-agg-only" && r.2.last() == a.last()) } else { policies.values().any(|p| p.hides.contains(&s)) };
+        if !b.sums.iter().any(|x| x.0 == s) {
+            b.sums.push((s, only));
+        }
+    }
     n.bgp = Some(b);
 }
 
 fn sorts(d: &Device, asn: u32) -> &'static str {
     if d.bgp.as_ref().is_some_and(|b| b.asn == asn) { "ibgp" } else { "ebgp" }
+}
+
+/// What stands at a neighbour for one direction.
+fn rule_of<'a>(map: &'a str, list: &'a str) -> Option<&'a str> {
+    [map, list].into_iter().find(|x| !x.is_empty())
 }
 
 pub(crate) fn junos(d: &Device, unit: &dyn Fn(&Iface) -> String, t: &mut Vec<String>) {
@@ -183,6 +200,7 @@ pub(crate) fn junos(d: &Device, unit: &dyn Fn(&Iface) -> String, t: &mut Vec<Str
             t.push(format!("{head} accept-data"));
         }
     }
+    crate::policy::junos(d, t);
     let Some(b) = &d.bgp else { return };
     let rid = format!("set routing-options router-id {}", b.id.unwrap_or(Ip::UNSPECIFIED));
     if b.id.is_some() && !t.iter().any(|l| l.starts_with("set routing-options router-id ")) {
@@ -191,6 +209,18 @@ pub(crate) fn junos(d: &Device, unit: &dyn Fn(&Iface) -> String, t: &mut Vec<Str
     t.push(format!("set routing-options autonomous-system {}", b.asn));
     let p = "set policy-options policy-statement";
     let mut said = false;
+    for (s, only) in &b.sums {
+        t.push(format!("set routing-options aggregate route {s}"));
+        let k = s.to_string().replace(['.', '/'], "-");
+        t.push(format!("{p} bgp-out term sum-{k} from protocol aggregate"));
+        t.push(format!("{p} bgp-out term sum-{k} from route-filter {s} exact"));
+        t.push(format!("{p} bgp-out term sum-{k} then accept"));
+        if *only {
+            t.push(format!("{p} bgp-out term parts-{k} from route-filter {s} longer"));
+            t.push(format!("{p} bgp-out term parts-{k} then reject"));
+        }
+        said = true;
+    }
     for (k, n) in b.nets.iter().enumerate() {
         t.push(format!("{p} bgp-out term net{} from route-filter {n} exact", k + 1));
         t.push(format!("{p} bgp-out term net{} then accept", k + 1));
@@ -210,11 +240,25 @@ pub(crate) fn junos(d: &Device, unit: &dyn Fn(&Iface) -> String, t: &mut Vec<Str
     if b.peers.values().any(|x| x.next_self) {
         t.push(format!("{p} bgp-self term 1 then next-hop self"));
     }
+    if b.peers.values().any(|x| !x.map_out.is_empty() || !x.prefix_out.is_empty()) {
+        // First what may be told at all, then the rule: a rule alone would take routes from everywhere.
+        if said {
+            t.push(format!("{p} bgp-first term own from policy bgp-out"));
+            t.push(format!("{p} bgp-first term own then next policy"));
+        }
+        t.push(format!("{p} bgp-first term learned from protocol bgp"));
+        t.push(format!("{p} bgp-first term learned then next policy"));
+        t.push(format!("{p} bgp-first then reject"));
+    }
     for (ip, x) in &b.peers {
-        let g = sorts(d, x.asn);
-        let kind = format!("set protocols bgp group {g} type {}", if g == "ibgp" { "internal" } else { "external" });
+        let inner = sorts(d, x.asn) == "ibgp";
+        let g = if inner && x.client { "ibgp-clients" } else { sorts(d, x.asn) };
+        let kind = format!("set protocols bgp group {g} type {}", if inner { "internal" } else { "external" });
         if !t.contains(&kind) {
             t.push(kind);
+            if x.client && inner {
+                t.push(format!("set protocols bgp group {g} cluster {}", crate::policy::cluster(d, b)));
+            }
         }
         let head = format!("set protocols bgp group {g} neighbor {ip}");
         t.push(format!("{head} peer-as {}", x.asn));
@@ -226,7 +270,11 @@ pub(crate) fn junos(d: &Device, unit: &dyn Fn(&Iface) -> String, t: &mut Vec<Str
         if x.off {
             t.push(format!("{head} shutdown"));
         }
-        for (on, w) in [(x.next_self, "bgp-self"), (x.default, "bgp-default"), (said, "bgp-out")] {
+        t.extend(x.key.as_ref().map(|k| format!("{head} authentication-key \"{}\"", k.replace('"', "'"))));
+        t.extend(x.timers.map(|(_, h)| format!("{head} hold-time {h}")));
+        let (back, forth) = (rule_of(&x.map_in, &x.prefix_in), rule_of(&x.map_out, &x.prefix_out));
+        t.extend(back.map(|r| format!("{head} import {r}")));
+        for (on, w) in [(x.next_self, "bgp-self"), (x.default, "bgp-default"), (forth.is_some(), "bgp-first"), (said && forth.is_none(), "bgp-out"), (forth.is_some(), forth.unwrap_or(""))] {
             if on {
                 t.push(format!("{head} export {w}"));
             }
@@ -248,6 +296,7 @@ pub(crate) fn srl(d: &Device, unit: &dyn Fn(&Iface) -> String, t: &mut Vec<Strin
             }
         }
     }
+    crate::policy::srl(d, t);
     let Some(b) = &d.bgp else { return };
     let main = "set / network-instance default protocols bgp";
     t.push(format!("{main} admin-state enable"));
@@ -257,22 +306,41 @@ pub(crate) fn srl(d: &Device, unit: &dyn Fn(&Iface) -> String, t: &mut Vec<Strin
     // Otherwise SR Linux takes nothing from other networks and tells them nothing.
     t.push(format!("{main} ebgp-default-policy import-reject-all false"));
     t.push(format!("{main} ebgp-default-policy export-reject-all false"));
-    let y = "set / routing-policy policy bgp-out";
-    let said = !b.nets.is_empty() || b.connected || b.statics || b.ospf;
-    if said {
-        t.push(format!("{y} default-action policy-result accept"));
-        for n in &b.nets {
-            t.push(format!("set / routing-policy prefix-set bgp-nets prefix {n} mask-length-range exact"));
+    for (s, only) in &b.sums {
+        t.push(format!("set / network-instance default aggregate-routes route {s} admin-state enable"));
+        if *only {
+            t.push(format!("set / network-instance default aggregate-routes route {s} summary-only true"));
         }
+    }
+    let said = !b.nets.is_empty() || b.connected || b.statics || b.ospf || !b.sums.is_empty();
+    t.extend(b.nets.iter().map(|n| format!("set / routing-policy prefix-set bgp-nets prefix {n} mask-length-range exact")));
+    let ruled = |x: &Peer| rule_of(&x.map_out, &x.prefix_out).is_some();
+    // Where a rule follows, the first policy only sorts out what may be told at all.
+    for (name, on, rest, then) in [("bgp-out", said && b.peers.values().any(|x| !ruled(x)) || said && b.peers.is_empty(), "accept", "accept"), ("bgp-first", b.peers.values().any(ruled), "reject", "next-policy")] {
+        if !on {
+            continue;
+        }
+        let y = format!("set / routing-policy policy {name}");
+        t.push(format!("{y} default-action policy-result {rest}"));
         if !b.nets.is_empty() {
             t.push(format!("{y} statement 10 match prefix-set bgp-nets"));
-            t.push(format!("{y} statement 10 action policy-result accept"));
+            t.push(format!("{y} statement 10 action policy-result {then}"));
         }
-        for (on, k, w) in [(b.connected, 20, "local"), (b.statics, 30, "static"), (b.ospf, 40, "ospfv2")] {
+        for (on, k, w) in [(!b.sums.is_empty(), 15, "aggregate"), (b.connected, 20, "local"), (b.statics, 30, "static"), (b.ospf, 40, "ospfv2"), (name == "bgp-first", 50, "bgp")] {
             if on {
                 t.push(format!("{y} statement {k} match protocol {w}"));
-                t.push(format!("{y} statement {k} action policy-result accept"));
+                t.push(format!("{y} statement {k} action policy-result {then}"));
             }
+        }
+    }
+    for (ip, x) in &b.peers {
+        if let Some(k) = &x.key {
+            let c = format!("set / system authentication keychain bgp-{}", ip.to_string().replace('.', "-"));
+            t.push(format!("{c} admin-state enable"));
+            t.push(format!("{c} type tcp-md5"));
+            t.push(format!("{c} key 1 admin-state enable"));
+            t.push(format!("{c} key 1 algorithm md5"));
+            t.push(format!("{c} key 1 authentication-key \"{}\"", k.replace('"', "'")));
         }
     }
     for (ip, x) in &b.peers {
@@ -301,7 +369,25 @@ pub(crate) fn srl(d: &Device, unit: &dyn Fn(&Iface) -> String, t: &mut Vec<Strin
         if x.default {
             t.push(format!("{head} send-default-route ipv4-unicast true"));
         }
-        if said {
+        if x.key.is_some() {
+            t.push(format!("{head} authentication keychain bgp-{}", ip.to_string().replace('.', "-")));
+        }
+        if let Some((k, h)) = x.timers {
+            t.push(format!("{head} timers hold-time {h}"));
+            t.push(format!("{head} timers keepalive-interval {k}"));
+        }
+        if x.client {
+            t.push(format!("{head} route-reflector client true"));
+            t.push(format!("{head} route-reflector cluster-id {}", crate::policy::cluster(d, b)));
+        }
+        let name = |map: &str, list: &str| if map.is_empty() { format!("pl-{list}") } else { map.to_string() };
+        if rule_of(&x.map_in, &x.prefix_in).is_some() {
+            t.push(format!("{head} import-policy {}", name(&x.map_in, &x.prefix_in)));
+        }
+        if ruled(x) {
+            t.push(format!("{head} export-policy bgp-first"));
+            t.push(format!("{head} export-policy {}", name(&x.map_out, &x.prefix_out)));
+        } else if said {
             t.push(format!("{head} export-policy bgp-out"));
         }
     }
@@ -316,6 +402,7 @@ pub(crate) fn ros(d: &Device, t: &mut Vec<String>, notes: &mut Vec<String>) {
             t.push(format!("/ip address add address={}/32 interface=vrrp{n}", x.ip.unwrap()));
         }
     }
+    crate::policy::ros(d, t);
     let Some(b) = &d.bgp else { return };
     if b.peers.is_empty() {
         notes.push("BGP without a neighbour was left out: RouterOS writes the number of its own network at the neighbours".into());
@@ -324,7 +411,7 @@ pub(crate) fn ros(d: &Device, t: &mut Vec<String>, notes: &mut Vec<String>) {
     t.extend(b.nets.iter().map(|n| format!("/ip firewall address-list add list=bgp-networks address={n}")));
     let share: Vec<&str> = [(b.connected, "connected"), (b.statics, "static"), (b.ospf, "ospf")].into_iter().filter(|x| x.0).map(|x| x.1).collect();
     for (k, (ip, x)) in b.peers.iter().enumerate() {
-        let mut l = format!("/routing bgp connection add name=peer{} remote.address={ip} remote.as={} as={} local.role={}", k + 1, x.asn, b.asn, sorts(d, x.asn));
+        let mut l = format!("/routing bgp connection add name=peer{} remote.address={ip} remote.as={} as={} local.role={}", k + 1, x.asn, b.asn, if x.client { "ibgp-rr" } else { sorts(d, x.asn) });
         let mut p = |k: &str, v: String| l += &format!(" {k}={v}");
         b.id.into_iter().for_each(|i| p("router-id", i.to_string()));
         if let Some(a) = x.source.as_ref().and_then(|s| address_of(d, s)) {
@@ -344,6 +431,13 @@ pub(crate) fn ros(d: &Device, t: &mut Vec<String>, notes: &mut Vec<String>) {
         }
         if x.next_self {
             p("nexthop-choice", "force-self".into());
+        }
+        rule_of(&x.map_in, &x.prefix_in).into_iter().for_each(|r| p("input.filter", r.into()));
+        rule_of(&x.map_out, &x.prefix_out).into_iter().for_each(|r| p("output.filter-chain", r.into()));
+        x.key.iter().for_each(|k| p("tcp-md5-key", if k.contains(' ') { format!("\"{k}\"") } else { k.clone() }));
+        if let Some((k, h)) = x.timers {
+            p("keepalive-time", format!("{k}s"));
+            p("hold-time", format!("{h}s"));
         }
         if !x.desc.is_empty() {
             p("comment", format!("\"{}\"", x.desc.replace('"', "'")));

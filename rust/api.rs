@@ -74,7 +74,7 @@ impl Engine {
     /// Reads a saved lab. The second part lists configuration lines that did not work.
     pub fn load(v: &Value) -> Result<(Engine, Vec<Value>), String> {
         match v["netzy"].as_u64() {
-            Some(1..=13) => {}
+            Some(1..=14) => {}
             Some(_) => return Err("this lab was written by a newer netzy".into()),
             None => return Err("this is not a netzy lab".into()),
         }
@@ -190,6 +190,19 @@ impl Engine {
         let version = if l.devices.iter().any(|d| d.tunneled() || d.vpn != Default::default() || d.acls.values().any(|a| a.rules.iter().any(|r| matches!(r.proto, crate::acl::Proto::Gre | crate::acl::Proto::Esp)))) { 11 } else { version };
         let version = if l.devices.iter().any(|d| d.has_rules() || d.lldp.is_some() || d.no_cdp || d.ifaces.iter().any(|f| f.shy != Default::default()) || d.bgp.as_ref().is_some_and(|b| b.newer())) { 12 } else { version };
         let version = if l.devices.iter().any(|d| d.vendor.is_kin()) { 13 } else { version };
+        // What the older brands and ZTE learned with netzy 0.1.9.
+        let late = |d: &Device| {
+            let ruled = !d.policies.is_empty() || !d.prefixes.is_empty() || d.bgp.as_ref().is_some_and(|b| b.newer());
+            let lags = d.ifaces.iter().any(|f| matches!(f.kind, PortKind::Lag(_)));
+            match d.vendor {
+                Vendor::Zte => ruled || !d.nat.is_empty() || !d.doors.is_empty() || !d.pools.is_empty() || !d.relays.is_empty() || d.tunneled(),
+                Vendor::Arista | Vendor::Ruijie => d.vpn != Default::default(),
+                Vendor::Aruba | Vendor::Juniper => ruled || lags || d.vpn != Default::default(),
+                Vendor::Nokia | Vendor::Mikrotik => ruled || lags || d.ospf6.is_some(),
+                _ => false,
+            }
+        };
+        let version = if l.devices.iter().any(late) { 14 } else { version };
         let mut v = json!({"netzy": version, "name": l.name, "devices": devices, "links": links});
         if !l.plan.is_null() {
             v["plan"] = l.plan.clone();
@@ -990,7 +1003,7 @@ pub fn commands(kind: Kind, vendor: Vendor) -> Vec<Value> {
         return crate::tree::commands(vendor, kind).iter().map(|(m, c)| json!({"mode": m, "command": c})).collect();
     }
     let modes: &[(char, &str)] = match vendor.family() {
-        Vendor::Cisco => &[('U', "user"), ('P', "privileged"), ('C', "config"), ('I', "interface"), ('V', "vlan"), ('R', "router"), ('L', "access list"), ('D', "dhcp pool"), ('M', "route map"), ('B', "bgp"), ('X', "ospfv3"), ('K', "ike proposal"), ('T', "ipsec transform"), ('Y', "ipsec profile")],
+        Vendor::Cisco => &[('U', "user"), ('P', "privileged"), ('C', "config"), ('I', "interface"), ('V', "vlan"), ('R', "router"), ('L', "access list"), ('D', "dhcp pool"), ('M', "route map"), ('B', "bgp"), ('X', "ospfv3"), ('K', "ike proposal"), ('T', "ipsec transform"), ('Y', "ipsec profile"), ('O', "ip security")],
         _ => &[('U', "user"), ('S', "system"), ('I', "interface"), ('V', "vlan"), ('R', "ospf"), ('A', "ospf area"), ('L', "access list"), ('D', "address pool"), ('B', "bgp"), ('X', "ospfv3"), ('K', "ike proposal"), ('T', "ipsec proposal"), ('Y', "ipsec profile"), ('Z', "ike peer"), ('W', "ike keychain"), ('M', "route policy")],
     };
     let mut own = modes.to_vec();
@@ -1004,6 +1017,7 @@ pub fn commands(kind: Kind, vendor: Vendor) -> Vec<Value> {
         'V' => kind.switches(),
         'R' | 'A' | 'B' | 'X' | 'M' => kind != Kind::Switch,
         'W' => kind != Kind::Switch && vendor == Vendor::Comware,
+        'O' => kind != Kind::Switch && vendor == Vendor::Arista,
         'K' | 'T' | 'Y' | 'Z' => kind != Kind::Switch && vendor.encrypts(),
         _ => true,
     }) {

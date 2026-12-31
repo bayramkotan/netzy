@@ -29,7 +29,7 @@ impl Device {
         x.outside.or_else(|| self.ifaces[self.door_iface(x)?].ips.first().map(|n| n.ip))
     }
     fn door_here(&self, x: &Door, i: usize) -> bool {
-        if self.vendor.twin() == Vendor::Cisco && self.ifaces[i].nat_side != Some(false) {
+        if self.vendor.sides() && self.ifaces[i].nat_side != Some(false) {
             return false;
         }
         x.at.is_empty() || self.ifaces[i].name == x.at
@@ -60,7 +60,7 @@ impl Lab {
     /// From inside: what belongs to a door goes out with its address. True: it did.
     pub(crate) fn close_door(&mut self, d: usize, i: usize, o: usize, p: &mut Packet) -> bool {
         let dev = &self.devices[d];
-        if dev.doors.is_empty() || p.is_error() || dev.vendor.twin() == Vendor::Cisco && dev.ifaces[i].nat_side != Some(true) {
+        if dev.doors.is_empty() || p.is_error() || dev.vendor.sides() && dev.ifaces[i].nat_side != Some(true) {
             return false;
         }
         let (proto, ports) = (p.l4(), p.ports());
@@ -106,10 +106,12 @@ impl Lab {
             _ => None,
         };
         let own = what.ends_with('i');
+        let zte = self.devices[d].vendor == Vendor::Zte;
         let x = |at: String| match (huawei, proto) {
             // Cisco: inside first. Arista the same, under the interface.
             (false, None) => Door { proto, outside: Some(ip(1)), oport: 0, inside: ip(0), iport: 0, at },
             (false, _) if own => Door { proto, outside: None, oport: port(3), inside: ip(0), iport: port(1), at: a[2].clone() },
+            (false, _) if zte => Door { proto, outside: Some(ip(0)), oport: port(1), inside: ip(2), iport: port(3), at },
             (false, _) => Door { proto, outside: Some(ip(2)), oport: port(3), inside: ip(0), iport: port(1), at },
             // Huawei: outside first.
             (true, None) => Door { proto, outside: Some(ip(0)), oport: 0, inside: ip(1), iport: 0, at },
@@ -170,13 +172,16 @@ pub fn fixed(d: &Device) -> Vec<String> {
 
 /// Cisco: global lines.
 pub fn config(d: &Device) -> Vec<String> {
-    if d.vendor.twin() != Vendor::Cisco {
+    if !d.vendor.sides() {
         return vec![];
     }
+    let zte = d.vendor == Vendor::Zte;
     d.doors
         .iter()
         .map(|x| match (x.proto, x.outside) {
             (None, o) => format!("ip nat inside source static {} {}", x.inside, o.unwrap_or(Ip::UNSPECIFIED)),
+            // ZTE writes the outside first.
+            (Some(p), _) if zte => format!("ip nat inside source static {} {} {} {} {}", p.name(), d.door_address(x).unwrap_or(Ip::UNSPECIFIED), x.oport, x.inside, x.iport),
             (Some(p), Some(o)) => format!("ip nat inside source static {} {} {} {o} {}", p.name(), x.inside, x.iport, x.oport),
             (Some(p), None) => format!("ip nat inside source static {} {} {} interface {} {}", p.name(), x.inside, x.iport, x.at, x.oport),
         })
@@ -185,7 +190,7 @@ pub fn config(d: &Device) -> Vec<String> {
 
 /// Arista, Huawei and HPE: under the interface.
 pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
-    if d.vendor.twin() == Vendor::Cisco {
+    if d.vendor.sides() {
         return vec![];
     }
     let huawei = d.vendor.family() == Vendor::Huawei;
@@ -208,7 +213,7 @@ pub fn convert(n: &mut Device, old: &Device, notes: &mut Vec<String>) {
         return;
     }
     let to = n.vendor;
-    if !matches!(to, Vendor::Cisco | Vendor::Arista | Vendor::Huawei | Vendor::Comware | Vendor::Mikrotik | Vendor::Ruijie) {
+    if !matches!(to, Vendor::Cisco | Vendor::Arista | Vendor::Huawei | Vendor::Comware | Vendor::Mikrotik | Vendor::Ruijie | Vendor::Zte) {
         notes.push(format!("port forwarding was left out: netzy does not write it for {} yet", to.language()));
         n.doors.clear();
         return;
@@ -217,11 +222,11 @@ pub fn convert(n: &mut Device, old: &Device, notes: &mut Vec<String>) {
         let Some(i) = old.door_iface(x) else { continue };
         let own = old.ifaces[i].ips.first().map(|a| a.ip);
         // Only Cisco has doors without an interface, and only for an address that is written out.
-        x.at = if to.twin() == Vendor::Cisco && x.outside.is_some() { String::new() } else { n.ifaces[i].name.clone() };
-        if to == Vendor::Arista && x.outside.is_none() {
+        x.at = if to.sides() && (x.outside.is_some() || to == Vendor::Zte) { String::new() } else { n.ifaces[i].name.clone() };
+        if matches!(to, Vendor::Arista | Vendor::Zte) && x.outside.is_none() {
             x.outside = own;
         }
-        if to.twin() == Vendor::Cisco {
+        if to.sides() {
             // Whoever has no list of sides yet: the door is outside, the rest inside.
             if n.ifaces.iter().all(|f| f.nat_side.is_none()) {
                 for (k, f) in n.ifaces.iter_mut().enumerate() {

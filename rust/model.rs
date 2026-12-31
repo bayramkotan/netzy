@@ -353,6 +353,8 @@ pub struct Device {
     pub pools: BTreeMap<String, crate::services::Pool>,
     /// Addresses no pool gives away.
     pub excluded: Vec<crate::services::Span>,
+    /// Servers a relay asks, under the number of their group (ZTE).
+    pub relays: BTreeMap<u16, BTreeMap<u16, Ip>>,
     pub leases: BTreeMap<Ip, (Mac, String)>,
     pub nat: Vec<crate::services::Nat>,
     /// Doors from outside: port forwarding and fixed addresses.
@@ -430,6 +432,7 @@ impl Device {
             dhcp_on: false,
             pools: BTreeMap::new(),
             excluded: vec![],
+            relays: BTreeMap::new(),
             leases: BTreeMap::new(),
             nat: vec![],
             doors: vec![],
@@ -540,6 +543,7 @@ impl Device {
         });
         self.pools.clear();
         self.excluded.clear();
+        self.relays.clear();
         self.nat.clear();
         self.doors.clear();
         self.policies.clear();
@@ -704,9 +708,7 @@ impl Device {
         if matches!(self.kind, Kind::Router | Kind::L3Switch) || self.vendor != Vendor::Cisco && self.kind == Kind::Switch {
             t.push(self.vendor.loopback().into());
             if self.kind != Kind::Switch {
-                if self.vendor != Vendor::Zte {
-                    t.push(if matches!(self.vendor, Vendor::Aruba | Vendor::Dell) { "tunnel" } else { "Tunnel" }.into());
-                }
+                t.push(match self.vendor { Vendor::Aruba | Vendor::Dell => "tunnel", Vendor::Zte => "gre_tunnel", _ => "Tunnel" }.into());
             }
             t.push(self.vendor.null().trim_end_matches(['0', '1']).into());
         }
@@ -740,7 +742,8 @@ impl Device {
         match t.to_lowercase().as_str() {
             "vlan" | "vlanif" | "vlan-interface" => number(num, 4094).filter(|n| *n > 0).map(|n| self.vendor.vlan_iface(n as u16)),
             "loopback" => number(num, if self.vendor.family() == Vendor::Cisco { i32::MAX as u32 } else { 1023 }).map(|n| format!("{t}{n}")),
-            "port-channel" | "aggregateport" | "smartgroup" | "eth-trunk" | "bridge-aggregation" | "route-aggregation" => number(num, 128).filter(|n| *n > 0).map(|n| format!("{t}{n}")),
+            "lag" | "port-channel" | "aggregateport" | "smartgroup" | "eth-trunk" | "bridge-aggregation" | "route-aggregation" => number(num, 128).filter(|n| *n > 0).map(|n| format!("{t}{n}")),
+            "gre_tunnel" => number(num, 4000).and_then(|n| self.vendor.tunnel_name(n)),
             "tunnel" => {
                 let huawei = self.vendor == Vendor::Huawei;
                 number(if huawei { num.strip_prefix("0/0/").unwrap_or(num) } else { num }, if huawei { 511 } else { 65535 }).and_then(|n| self.vendor.tunnel_name(n))

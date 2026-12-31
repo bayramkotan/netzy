@@ -71,11 +71,15 @@ fn hosts(n: Net) -> Span {
 impl Vendor {
     /// Can hand out addresses. SR Linux only passes the question on.
     pub fn leases(self) -> bool {
-        !matches!(self, Vendor::Nokia | Vendor::Zte)
+        self != Vendor::Nokia
     }
     /// Translates addresses. AOS-CX and SR Linux do not.
     pub fn translates(self) -> bool {
-        !matches!(self, Vendor::Nokia | Vendor::Aruba | Vendor::Dell | Vendor::Zte)
+        !matches!(self, Vendor::Nokia | Vendor::Aruba | Vendor::Dell)
+    }
+    /// Does it say of every interface whether it is inside or outside?
+    pub fn sides(self) -> bool {
+        self.twin() == Vendor::Cisco || self == Vendor::Zte
     }
     /// Answers at every interface once it is a server, without a word there.
     fn everywhere(self) -> bool {
@@ -101,7 +105,7 @@ impl Device {
     /// The rules for packets that go from one interface to the other, the first that fits decides.
     fn rules(&self, from: usize, out: usize) -> Vec<Nat> {
         let cisco = self.vendor.twin() == Vendor::Cisco;
-        if cisco && (self.ifaces[from].nat_side, self.ifaces[out].nat_side) != (Some(true), Some(false)) {
+        if self.vendor.sides() && (self.ifaces[from].nat_side, self.ifaces[out].nat_side) != (Some(true), Some(false)) {
             return vec![];
         }
         let name = &self.ifaces[out].name;
@@ -357,6 +361,33 @@ pub fn pools_config(d: &Device) -> Vec<String> {
                 t.push("!".into());
             }
         }
+        Vendor::Zte => {
+            // Addresses, what goes with them, and who gets them: three things that belong together by name.
+            for (n, p) in &d.pools {
+                t.push(format!("ip pool {n}"));
+                let mask = p.net.map(|n| n.mask()).unwrap_or(Ip::new(255, 255, 255, 0));
+                t.extend(p.ranges.iter().map(|(a, b)| format!(" range {a} {b} {mask}")));
+                t.extend(p.skip.iter().map(|(a, b)| format!(" exclude {a} {b}")));
+                t.push("!".into());
+            }
+            for (n, p) in &d.pools {
+                t.push(format!("ip dhcp pool {n}"));
+                t.push(format!(" ip-pool {n}"));
+                t.extend(p.gateway.map(|g| format!(" default-router {g}")));
+                if !p.dns.is_empty() {
+                    t.push(format!(" dns-server {}", list(&p.dns)));
+                }
+                t.push("!".into());
+            }
+            for (k, n) in d.pools.keys().enumerate() {
+                t.extend([format!("ip dhcp policy 1 {}", k + 1), format!(" dhcp-pool {n}"), "!".into()]);
+            }
+            for (n, l) in &d.relays {
+                t.push(format!("ip dhcp relay server group {n}"));
+                t.extend(l.iter().map(|(k, ip)| format!(" server {k} {ip}")));
+                t.push("!".into());
+            }
+        }
         Vendor::Arista if on => {
             t.push("dhcp server".into());
             for p in d.pools.values() {
@@ -451,8 +482,10 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
             if f.serve && v == Vendor::Arista {
                 t.push("dhcp server ipv4".into());
             }
-            t.extend(f.relay.iter().map(|s| format!("ip helper-address {s}")));
-            match f.nat_side.filter(|_| v.twin() == Vendor::Cisco) {
+            if v != Vendor::Zte {
+                t.extend(f.relay.iter().map(|s| format!("ip helper-address {s}")));
+            }
+            match f.nat_side.filter(|_| v.sides()) {
                 Some(true) => t.push("ip nat inside".into()),
                 Some(false) => t.push("ip nat outside".into()),
                 None => {}
@@ -468,10 +501,13 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
 
 /// Cisco writes the translation as one global line.
 pub fn nat_config(d: &Device) -> Vec<String> {
-    if d.vendor.twin() != Vendor::Cisco || d.nat.is_empty() && d.doors.is_empty() {
+    if !d.vendor.sides() || d.nat.is_empty() && d.doors.is_empty() {
         return vec![];
     }
     let mut t = vec![];
+    if d.vendor == Vendor::Zte {
+        t.push("ip nat start".to_string());
+    }
     t.extend(d.nat.iter().map(|r| if r.map.is_empty() { format!("ip nat inside source list {} interface {} overload", r.list, r.out) } else { format!("ip nat inside source route-map {} interface {} overload", r.map, r.out) }));
     t.extend(crate::door::config(d));
     t.push("!".into());
@@ -547,9 +583,9 @@ pub fn convert(n: &mut Device, old: &Device, notes: &mut Vec<String>) {
     }
     let outs: Vec<String> = n.nat.iter().map(|r| r.out.clone()).chain(old.doors.iter().filter_map(|x| old.door_iface(x)).map(|i| n.ifaces[i].name.clone())).collect();
     for f in &mut n.ifaces {
-        f.nat_side = match to.twin() {
-            Vendor::Cisco if from.twin() == Vendor::Cisco => f.nat_side,
-            Vendor::Cisco if !outs.is_empty() && !f.ips.is_empty() && f.kind != PortKind::Loopback => Some(!outs.contains(&f.name)),
+        f.nat_side = match to.sides() {
+            true if from.sides() => f.nat_side,
+            true if !outs.is_empty() && !f.ips.is_empty() && f.kind != PortKind::Loopback => Some(!outs.contains(&f.name)),
             _ => None,
         };
     }
@@ -713,6 +749,28 @@ impl Lab {
                     p.net = None;
                     return ok();
                 }
+                // ZTE: the addresses stand in a pool of their own, which has the same name here.
+                ("sv-from", Some(_)) => {
+                    if a[0] != name {
+                        let Some(x) = dev.pools.remove(&a[0]) else { return wrong("There is no such ip pool.") };
+                        let p = dev.pools.get_mut(&name).unwrap();
+                        (p.net, p.ranges, p.skip) = (x.net, x.ranges, x.skip);
+                    }
+                    return ok();
+                }
+                ("sv-range-mask", Some(p)) => {
+                    let Some(len) = a[2].parse().ok().and_then(len_of).filter(|l| (1..=30).contains(l)) else { return wrong("this is not a subnet mask for a pool") };
+                    let n = Net::new(Net::new(ip(0), len).network(), len);
+                    if ip(0) > ip(1) || !n.contains(ip(1)) || p.net.is_some_and(|x| x != n && !p.ranges.is_empty()) {
+                        return wrong("the range does not lie in the network of the pool");
+                    }
+                    p.net = Some(n);
+                    if !p.ranges.contains(&(ip(0), ip(1))) {
+                        p.ranges.push((ip(0), ip(1)));
+                        p.ranges.sort();
+                    }
+                    return ok();
+                }
                 ("sv-skip", Some(p)) => {
                     let x = span(0);
                     if !p.skip.contains(&x) {
@@ -751,6 +809,10 @@ impl Lab {
             "sv-pool" => {
                 dev.pools.entry(a[0].clone()).or_default();
                 s.at = At::Pool(a[0].clone());
+            }
+            "sv-no-pool" if v == Vendor::Zte => {
+                dev.pools.remove(&a[0]);
+                dev.leases.retain(|_, l| l.1 != a[0]);
             }
             "sv-no-pool" => {
                 if dev.pools.remove(&a[0]).is_none() {
