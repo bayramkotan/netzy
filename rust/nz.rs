@@ -30,13 +30,14 @@ pub fn words(q: &Value, lab: &Lab) -> Vec<String> {
     let one = |t: String| vec![t.trim_end().to_string()];
     match q["op"].as_str().unwrap_or("") {
         "new" => one(format!("nz new {} --force", s("template")).replace("  ", " ")),
+        "six" => one(if q["try"] == true { String::new() } else { "nz six".into() }),
         "plan" => {
             let a = &q["answers"];
             let list = |k: &str, flag: &str| -> String {
                 a[k].as_array().into_iter().flatten().map(|g| format!(" {flag}{}", word(&format!("{}={}", g["name"].as_str().unwrap_or(""), number(&g["people"]))))).collect()
             };
             let mut t = format!("nz plan{}{}", list("groups", ""), list("branches", "--branch "));
-            for (k, flag) in [("guests", " --guests"), ("sturdy", " --sturdy")] {
+            for (k, flag) in [("guests", " --guests"), ("sturdy", " --sturdy"), ("six", " --six")] {
                 if a[k] == true {
                     t += flag;
                 }
@@ -90,9 +91,9 @@ pub fn words(q: &Value, lab: &Lab) -> Vec<String> {
             }
         }
         "vendor" => one(format!("nz vendor {} {}", s("device"), s("to"))),
-        "ping" if q["trace"] == true => one(format!("nz trace {} {}", s("from"), s("to"))),
-        "ping" => one(format!("nz ping {} {}{}{}", s("from"), s("to"), opt("count", "--count"), opt("size", "--size"))),
-        "traceroute" => one(format!("nz traceroute {} {}{}", s("from"), s("to"), if q["udp"] == true { " --udp" } else { "" })),
+        "ping" if q["trace"] == true => one(format!("nz trace {} {}{}", s("from"), s("to"), if q["six"] == true { " --six" } else { "" })),
+        "ping" => one(format!("nz ping {} {}{}{}{}", s("from"), s("to"), opt("count", "--count"), opt("size", "--size"), if q["six"] == true { " --six" } else { "" })),
+        "traceroute" => one(format!("nz traceroute {} {}{}{}", s("from"), s("to"), if q["udp"] == true { " --udp" } else { "" }, if q["six"] == true { " --six" } else { "" })),
         "talk" => one(format!("nz talk {} {} {}", s("protocol"), s("device"), s("to"))),
         "config" => one(format!("nz config {}{}", s("device"), opt("to", "--to"))),
         "convert" => one(format!("nz convert FILE{}{}", opt("from", "--vendor"), opt("to", "--to"))),

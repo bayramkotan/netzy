@@ -39,7 +39,7 @@ fn every_command_of_the_new_vendors_is_understood() {
                 let mut e = Engine::new("x");
                 call(&mut e, json!({"op": "add", "kind": kind, "name": "D", "vendor": v}));
                 let line = c["command"].as_str().unwrap().split(' ').map(|w| match w {
-                    "A.B.C.D" => "10.0.0.1".into(), "PREFIX" => "10.1.0.0/16".into(), "IFACE" => port.into(), "WORD" => "abc".into(), "ITEM" => "0".into(), "count=N" => "count=2".into(),
+                    "X:X::X" => "2001:db8::1".into(), "X:X::X/N" => "2001:db8:1::/64".into(), "A.B.C.D" => "10.0.0.1".into(), "PREFIX" => "10.1.0.0/16".into(), "IFACE" => port.into(), "WORD" => "abc".into(), "ITEM" => "0".into(), "count=N" => "count=2".into(),
                     "LINE" => match c["command"].as_str().unwrap() { "run LINE" => "show version", "edit LINE" | "info LINE" => "system", l if l.starts_with("show") => "system", _ => "abc" }.into(),
                     w if w.starts_with('<') => w[1..].split('-').next().unwrap().to_string(),
                     w => w.to_string(),

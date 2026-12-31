@@ -143,6 +143,8 @@ impl Lab {
 }
 
 /// What one types to get from one configuration to another. Every port has all its lines in both.
+const AF: &str = "\u{1}";
+
 pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
     // A line belongs to the last one that is not indented; a greeting goes until its sign comes back.
     let split = |t: &[String]| -> Vec<(String, Vec<String>)> {
@@ -158,7 +160,15 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
                 }
                 inside = !(inside && l == "^");
             } else if let Some(x) = l.strip_prefix("    ") {
-                out.last_mut().unwrap().1.push(x.into());
+                let last = out.last_mut().unwrap();
+                match x.strip_prefix("    ") {
+                    // A shared gateway is one thing with all that belongs to it.
+                    Some(y) if last.1.last().is_some_and(|z| z.starts_with("vrrp ")) => *last.1.last_mut().unwrap() += &format!("\n{y}"),
+                    // What BGP says of IPv4 is written in a section of its own; the sign puts it back there.
+                    Some(y) if last.0.starts_with("router bgp") => last.1.push(format!("{AF}{y}")),
+                    _ if last.0.starts_with("router bgp") && x.contains("address-family") => {}
+                    _ => last.1.push(x.into()),
+                }
             } else {
                 out.push((l.clone(), vec![]));
             }
@@ -168,6 +178,9 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
     let (old, new) = (split(old), split(new));
     // The word without its value: enough to take it away.
     let stem = |l: &str| -> String {
+        if l.starts_with("vrrp ") {
+            return l.split('\n').next().unwrap_or(l).into();
+        }
         // Entries of an access list go by their number.
         if l.starts_with(|c: char| c.is_ascii_digit()) {
             return l.split(' ').next().unwrap_or(l).into();
@@ -205,6 +218,31 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
         }
         let none = vec![];
         let had = was.map(|o| &o.1).unwrap_or(&none);
+        if h.starts_with("router bgp") {
+            let (mut first, mut c, mut last) = (vec![], vec![], vec![]);
+            for l in had.iter().rev().filter(|l| !own.contains(l)) {
+                match l.strip_prefix(AF) {
+                    Some(x) if own.iter().any(|n| n.split(' ').take(3).eq(l.split(' ').take(3))) && x.starts_with("neighbor") => {}
+                    Some(x) => first.push(format!("no {}", if x.starts_with("neighbor") { x.split(' ').take(3).collect::<Vec<_>>().join(" ") } else { x.to_string() })),
+                    // The number of a neighbour is not taken away when another one comes.
+                    None if own.iter().any(|n| n.split(' ').take(3).eq(l.split(' ').take(3))) => {}
+                    None => c.push(format!("no {}", l.split(' ').take(if l.starts_with("neighbor") { 3 } else { 2 }).collect::<Vec<_>>().join(" "))),
+                }
+            }
+            for l in own.iter().filter(|l| !had.contains(l)) {
+                match l.strip_prefix(AF) {
+                    Some(x) => last.push(x.to_string()),
+                    None => c.push(l.clone()),
+                }
+            }
+            let section = |l: Vec<String>| -> Vec<String> { if l.is_empty() { l } else { ["address-family ipv4 unicast".to_string()].into_iter().chain(l).chain(["exit-address-family".to_string()]).collect() } };
+            let all = [section(first), c, section(last)].concat();
+            if !all.is_empty() || was.is_none() {
+                out.push(h.clone());
+                out.extend(all);
+            }
+            continue;
+        }
         let mut c: Vec<String> = vec![];
         let routed = own.iter().any(|l| l == "routing");
         // Backwards: a second address goes before the first.
@@ -232,6 +270,14 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
                     }
                     continue;
                 }
+            }
+            if l.starts_with("vrrp ") {
+                // Written anew as a whole: what is no longer said would stay otherwise.
+                if had.iter().any(|h| stem(h) == stem(l)) {
+                    c.push(format!("no {}", stem(l)));
+                }
+                c.extend(l.split('\n').map(|x| x.trim_start().to_string()));
+                continue;
             }
             c.push(l.clone());
         }

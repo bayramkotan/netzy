@@ -50,7 +50,7 @@ fn tokens(line: &str) -> Vec<Tok> {
 }
 
 fn is_param(spec: &str) -> bool {
-    spec.starts_with('<') || matches!(spec, "A.B.C.D" | "WORD" | "LINE" | "IFACE" | "VLANS" | "MASK" | "PREFIX")
+    spec.starts_with('<') || matches!(spec, "A.B.C.D" | "WORD" | "LINE" | "IFACE" | "VLANS" | "MASK" | "PREFIX" | "X:X::X" | "X:X::X/N")
 }
 
 type Alive<'a> = Vec<(&'a Cmd, Vec<&'static str>, Vec<String>)>;
@@ -87,10 +87,12 @@ impl<'a> Table<'a> {
             }
             // Parameters, the most specific first.
             let mut taken = None;
-            for spec in ["PREFIX", "A.B.C.D", "MASK", "<", "IFACE", "VLANS", "WORD", "LINE"] {
+            for spec in ["X:X::X/N", "X:X::X", "PREFIX", "A.B.C.D", "MASK", "<", "IFACE", "VLANS", "WORD", "LINE"] {
                 let Some(full) = here.iter().find(|h| if spec == "<" { h.starts_with('<') } else { **h == spec }) else { continue };
                 let one = Some((t.text.clone(), 1));
                 let got = match spec {
+                    "X:X::X" => t.text.parse::<crate::six::Ip6>().ok().map(|a| (a.to_string(), 1)),
+                    "X:X::X/N" => crate::six::Net6::parse(&t.text).map(|n| (n.to_string(), 1)),
                     "A.B.C.D" => t.text.parse::<Ip>().ok().and(one),
                     "PREFIX" => t.text.split_once('/').filter(|(a, m)| a.parse::<Ip>().is_ok() && m.parse::<u8>().is_ok_and(|m| m <= 32)).and(one),
                     // 255.255.255.0 or 24

@@ -8,6 +8,9 @@ pub static HOST_CMDS: &[(&str, &str)] = &[
     ("ip ADDRESS/LENGTH [GATEWAY]", "set the address, for example: ip 192.168.1.10/24 192.168.1.1"),
     ("ip dhcp", "ask a server for the address; again: a new one"),
     ("no ip", "remove the address and the gateway"),
+    ("ip6 ADDRESS/LENGTH [GATEWAY]", "set an IPv6 address by hand"),
+    ("ip6 auto", "make an IPv6 address from what the router says (from the start; no ip6: off)"),
+    ("ping6 ADDRESS [-n COUNT]", "send echo requests over IPv6; tracert6 shows the way"),
     ("ipconfig", "show the address, gateway and MAC address"),
     ("ping ADDRESS [-n COUNT]", "send echo requests"),
     ("tracert ADDRESS", "show the routers on the way"),
@@ -40,6 +43,14 @@ pub fn host_config(d: &Device) -> Vec<String> {
             None => format!("ip {n}"),
         });
     }
+    match (f.six.nets.first(), f.six.auto) {
+        (Some(n), _) => t.push(match d.gateway6 {
+            Some(g) => format!("ip6 {n} {g}"),
+            None => format!("ip6 {n}"),
+        }),
+        (None, false) => t.push("no ip6".into()),
+        _ => {}
+    }
     if f.shutdown {
         t.push("shutdown".into());
     }
@@ -70,7 +81,8 @@ impl Lab {
                     or(n.map(|n| n.to_string())),
                     or(n.map(|n| n.mask().to_string())),
                     or(dev.gateway.map(|g| g.to_string()))
-                ))
+                ) + &self.addrs6(d, 0).iter().map(|n| format!("\nIPv6        : {n}")).collect::<String>()
+                    + &self.table6(d).iter().find(|r| r.net.len == 0).and_then(|r| r.via).map(|g| format!("\nIPv6 gateway: {g}")).unwrap_or_default())
             }
             ["ip", "dhcp"] | ["ipconfig", "/renew"] | ["dhcp"] => {
                 self.devices[d].ifaces[0].client = true;
@@ -91,6 +103,65 @@ impl Lab {
                 dev.gateway = None;
                 dev.arp.clear();
                 ok("")
+            }
+            ["ip6" | "ipv6", "auto"] => {
+                self.devices[d].no_six();
+                self.devices[d].near6.clear();
+                ok("")
+            }
+            ["no", "ip6" | "ipv6"] => {
+                self.devices[d].no_six();
+                self.devices[d].ifaces[0].six.auto = false;
+                self.devices[d].near6.clear();
+                ok("")
+            }
+            ["ip6" | "ipv6", addr, rest @ ..] => {
+                use crate::six::*;
+                let Some(net) = Net6::parse(addr) else { return bad("invalid", "usage: ip6 ADDRESS/LENGTH [GATEWAY], for example: ip6 2001:db8:1::10/64 2001:db8:1::1") };
+                if !usable6(net.ip) || is_local(net.ip) || net.len == 0 {
+                    return bad("rejected", format!("{net} cannot be the address of a computer"));
+                }
+                let gw = match rest {
+                    [] => None,
+                    [g] => match g.parse::<Ip6>() {
+                        Ok(g) if (net.contains(g) || is_local(g)) && g != net.ip => Some(g),
+                        Ok(g) => return bad("rejected", format!("the gateway {g} is not another device in {}", net.network())),
+                        Err(_) => return bad("invalid", format!("{g} is not an IPv6 address")),
+                    },
+                    _ => return bad("invalid", "usage: ip6 ADDRESS/LENGTH [GATEWAY]"),
+                };
+                let dev = &mut self.devices[d];
+                dev.no_six();
+                dev.ifaces[0].six = Six { nets: vec![net], ..Default::default() };
+                dev.gateway6 = gw;
+                dev.near6.clear();
+                ok("")
+            }
+            ["ping6" | "tracert6" | "traceroute6" | "ping" | "tracert" | "traceroute", to, rest @ ..] if w[0].ends_with('6') || to.parse::<crate::six::Ip6>().is_ok() => {
+                let dst = to.parse().ok().or_else(|| self.find(to).ok().and_then(|e| self.first6(e)));
+                let Some(dst) = dst else { return bad("invalid", format!("{to} has no IPv6 address")) };
+                if w[0].starts_with("tr") {
+                    return self.trace_six(d, dst);
+                }
+                let count = match rest {
+                    [] => 4,
+                    ["-n" | "-c", n] => n.parse::<u16>().ok().filter(|n| (1..=1000).contains(n)).unwrap_or(4),
+                    _ => return bad("invalid", "usage: ping6 ADDRESS [-n COUNT]"),
+                };
+                let probes = self.ping6(d, dst, None, count, None, 80);
+                let mut t = format!("Pinging {dst}:");
+                for p in &probes {
+                    let from = p.from.map(|f| f.to_string()).unwrap_or_default();
+                    t += &match p.answer {
+                        Answer::Reply => format!("\nReply from {from}: time={} ms", ms(p.us)),
+                        Answer::Unreachable(_) => format!("\nReply from {from}: destination host unreachable"),
+                        Answer::Exceeded => format!("\nReply from {from}: TTL expired in transit"),
+                        Answer::NoRoute => "\nDestination host unreachable: no IPv6 address or no router for that network".to_string(),
+                        Answer::Timeout => "\nRequest timed out".to_string(),
+                    };
+                }
+                let good = probes.iter().filter(|p| p.answer == Answer::Reply).count();
+                ok(t + &format!("\nSent {count}, received {good}, lost {} ({}%)", count as usize - good, (count as usize - good) * 100 / count as usize))
             }
             ["ip", addr, rest @ ..] => {
                 // Also accepted: ip 10.0.0.2 255.255.255.0 10.0.0.1

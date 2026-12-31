@@ -84,7 +84,7 @@ const FILE: &str = "lab.netzy.json";
 /// name, arguments, explanation
 const COMMANDS: &[(&str, &str, &str)] = &[
     ("new", "[TEMPLATE]", "start a lab in this folder, empty or from a template"),
-    ("plan", "[DEPT=PEOPLE...] [--branch NAME=PEOPLE] [--guests] [--two-lines] [--sturdy] [--vendor V]", "a whole network from a few answers, with the reasons; V can be mixed"),
+    ("plan", "[DEPT=PEOPLE...] [--branch NAME=PEOPLE] [--guests] [--two-lines] [--sturdy] [--six] [--vendor V]", "a whole network from a few answers, with the reasons; V can be mixed"),
     ("check", "", "look for mistakes in this lab, and test whether everybody reaches whom they should"),
     ("whatif", "[DEVICE | DEVICE DEVICE]", "what stops working when this device fails or this cable breaks; without a name: every one of them"),
     ("templates", "", "ready-made labs"),
@@ -106,9 +106,10 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("console", "DEVICE", "sit down at a device: Tab, ? and history work"),
     ("run", "DEVICE[,DEVICE...]|all COMMAND...", "run commands on a device or on many; short: nz R1 \"show ip route\""),
     ("set", "DEVICE LINE...", "configure a device, in its own words or in Cisco's: all of the lines or none"),
-    ("ping", "FROM TO [--count N] [--size N]", "TO is an address or a device"),
-    ("traceroute", "FROM TO [--udp]", "the routers on the way; a computer asks with ICMP, with --udp like a router"),
-    ("trace", "FROM TO [--cold] [--all] [--packets | --packet N]", "follow one packet through every device; --cold: before anybody has learned an address"),
+    ("six", "[--check]", "IPv6 beside the IPv4 of this lab: addresses, routes and OSPFv3 for every device; --check only shows the commands"),
+    ("ping", "FROM TO [--count N] [--size N] [--six]", "TO is an address or a device; --six takes its IPv6 address"),
+    ("traceroute", "FROM TO [--udp] [--six]", "the routers on the way; a computer asks with ICMP, with --udp like a router"),
+    ("trace", "FROM TO [--six] [--cold] [--all] [--packets | --packet N]", "follow one packet through every device; --cold: before anybody has learned an address"),
     ("live", "[--speed crawl|slow|normal|fast] [--step] [--count N]", "the network at work: one conversation after another, with what happens and why; --step waits for Enter"),
     ("protocols", "", "everything that can be watched, with layer, port and standard"),
     ("talk", "PROTOCOL [DEVICE [TO]] [--all] [--packets | --packet N]", "a whole conversation, message by message: ospf, stp, dhcp, or dns, http, ssh ... from one device to another; --packet N opens one packet byte by byte"),
@@ -168,6 +169,7 @@ struct Args {
     speed: Option<String>,
     step: bool,
     udp: bool,
+    six: bool,
     packets: bool,
     packet: Option<u64>,
     old: bool,
@@ -177,7 +179,7 @@ struct Args {
 }
 
 fn parse(list: &[String]) -> Result<Args, String> {
-    let mut a = Args { words: vec![], json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None, baud: 9600, save: false, yes: false, set: vec![], branch: vec![], guests: false, two_lines: false, sturdy: false, at: None, area: None, color: None, id: None, speed: None, step: false, udp: false, packets: false, packet: None, old: false, draw: false, community: None, snmp: 161 };
+    let mut a = Args { words: vec![], json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None, baud: 9600, save: false, yes: false, set: vec![], branch: vec![], guests: false, two_lines: false, sturdy: false, at: None, area: None, color: None, id: None, speed: None, step: false, udp: false, six: false, packets: false, packet: None, old: false, draw: false, community: None, snmp: 161 };
     let mut i = 0;
     let mut plain = false;
     while i < list.len() {
@@ -217,6 +219,7 @@ fn parse(list: &[String]) -> Result<Args, String> {
             "--sturdy" => a.sturdy = true,
             "--step" => a.step = true,
             "--udp" => a.udp = true,
+            "--six" | "-6" => a.six = true,
             "--packets" => a.packets = true,
             "--packet" => a.packet = Some(num(k, value()?)?),
             "--old" => a.old = true,
@@ -735,7 +738,7 @@ impl App<'_> {
                         .collect()
                 };
                 let answers = json!({"groups": list(w.to_vec())?, "branches": list(a.branch.iter().map(String::as_str).collect())?, "guests": a.guests,
-                    "lines": if a.two_lines { 2 } else { 1 }, "sturdy": a.sturdy, "vendor": a.vendor.as_deref().unwrap_or("cisco")});
+                    "lines": if a.two_lines { 2 } else { 1 }, "sturdy": a.sturdy, "six": a.six, "vendor": a.vendor.as_deref().unwrap_or("cisco")});
                 let mut e = Engine::default();
                 let mut r = e.call(&json!({"op": "plan", "answers": answers}));
                 if r["ok"] != true {
@@ -906,6 +909,31 @@ impl App<'_> {
                 return Ok(code);
             }
             ("set", [d, lines @ ..]) if !lines.is_empty() => return self.set(d, lines, a.json),
+            ("six", []) => {
+                result = self.call(json!({"op": "six", "try": a.check}))?;
+                if !a.json {
+                    let l = result["devices"].as_array().cloned().unwrap_or_default();
+                    for x in &l {
+                        let t = self.paint("1", x["device"].as_str().unwrap_or(""));
+                        self.say(&t);
+                        for c in x["commands"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                            self.say(&format!("  {c}"));
+                        }
+                    }
+                    if l.is_empty() {
+                        self.say("every network here has IPv6 already");
+                    }
+                    for n in result["notes"].as_array().cloned().unwrap_or_default() {
+                        let t = match n["key"].as_str().unwrap_or("") {
+                            "closed" => format!("{} stays without IPv6: rules and NAT look at IPv4 only, IPv6 would pass them by", n["device"].as_str().unwrap_or("")),
+                            "bgp" => "BGP is not carried over: its routes were written by hand".to_string(),
+                            _ => format!("{} has no OSPFv3 here: the routes were written by hand", n["device"].as_str().unwrap_or("")),
+                        };
+                        let t = self.paint("33", &t);
+                        self.say(&t);
+                    }
+                }
+            }
             ("move", [d, x, y]) => {
                 let n = |t: &str| t.parse::<f64>().map_err(|_| format!("{t} is not a number"));
                 self.call(json!({"op": "move", "device": d, "x": n(x)?, "y": n(y)?}))?;
@@ -1026,7 +1054,7 @@ impl App<'_> {
             }
             ("live", []) => return self.live(a),
             ("ping", [x, y]) => {
-                let mut q = json!({"op": "ping", "from": x, "to": y, "count": a.count.unwrap_or(5)});
+                let mut q = json!({"op": "ping", "from": x, "to": y, "count": a.count.unwrap_or(5), "six": a.six});
                 if let Some(s) = a.size {
                     q["size"] = json!(s);
                 }
@@ -1040,7 +1068,7 @@ impl App<'_> {
                 return Ok((good == 0) as i32);
             }
             ("traceroute", [x, y]) => {
-                result = self.call(json!({"op": "traceroute", "from": x, "to": y, "udp": a.udp}))?;
+                result = self.call(json!({"op": "traceroute", "from": x, "to": y, "udp": a.udp, "six": a.six}))?;
                 let end = result["reached"] == true;
                 if a.json {
                     self.json(&result);
@@ -1053,12 +1081,12 @@ impl App<'_> {
                 if !a.cold {
                     // Every router on the way loses a packet while it asks for a MAC address.
                     for _ in 0..30 {
-                        if self.call(json!({"op": "ping", "from": x, "to": y, "count": 1}))?["probes"][0]["result"] != "timeout" {
+                        if self.call(json!({"op": "ping", "from": x, "to": y, "count": 1, "six": a.six}))?["probes"][0]["result"] != "timeout" {
                             break;
                         }
                     }
                 }
-                result = self.call(json!({"op": "ping", "from": x, "to": y, "count": 1, "trace": true}))?;
+                result = self.call(json!({"op": "ping", "from": x, "to": y, "count": 1, "trace": true, "six": a.six}))?;
                 if (a.packets || a.packet.is_some()) && !a.json {
                     return self.packets(&result, a.packet);
                 }
@@ -1283,7 +1311,7 @@ impl App<'_> {
         self.say(&format!("{head} {}: build a network, type device commands, follow every packet\n", env!("CARGO_PKG_VERSION")));
         for (n, args, about) in COMMANDS {
             let left = format!("nz {n} {args}");
-            let left = format!("  {:<42}", left.trim_end());
+            let left = format!("  {:<41} ", left.trim_end());
             self.say(&format!("{}{about}", self.paint("36", &left)));
         }
         self.say(&format!("\nThe lab is the file {FILE} in this folder; -f NAME uses another one.\n--json prints results for programs. netzy and nz are the same command."));
@@ -1839,7 +1867,7 @@ impl Assist for Device_<'_> {
 struct Shell_(Vec<String>);
 impl Assist for Shell_ {
     fn help(&mut self, _: &str) -> Option<String> {
-        Some(COMMANDS.iter().filter(|c| !matches!(c.0, "shell" | "rpc")).map(|c| format!("  {:<42}{}", format!("{} {}", c.0, c.1), c.2)).collect::<Vec<_>>().join("\n"))
+        Some(COMMANDS.iter().filter(|c| !matches!(c.0, "shell" | "rpc")).map(|c| format!("  {:<41} {}", format!("{} {}", c.0, c.1), c.2)).collect::<Vec<_>>().join("\n"))
     }
     fn complete(&mut self, line: &str) -> Option<String> {
         let last = line.rsplit(' ').next()?;
@@ -2002,6 +2030,7 @@ fn said(key: &str, args: &Value) -> String {
         "line" => "One line to the internet. If it breaks, there is no internet until it is repaired; a second line would help.",
         "lines" => "Two lines to the internet, best from two providers. When the first one fails, the second takes over.",
         "lines_edges" => "Two lines to the internet at two routers. One line or one router may fail.",
+        "six" => "Every device inside the company has an IPv6 address as well, and the routers find the way with OSPFv3. Towards the internet and for guests it stays off, because the rules there look at IPv4 only.",
         "mixed" => "Several vendors work together here, because all of them speak the same standards.",
         "world" => "The provider and the internet are played by a few devices, so that everything can be tested.",
         "dhcp" => "Computers get their address by themselves (DHCP), here {first} to {last}. Nobody types addresses; the first nine stay free for printers and servers.",
@@ -2022,6 +2051,12 @@ fn said(key: &str, args: &Value) -> String {
         "trunk_misses" => "the trunk {port} to {other} does not carry VLAN {vlans} at both ends",
         "not_routing" => "has several gateways and does not route (ip routing is missing)",
         "ospf_problem" | "gate_problem" | "bundle_problem" => "{port}: {why}",
+        "ospf6_problem" => "IPv6, {port}: {why}",
+        "ospf6_id" => "OSPFv3 has no router id and does nothing: it needs one, or an IPv4 address",
+        "six_off" => "it has IPv6 addresses, but does not pass IPv6 on: computers behind it get no IPv6 address",
+        "six_silent" => "{port} does not say its IPv6 network: computers there get no address",
+        "six_length" => "{port}: computers make themselves an address only in a network with /64, not /{length}",
+        "six_open" => "{port} has rules for IPv4 only: IPv6 packets pass them by",
         "gateway_alone" => "its gateway {gateway} is one router alone; {shared} is the address both share",
         "bgp_problem" => "BGP {peer}: {why}",
         "empty_rules" => "{port} uses the access list {list}, which is empty: everything passes",

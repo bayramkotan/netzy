@@ -32,6 +32,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
     }
     t.extend(crate::services::pools_config(d));
     t.extend(crate::proto_cli::ios_stp_config(d, compact));
+    t.extend(crate::six::config(d));
     let blank = {
         let mut x = d.clone();
         x.factory();
@@ -79,6 +80,10 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
         t.push(l);
     }
     if d.gateway.is_some() || !d.routes.is_empty() {
+        t.push("!".into());
+    }
+    t.extend(crate::six::routes_config(d));
+    if !d.routes6.is_empty() {
         t.push("!".into());
     }
     t.extend(crate::acl::ios_config(d));
@@ -147,6 +152,7 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
             p(format!("ip address {at}{}", if k > 0 { " secondary" } else { "" }));
         }
     }
+    crate::six::iface_config(d, i).into_iter().for_each(&mut p);
     crate::gate::config(d, i).into_iter().for_each(&mut p);
     crate::acl::ios_iface(d, i).into_iter().for_each(&mut p);
     crate::services::iface_config(d, i).into_iter().for_each(&mut p);
@@ -561,6 +567,12 @@ impl Lab {
 
 /// Words explained by `?`. The longest matching end of the command line wins.
 static HELP: &[(&str, &str)] = &[
+    ("ipv6", "Internet Protocol version 6"), ("X:X::X", "IPv6 address"), ("X:X::X/N", "IPv6 network with its length, 2001:db8:1::/64"), ("neighbors", "Which IPv6 address has which MAC address"), 
+    ("eui-64", "The second half comes from the MAC address"), ("link-local", "Only for this cable"), ("nd", "Finding neighbours"), ("ra", "Telling computers the network"),
+    ("ospfv3", "OSPF for IPv6"), ("ipv6 address X:X::X/N", "Address with the length of its network, 2001:db8:1::1/64"),
+    ("unicast", "Ordinary traffic"), ("address-family", "Settings for one kind of address"), ("exit-address-family", "Back to BGP"), ("router vrrp", "Several routers share one gateway address"), ("router vrrp enable", "Allow it on this device"), ("address A.B.C.D primary", "The one address of the group"),
+    ("unicast-routing", "Pass IPv6 packets on and tell computers their network"), ("ipv6 route", "Static route"), ("show ipv6 route", "Routes of IPv6"), ("autoconfig", "Take what a router tells"), ("suppress", "Keep it to yourself"), ("suppress-ra", "Keep it to yourself"), ("suppress all", "Not even when asked"), ("disabled", "Keep it to yourself"),
+    ("repeat", "How many times"), ("ipv6 router", "Enable a routing process"), ("ipv6 enable", "Speak IPv6 without an address of your own"), ("ipv6 ospf", "OSPFv3: OSPF for IPv6"), ("show ipv6 interface", "IPv6 on the interfaces"),
     ("bgp", "Border Gateway Protocol: networks of different owners tell each other what they reach"), ("router bgp <1-4294967295>", "The number of your own AS"), ("<1-4294967295>", "A number"), ("log-neighbor-changes", "Say when a neighbour comes or goes"),
     ("neighbor", "A router this one talks BGP with"), ("remote-as", "The number of the AS it belongs to"), ("activate", "Tell it routes"), ("ebgp-multihop", "It may be several routers away"), ("update-source", "Speak from the address of this interface"),
     ("next-hop-self", "Tell it to send everything to this router"), ("weight", "Ways over this neighbour are preferred, the highest wins"), ("<0-65535>", "A number"), ("default-originate", "Give it a default route"), ("neighbor A.B.C.D shutdown", "Do not talk to it for now"),

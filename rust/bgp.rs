@@ -137,6 +137,7 @@ impl Lab {
                     let distance = match (own.family(), own, p.external) {
                         (Vendor::Huawei, ..) => 255,
                         (_, Vendor::Arista, _) => 200,
+                        (_, Vendor::Juniper | Vendor::Nokia, _) => 170,
                         (_, _, true) => 20,
                         _ => 200,
                     };
@@ -375,7 +376,7 @@ impl Lab {
     }
 
     /// Why sessions do not come up, below what a device says.
-    fn bgp_hints(&self, st: &State, d: usize) -> Vec<String> {
+    pub(crate) fn bgp_hints(&self, st: &State, d: usize) -> Vec<String> {
         st.talks.get(&d).into_iter().flatten().filter_map(|t| Some(format!("% netzy: {}: {}", t.peer, t.why.as_ref()?))).collect()
     }
 
@@ -523,6 +524,38 @@ pub fn config(d: &Device) -> Vec<String> {
             t.insert(0, format!("bgp {}", b.asn));
             t.push("#".into());
         }
+        Vendor::Aruba => {
+            t.push(format!("router bgp {}", b.asn));
+            t.extend(b.id.map(|i| format!("    bgp router-id {i}")));
+            let mut inner = vec![];
+            for (ip, x) in &b.peers {
+                t.push(format!("    neighbor {ip} remote-as {}", x.asn));
+                let mut p = |l: String| t.push(format!("    neighbor {ip} {l}"));
+                if !x.desc.is_empty() {
+                    p(format!("description {}", x.desc));
+                }
+                if x.off {
+                    p("shutdown".into());
+                }
+                x.hops.into_iter().for_each(|h| p(format!("ebgp-multihop {h}")));
+                x.source.iter().for_each(|s| p(format!("update-source {s}")));
+                inner.push(format!("neighbor {ip} activate"));
+                for (on, w) in [(x.next_self, "next-hop-self".to_string()), (x.weight.is_some(), format!("weight {}", x.weight.unwrap_or(0))), (x.default, "default-originate".into())] {
+                    if on {
+                        inner.push(format!("neighbor {ip} {w}"));
+                    }
+                }
+            }
+            inner.extend(b.nets.iter().map(|n| format!("network {n}")));
+            for (on, w) in [(b.connected, "connected"), (b.statics, "static"), (b.ospf, "ospf")] {
+                if on {
+                    inner.push(format!("redistribute {w}"));
+                }
+            }
+            t.push("    address-family ipv4 unicast".into());
+            t.extend(inner.into_iter().map(|l| format!("        {l}")));
+            t.push("    exit-address-family".into());
+        }
         _ => {}
     }
     t
@@ -531,11 +564,16 @@ pub fn config(d: &Device) -> Vec<String> {
 /// `names`: old and new names of the interfaces.
 pub fn convert(n: &mut Device, names: &[(String, String)], notes: &mut Vec<String>) {
     let to = n.vendor;
-    if n.bgp.is_some() && !crate::gate::speaks(to) {
-        notes.push(format!("BGP was left out: netzy does not write it for {} yet", to.language()));
-        n.bgp = None;
-    }
     let Some(b) = &mut n.bgp else { return };
+    if to.written() {
+        if b.peers.values().any(|p| p.weight.is_some()) {
+            notes.push(format!("BGP: the weight of a neighbour was left out: {} has none", to.language()));
+            b.peers.values_mut().for_each(|p| p.weight = None);
+        }
+        if to != Vendor::Mikrotik && b.peers.values().any(|p| p.default) && !n.routes.iter().any(|r| r.net.len == 0) {
+            notes.push(format!("BGP: {} announces the default route only while the device has one itself", to.language()));
+        }
+    }
     for s in b.peers.values_mut().filter_map(|p| p.source.as_mut()) {
         if let Some(x) = names.iter().find(|x| x.0 == *s) {
             *s = x.1.clone();

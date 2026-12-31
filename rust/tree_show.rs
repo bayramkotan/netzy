@@ -151,7 +151,7 @@ impl Lab {
                 t.extend(dev.arp.iter().map(|(ip, l)| format!("{:<18}{:<16}{:<25}none", l.mac.to_string(), ip.to_string(), self.unit(d, l.iface))));
                 t.push(format!("Total entries: {}", dev.arp.len()));
             }
-            "sh-route" | "sh-route-to" | "sh-route-static" | "sh-route-direct" | "sh-route-ospf" => {
+            "sh-route" | "sh-route-to" | "sh-route-static" | "sh-route-direct" | "sh-route-ospf" | "sh-route-bgp" => {
                 let all = self.table(d);
                 let to = a.first().and_then(|x| x.split('/').next()?.parse::<Ip>().ok());
                 let best = to.and_then(|x| all.iter().filter(|r| r.net.contains(x)).map(|r| r.net.len).max());
@@ -162,6 +162,7 @@ impl Lab {
                         "sh-route-static" => r.code == 'S',
                         "sh-route-direct" => r.code == 'C',
                         "sh-route-ospf" => r.code == 'O',
+                        "sh-route-bgp" => r.code == 'B',
                         _ => true,
                     })
                     .collect();
@@ -174,6 +175,7 @@ impl Lab {
                     let (proto, pref) = match r.code {
                         'S' => ("Static", r.distance),
                         'O' => ("OSPF", r.distance),
+                        'B' => ("BGP", r.distance),
                         'L' => ("Local", 0),
                         _ => ("Direct", 0),
                     };
@@ -394,6 +396,7 @@ impl Lab {
                         let kind = match r.code {
                             'S' => "static",
                             'O' => "ospfv2",
+                            'B' => "bgp",
                             'L' => "host",
                             _ => "local",
                         };

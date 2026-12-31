@@ -14,7 +14,8 @@ pub struct Queue {
     frames: BTreeMap<(u64, u64), (usize, usize, Frame)>,
     order: u64,
     probe: Option<Outstanding>,
-    probe_id: u16,
+    pub(crate) probe_id: u16,
+    pub(crate) asked6: Option<crate::six::Asked6>,
     /// Who got the last message of a program, and from which address.
     pub(crate) heard: Option<(usize, Ip, Ip, u16)>,
     /// The port outside, when a program is asked at another one than its own.
@@ -180,6 +181,10 @@ impl Lab {
                 self.log(d, Some(i), "drop", format!("nobody answered the ARP request for {ip}"), None);
                 self.answer_locally(d, i, &p);
             }
+        }
+        // What a router tells the sender about it is under way now.
+        if self.give_up6() {
+            self.settle();
         }
     }
 
@@ -380,7 +385,11 @@ impl Lab {
     fn l3_in(&mut self, d: usize, i: usize, frame: Frame) {
         match frame.payload {
             // Routers listen; computers do not mind.
-            Payload::Say(_) => {}
+            Payload::Say(s) => {
+                if s.proto == "ipv6" {
+                    self.six_in(d, i, frame.src, &s.body);
+                }
+            }
             Payload::Arp(a) => self.arp_in(d, i, a),
             Payload::Ip(mut p) => {
                 if !self.passes(d, i, true, &p) {

@@ -18,6 +18,8 @@ pub struct Answers {
     pub lines: u32,
     /// One broken cable or device in the middle must not stop the work.
     pub sturdy: bool,
+    /// IPv6 beside IPv4.
+    pub six: bool,
     pub vendors: [Vendor; 4],
 }
 
@@ -70,6 +72,7 @@ impl Answers {
             guests: v["guests"].as_bool().unwrap_or(false),
             lines: v["lines"].as_u64().unwrap_or(1).clamp(1, 2) as u32,
             sturdy: v["sturdy"].as_bool().unwrap_or(false),
+            six: v["six"].as_bool().unwrap_or(false),
             vendors,
         })
     }
@@ -83,7 +86,7 @@ impl Answers {
         } else {
             json!(PARTS.iter().zip(&self.vendors).map(|(p, v)| (p.to_string(), json!(v.name()))).collect::<serde_json::Map<_, _>>())
         };
-        json!({"name": self.name, "groups": list(&self.groups), "branches": list(&self.branches), "guests": self.guests, "lines": self.lines, "sturdy": self.sturdy, "vendor": vendor})
+        json!({"name": self.name, "groups": list(&self.groups), "branches": list(&self.branches), "guests": self.guests, "lines": self.lines, "sturdy": self.sturdy, "six": self.six, "vendor": vendor})
     }
 }
 
@@ -695,6 +698,10 @@ pub fn plan(q: &Answers, words: &Value) -> Result<Plan, String> {
             lab.change_vendor(d, *v);
         }
     }
+    if q.six {
+        lab.both_run(false)?;
+        steps.push(json!({"key": "six", "args": {}, "devices": lab.devices.iter().filter(|d| d.kind != Kind::Host && d.ifaces.iter().any(|f| !f.six.nets.is_empty())).map(|d| d.name.clone()).collect::<Vec<_>>(), "app": "ipv6"}));
+    }
     for d in &mut lab.devices {
         if d.kind != Kind::Host {
             d.startup = Some(crate::dialect::config(d, true));
@@ -869,6 +876,9 @@ impl Lab {
                     continue;
                 }
                 let Some(ip) = dev.ifaces[0].ips.first() else {
+                    if !self.addrs6(d, 0).is_empty() {
+                        continue; // IPv6 alone is enough
+                    }
                     say("bad", "host_address", name, json!({}), none.clone());
                     continue;
                 };
@@ -930,6 +940,32 @@ impl Lab {
             for ((_, i, _), s) in self.gates().iter().filter(|x| x.0 .0 == d) {
                 if let Some(w) = &s.problem {
                     say("warn", "gate_problem", name, json!({"port": dev.ifaces[*i].name, "why": w}), none.clone());
+                }
+            }
+            if dev.kind != Kind::Switch {
+                let st = self.six();
+                for (i, why) in st.problems.get(&d).into_iter().flatten() {
+                    say("warn", "ospf6_problem", name, json!({"port": dev.ifaces[*i].name, "why": why}), none.clone());
+                }
+                if dev.ospf6.is_some() && dev.routes6() && !st.ids.contains_key(&d) {
+                    say("bad", "ospf6_id", name, json!({}), none.clone());
+                }
+                let with: Vec<usize> = (0..dev.ifaces.len()).filter(|&i| !dev.ifaces[i].six.nets.is_empty()).collect();
+                if !with.is_empty() && !dev.six_routing {
+                    say("bad", "six_off", name, json!({}), json!({"device": name, "text": "ipv6 unicast-routing"}));
+                }
+                for i in with.into_iter().filter(|&i| dev.six_routing && self.up(d, i)) {
+                    let f = &dev.ifaces[i];
+                    // A computer here that would like an address and hears nothing.
+                    let waits = self.segment(d, i).into_iter().any(|(e, j)| self.devices[e].kind == Kind::Host && self.devices[e].ifaces[j].six.auto && !st.autos.contains_key(&(e, j)));
+                    if waits && !dev.tells6(i) {
+                        say("warn", "six_silent", name, json!({"port": f.name}), json!({"device": name, "text": format!("interface {}\nno ipv6 nd ra suppress", f.name)}));
+                    } else if waits {
+                        say("warn", "six_length", name, json!({"port": f.name, "length": f.six.nets[0].len}), none.clone());
+                    }
+                    if f.acl_in.is_some() || f.acl_out.is_some() {
+                        say("warn", "six_open", name, json!({"port": f.name}), none.clone());
+                    }
                 }
             }
             for (i, why) in self.ospf().problems.get(&d).into_iter().flatten() {

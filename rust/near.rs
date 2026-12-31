@@ -3,29 +3,10 @@
 use crate::chat::{checksum, Said};
 use crate::model::*;
 use crate::net::*;
-use std::net::Ipv6Addr;
-
-type Ip6 = Ipv6Addr;
-
-fn local6(m: Mac) -> Ip6 {
-    let b = m.0.to_be_bytes();
-    Ip6::from([0xfe, 0x80, 0, 0, 0, 0, 0, 0, b[2] ^ 2, b[3], b[4], 0xff, 0xfe, b[5], b[6], b[7]])
-}
+use crate::six::{asked6, group6 as mac6, local6, made6, Ip6, Net6};
 
 fn global6(site: u16, m: Mac) -> Ip6 {
-    let l = local6(m).segments();
-    Ip6::new(0x2001, 0xdb8, 0, site, l[4], l[5], l[6], l[7])
-}
-
-/// The group everybody listens to who has an address with these last three bytes.
-fn asked6(a: Ip6) -> Ip6 {
-    let s = a.segments();
-    Ip6::new(0xff02, 0, 0, 0, 0, 1, 0xff00 | s[6] & 0xff, s[7])
-}
-
-fn mac6(a: Ip6) -> Mac {
-    let s = a.segments();
-    Mac(0x3333_0000_0000 | (s[6] as u64) << 16 | s[7] as u64)
+    made6(Net6::new(Ip6::new(0x2001, 0xdb8, 0, site, 0, 0, 0, 0), 64), m)
 }
 
 fn icmp6(src: Ip6, dst: Ip6, kind: u8, rest: &[u8]) -> Vec<u8> {
@@ -64,6 +45,14 @@ impl Lab {
     }
 
     pub fn talk_ipv6(&mut self, only: Option<usize>) {
+        // Somebody who has really heard of a network comes first.
+        let real = self.six().autos.iter().filter(|x| only.is_none_or(|o| o == x.0 .0)).find_map(|((d, i), l)| {
+            let (own, way, r) = *l.first()?;
+            (*i == 0).then_some((*d, own, way, r))
+        });
+        if let Some((d, own, way, r)) = real {
+            return self.talk_real6(d, own, way, r);
+        }
         let Some((d, r, i)) = self.at_home(only) else { return };
         self.hold();
         let (m, g) = (self.devices[d].ifaces[0].mac, self.devices[r].ifaces[i].mac);
@@ -92,6 +81,36 @@ impl Lab {
         let ping = [&[0, 1, 0, 1][..], b"abcdefghijklmnopqrstuvwabcdefghi"].concat();
         self.tell(d, 0, g, "ipv6", "echo request over IPv6".into(), icmp6(own, gate, 128, &ping));
         self.tell(r, i, m, "ipv6", "echo reply over IPv6".into(), icmp6(gate, own, 129, &ping));
+        self.release();
+    }
+
+    /// The same with the addresses that are configured; the last part is a real ping.
+    fn talk_real6(&mut self, d: usize, own: Net6, way: Ip6, r: usize) {
+        let Some(i) = self.owns6(r, way, None) else { return };
+        self.hold();
+        let (m, g) = (self.devices[d].ifaces[0].mac, self.devices[r].ifaces[i].mac);
+        let me = self.devices[d].local(0);
+        let all = Ip6::new(0xff02, 0, 0, 0, 0, 0, 0, 1);
+        let routers = Ip6::new(0xff02, 0, 0, 0, 0, 0, 0, 2);
+        self.part(d, "Making its own address and checking that nobody has it");
+        let alone = [&[0; 4][..], &me.octets()].concat();
+        self.tell(d, 0, mac6(asked6(me)), "ipv6", format!("neighbor solicitation: does anybody have {me}?"), icmp6(Ip6::UNSPECIFIED, asked6(me), 135, &alone));
+        self.advance(1_000_000);
+        self.part(d, "Asking for the router");
+        self.tell(d, 0, mac6(routers), "ipv6", "router solicitation: is there a router?".into(), icmp6(me, routers, 133, &[&[0, 0, 0, 0, 1, 1][..], &six(m)].concat()));
+        let nets: Vec<Net6> = self.devices[r].ifaces[i].six.nets.iter().map(|n| n.network()).collect();
+        let mut ra = [&[64, 0, 7, 8, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1][..], &six(g)].concat();
+        for n in &nets {
+            ra.extend([&[3, 4, n.len, 0xc0, 0, 0x27, 0x8d, 0, 0, 9, 0x3a, 0x80, 0, 0, 0, 0][..], &n.ip.octets()].concat());
+        }
+        self.tell(r, i, mac6(all), "ipv6", format!("router advertisement: this is network {}", own.network()), icmp6(way, all, 134, &ra));
+        self.log(d, None, "address", format!("makes itself {}", own.ip), None);
+        self.part(d, "Finding the neighbour and saying hello");
+        self.devices.iter_mut().for_each(|x| x.near6.clear());
+        let far = (0..self.devices.len()).filter(|&e| e != d && self.devices[e].kind == Kind::Host).filter_map(|e| self.first6(e)).find(|ip| !own.contains(*ip)).or_else(|| self.first6(r));
+        if let Some(to) = far {
+            self.ping6(d, to, None, 1, None, 80);
+        }
         self.release();
     }
 
@@ -278,8 +297,11 @@ let planned: Vec<(String, String)> = if self.plan.is_null() { vec![] } else { se
         }
         let mut out = vec![];
         let mut uses = use_of.iter().cycle().take(use_of.len().max(if use_of.is_empty() { 0 } else { goals.len() }));
-        for (a, b) in goals {
-            out.push(("icmp".into(), a, b));
+        let six = |n: &str| self.find(n).is_ok_and(|d| self.first6(d).is_some());
+        for (n, (a, b)) in goals.into_iter().enumerate() {
+            // Where both speak IPv6, every second question goes that way.
+            let new = n % 2 == 1 && six(&a) && six(&b);
+            out.push((if new { "ipv6" } else { "icmp" }.into(), a, b));
             out.extend(uses.next().cloned());
         }
         out.extend(uses.cloned());
@@ -321,6 +343,12 @@ let planned: Vec<(String, String)> = if self.plan.is_null() { vec![] } else { se
                 _ => {}
             }
         }
+        if proto == "ipv6" {
+            let hosts: Vec<usize> = (0..self.devices.len()).filter(|&d| self.devices[d].on && self.devices[d].kind == Kind::Host && self.first6(d).is_some()).collect();
+            let a = *hosts.first()?;
+            let far = hosts[1..].iter().copied().filter(|&b| self.first6(b).is_some_and(|ip| self.source6(a, ip).is_some())).last()?;
+            return Some((name(a), name(far)));
+        }
         let ways = |a: &str, b: &str| {
             let (Ok(a), Some(ip)) = (self.find(a), self.named(b)) else { return false };
             let Some(src) = self.source_for(a, ip) else { return false };
@@ -351,7 +379,8 @@ pub fn sample(proto: &str) -> &'static str {
         "ospf" => "ospf",
         "vrrp" => "two-gateways",
         "bgp" => "bgp",
-        "dhcp" | "wifi" | "ipv6" | "radius" | "sip" | "imap" | "smtp" | "ftp" | "http" | "https" | "dns" => "company",
+        "ipv6" => "ipv6",
+        "dhcp" | "wifi" | "radius" | "sip" | "imap" | "smtp" | "ftp" | "http" | "https" | "dns" => "company",
         _ => "two-routers",
     }
 }

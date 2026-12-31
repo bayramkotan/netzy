@@ -97,6 +97,7 @@ pub struct Memo {
     pub(crate) lags: Option<Arc<crate::lag::Members>>,
     pub(crate) gates: Option<Arc<crate::gate::Stands>>,
     pub(crate) bgp: Option<Arc<crate::bgp::State>>,
+    pub(crate) six: Option<Arc<crate::six::State6>>,
 }
 
 pub fn stp_cost(d: &Device, i: usize) -> u32 {

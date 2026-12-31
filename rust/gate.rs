@@ -143,6 +143,19 @@ impl Lab {
     }
 
     pub(crate) fn gate_run(&mut self, d: usize, s: &mut Session, id: &str, a: &[String]) -> Reply {
+        // Aruba opens a section for each group.
+        if id == "vr-enter" {
+            if let At::If(l) = &s.at {
+                s.at = At::Gate(l.clone(), a[0].parse().unwrap_or(1));
+            }
+            return ok();
+        }
+        if let (At::Gate(l, n), Some(what)) = (&s.at, id.strip_prefix("vrg-")) {
+            let (l, n) = (l.clone(), *n);
+            let args: Vec<String> = [n.to_string()].into_iter().chain(a.iter().cloned()).collect();
+            let mut inner = Session { at: At::If(l), ..Default::default() };
+            return self.gate_run(d, &mut inner, &format!("vr-{what}"), &args);
+        }
         let At::If(names) = &s.at else { return ok() };
         let vrp = self.devices[d].vendor.family() == Vendor::Huawei;
         let no = |t: &str| Reply { out: if vrp { format!("Error: {t}") } else { format!("% {t}") }, error: Some("rejected"), closed: false };
@@ -288,6 +301,15 @@ pub fn config(d: &Device, i: usize) -> Vec<String> {
                     t.push(if d.vendor == Vendor::Comware { format!("undo vrrp vrid {n} preempt-mode") } else { format!("vrrp vrid {n} preempt-mode disable") });
                 }
             }
+            (Vendor::Aruba, _) => {
+                t.push(format!("vrrp {n} address-family ipv4"));
+                t.extend(ip.map(|x| format!("    address {x} primary")));
+                t.extend(g.prio.map(|p| format!("    priority {p}")));
+                if !g.preempts() {
+                    t.push("    no preempt".into());
+                }
+                t.extend(["    no shutdown".to_string(), "    exit".into()]);
+            }
             _ => {}
         }
     }
@@ -305,19 +327,11 @@ pub fn convert(n: &mut Device, notes: &mut Vec<String>) {
     if n.ifaces.iter().all(|f| f.gates.is_empty()) {
         return;
     }
-    if !speaks(n.vendor) {
-        notes.push(format!("the shared gateway (VRRP, HSRP) was left out: netzy does not write it for {} yet", n.vendor.language()));
-        n.ifaces.iter_mut().for_each(|f| f.gates.clear());
-    } else if n.vendor != Vendor::Cisco && n.ifaces.iter().any(|f| f.gates.values().any(|g| g.hsrp)) {
+    if n.vendor != Vendor::Cisco && n.ifaces.iter().any(|f| f.gates.values().any(|g| g.hsrp)) {
         notes.push("HSRP is Cisco's own; it became VRRP, on both routers it has to be the same".into());
         for f in &mut n.ifaces {
             // VRRP has no group 0.
             f.gates = std::mem::take(&mut f.gates).into_iter().map(|(k, g)| (k.max(1), Group { preempt: (!g.preempts()).then_some(false), hsrp: false, ..g })).collect();
         }
     }
-}
-
-/// Whose devices know the shared gateway and BGP here.
-pub fn speaks(v: Vendor) -> bool {
-    matches!(v, Vendor::Cisco | Vendor::Arista | Vendor::Huawei | Vendor::Comware)
 }

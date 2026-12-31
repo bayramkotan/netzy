@@ -50,7 +50,7 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
     }
     names.push((from.null().into(), to.null().into()));
     // VLAN 1 has an interface from the start everywhere, off at Cisco and on elsewhere. Without an address it says nothing.
-    if let Some(i) = n.svi(1).filter(|&i| n.ifaces[i].ips.is_empty()) {
+    if let Some(i) = n.svi(1).filter(|&i| !n.ifaces[i].numbered()) {
         n.ifaces[i].shutdown = to == Vendor::Cisco;
     }
     if n.kind.switches() && n.svi(1).is_none() && !to.written() {
@@ -123,6 +123,7 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
     crate::services::convert(&mut n, d, &mut notes);
     crate::door::convert(&mut n, d, &mut notes);
     crate::gate::convert(&mut n, &mut notes);
+    crate::six::convert(&mut n, from, &names, &mut notes);
     crate::bgp::convert(&mut n, &names, &mut notes);
     if to.written() && n.kind.switches() {
         // A port in a VLAN that does not exist is asleep at Cisco; here the text would not be taken.

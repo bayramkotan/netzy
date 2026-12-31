@@ -13,7 +13,7 @@ from typing import Any
 
 from ._engine import Engine as _Engine
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
 __all__ = ["Lab", "NetzyError", "__version__"]
 
 

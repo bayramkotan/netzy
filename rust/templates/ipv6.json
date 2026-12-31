@@ -1,0 +1,338 @@
+{
+ "netzy": 10,
+ "name": "ipv6",
+ "devices": [
+  {
+   "name": "R1",
+   "kind": "router",
+   "id": 1,
+   "ports": 4,
+   "x": 150.0,
+   "y": 100.0,
+   "config": [
+    "hostname R1",
+    "!",
+    "ipv6 unicast-routing",
+    "!",
+    "ipv6 router ospf 1",
+    " router-id 1.1.1.1",
+    "!",
+    "interface GigabitEthernet0/0",
+    " description Office1",
+    " ip address 192.168.1.1 255.255.255.0",
+    " ipv6 address 2001:db8:1::1/64",
+    " ipv6 ospf 1 area 0",
+    " no shutdown",
+    "!",
+    "interface GigabitEthernet0/1",
+    " description To-R2",
+    " ip address 10.0.12.1 255.255.255.252",
+    " ipv6 address 2001:db8:12::1/64",
+    " ipv6 ospf 1 area 0",
+    " no shutdown",
+    "!",
+    "interface GigabitEthernet0/2",
+    " description To-R3",
+    " ip address 10.0.13.1 255.255.255.252",
+    " ipv6 address 2001:db8:13::1/64",
+    " ipv6 ospf 1 area 0",
+    " no shutdown",
+    "!",
+    "interface GigabitEthernet0/3",
+    " no ip address",
+    " shutdown",
+    "!",
+    "router ospf 1",
+    " router-id 1.1.1.1",
+    " network 10.0.0.0 0.255.255.255 area 0",
+    " network 192.168.0.0 0.0.255.255 area 0",
+    "!"
+   ],
+   "startup": [
+    "hostname R1",
+    "!",
+    "ipv6 unicast-routing",
+    "!",
+    "ipv6 router ospf 1",
+    " router-id 1.1.1.1",
+    "!",
+    "interface GigabitEthernet0/0",
+    " description Office1",
+    " ip address 192.168.1.1 255.255.255.0",
+    " ipv6 address 2001:db8:1::1/64",
+    " ipv6 ospf 1 area 0",
+    " no shutdown",
+    "!",
+    "interface GigabitEthernet0/1",
+    " description To-R2",
+    " ip address 10.0.12.1 255.255.255.252",
+    " ipv6 address 2001:db8:12::1/64",
+    " ipv6 ospf 1 area 0",
+    " no shutdown",
+    "!",
+    "interface GigabitEthernet0/2",
+    " description To-R3",
+    " ip address 10.0.13.1 255.255.255.252",
+    " ipv6 address 2001:db8:13::1/64",
+    " ipv6 ospf 1 area 0",
+    " no shutdown",
+    "!",
+    "interface GigabitEthernet0/3",
+    " no ip address",
+    " shutdown",
+    "!",
+    "router ospf 1",
+    " router-id 1.1.1.1",
+    " network 10.0.0.0 0.255.255.255 area 0",
+    " network 192.168.0.0 0.0.255.255 area 0",
+    "!"
+   ]
+  },
+  {
+   "name": "R2",
+   "kind": "router",
+   "vendor": "huawei",
+   "id": 2,
+   "ports": 4,
+   "x": 490.0,
+   "y": 100.0,
+   "config": [
+    "#",
+    "sysname R2",
+    "#",
+    "ipv6",
+    "#",
+    "ospfv3 1",
+    " router-id 2.2.2.2",
+    "#",
+    "interface GigabitEthernet0/0/0",
+    " description To-R1",
+    " ip address 10.0.12.2 255.255.255.252",
+    " ipv6 enable",
+    " ipv6 address 2001:db8:12::2/64",
+    " undo ipv6 nd ra halt",
+    " ospfv3 1 area 0.0.0.0",
+    "#",
+    "interface GigabitEthernet0/0/1",
+    " description To-R3",
+    " ip address 10.0.23.2 255.255.255.252",
+    " ipv6 enable",
+    " ipv6 address 2001:db8:23::2/64",
+    " undo ipv6 nd ra halt",
+    " ospfv3 1 area 0.0.0.0",
+    "#",
+    "interface GigabitEthernet0/0/2",
+    " description Office2",
+    " ip address 192.168.2.1 255.255.255.0",
+    " ipv6 enable",
+    " ipv6 address 2001:db8:2::1/64",
+    " undo ipv6 nd ra halt",
+    " ospfv3 1 area 0.0.0.0",
+    "#",
+    "ospf 1 router-id 2.2.2.2",
+    " area 0.0.0.0",
+    "  network 10.0.0.0 0.255.255.255",
+    "  network 192.168.0.0 0.0.255.255",
+    "#",
+    "return"
+   ],
+   "startup": [
+    "#",
+    "sysname R2",
+    "#",
+    "ipv6",
+    "#",
+    "ospfv3 1",
+    " router-id 2.2.2.2",
+    "#",
+    "interface GigabitEthernet0/0/0",
+    " description To-R1",
+    " ip address 10.0.12.2 255.255.255.252",
+    " ipv6 enable",
+    " ipv6 address 2001:db8:12::2/64",
+    " undo ipv6 nd ra halt",
+    " ospfv3 1 area 0.0.0.0",
+    "#",
+    "interface GigabitEthernet0/0/1",
+    " description To-R3",
+    " ip address 10.0.23.2 255.255.255.252",
+    " ipv6 enable",
+    " ipv6 address 2001:db8:23::2/64",
+    " undo ipv6 nd ra halt",
+    " ospfv3 1 area 0.0.0.0",
+    "#",
+    "interface GigabitEthernet0/0/2",
+    " description Office2",
+    " ip address 192.168.2.1 255.255.255.0",
+    " ipv6 enable",
+    " ipv6 address 2001:db8:2::1/64",
+    " undo ipv6 nd ra halt",
+    " ospfv3 1 area 0.0.0.0",
+    "#",
+    "ospf 1 router-id 2.2.2.2",
+    " area 0.0.0.0",
+    "  network 10.0.0.0 0.255.255.255",
+    "  network 192.168.0.0 0.0.255.255",
+    "#",
+    "return"
+   ]
+  },
+  {
+   "name": "R3",
+   "kind": "router",
+   "vendor": "juniper",
+   "id": 3,
+   "ports": 4,
+   "x": 320.0,
+   "y": 20.0,
+   "config": [
+    "set system host-name R3",
+    "set interfaces ge-0/0/0 description To-R1",
+    "set interfaces ge-0/0/0 unit 0 family inet address 10.0.13.2/30",
+    "set interfaces ge-0/0/0 unit 0 family inet6 address 2001:db8:13::3/64",
+    "set interfaces ge-0/0/1 description To-R2",
+    "set interfaces ge-0/0/1 unit 0 family inet address 10.0.23.1/30",
+    "set interfaces ge-0/0/1 unit 0 family inet6 address 2001:db8:23::3/64",
+    "set protocols router-advertisement interface ge-0/0/0.0 prefix 2001:db8:13::/64",
+    "set protocols router-advertisement interface ge-0/0/1.0 prefix 2001:db8:23::/64",
+    "set protocols ospf3 area 0.0.0.0 interface ge-0/0/0.0",
+    "set protocols ospf3 area 0.0.0.0 interface ge-0/0/1.0",
+    "set protocols ospf area 0.0.0.0 interface ge-0/0/0.0",
+    "set protocols ospf area 0.0.0.0 interface ge-0/0/1.0",
+    "set routing-options router-id 3.3.3.3"
+   ],
+   "startup": [
+    "set system host-name R3",
+    "set interfaces ge-0/0/0 description To-R1",
+    "set interfaces ge-0/0/0 unit 0 family inet address 10.0.13.2/30",
+    "set interfaces ge-0/0/0 unit 0 family inet6 address 2001:db8:13::3/64",
+    "set interfaces ge-0/0/1 description To-R2",
+    "set interfaces ge-0/0/1 unit 0 family inet address 10.0.23.1/30",
+    "set interfaces ge-0/0/1 unit 0 family inet6 address 2001:db8:23::3/64",
+    "set protocols router-advertisement interface ge-0/0/0.0 prefix 2001:db8:13::/64",
+    "set protocols router-advertisement interface ge-0/0/1.0 prefix 2001:db8:23::/64",
+    "set protocols ospf3 area 0.0.0.0 interface ge-0/0/0.0",
+    "set protocols ospf3 area 0.0.0.0 interface ge-0/0/1.0",
+    "set protocols ospf area 0.0.0.0 interface ge-0/0/0.0",
+    "set protocols ospf area 0.0.0.0 interface ge-0/0/1.0",
+    "set routing-options router-id 3.3.3.3"
+   ]
+  },
+  {
+   "name": "SW1",
+   "kind": "switch",
+   "id": 4,
+   "ports": 24,
+   "x": 150.0,
+   "y": 220.0,
+   "config": [
+    "hostname SW1",
+    "!"
+   ],
+   "startup": [
+    "hostname SW1",
+    "!"
+   ]
+  },
+  {
+   "name": "SW2",
+   "kind": "switch",
+   "id": 5,
+   "ports": 24,
+   "x": 490.0,
+   "y": 220.0,
+   "config": [
+    "hostname SW2",
+    "!"
+   ],
+   "startup": [
+    "hostname SW2",
+    "!"
+   ]
+  },
+  {
+   "name": "PC1",
+   "kind": "host",
+   "id": 6,
+   "ports": 1,
+   "x": 80.0,
+   "y": 330.0,
+   "config": [
+    "ip 192.168.1.11/24 192.168.1.1"
+   ]
+  },
+  {
+   "name": "PC2",
+   "kind": "host",
+   "id": 7,
+   "ports": 1,
+   "x": 220.0,
+   "y": 330.0,
+   "config": [
+    "ip 192.168.1.12/24 192.168.1.1"
+   ]
+  },
+  {
+   "name": "PC3",
+   "kind": "host",
+   "id": 8,
+   "ports": 1,
+   "x": 560.0,
+   "y": 330.0,
+   "config": [
+    "ip 192.168.2.11/24 192.168.2.1"
+   ]
+  },
+  {
+   "name": "SRV1",
+   "kind": "host",
+   "role": "server",
+   "id": 9,
+   "ports": 1,
+   "x": 420.0,
+   "y": 330.0,
+   "config": [
+    "ip 192.168.2.10/24 192.168.2.1",
+    "ip6 2001:db8:2::10/64 2001:db8:2::1"
+   ]
+  }
+ ],
+ "links": [
+  {
+   "a": "PC1:eth0",
+   "b": "SW1:GigabitEthernet0/1"
+  },
+  {
+   "a": "PC2:eth0",
+   "b": "SW1:GigabitEthernet0/2"
+  },
+  {
+   "a": "SW1:GigabitEthernet0/3",
+   "b": "R1:GigabitEthernet0/0"
+  },
+  {
+   "a": "R1:GigabitEthernet0/1",
+   "b": "R2:GigabitEthernet0/0/0"
+  },
+  {
+   "a": "R1:GigabitEthernet0/2",
+   "b": "R3:ge-0/0/0"
+  },
+  {
+   "a": "R2:GigabitEthernet0/0/1",
+   "b": "R3:ge-0/0/1"
+  },
+  {
+   "a": "R2:GigabitEthernet0/0/2",
+   "b": "SW2:GigabitEthernet0/1"
+  },
+  {
+   "a": "SW2:GigabitEthernet0/2",
+   "b": "SRV1:eth0"
+  },
+  {
+   "a": "SW2:GigabitEthernet0/3",
+   "b": "PC3:eth0"
+  }
+ ]
+}

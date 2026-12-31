@@ -33,6 +33,45 @@ static JUNOS: &[Cmd] = crate::commands! {
     "1" "" "interfaces IFACE unit <0-16385> vlan-id <1-4094>" "u-vlan"
     "" "" "interfaces IFACE unit <0-16385> family inet" "unit"
     "" "" "interfaces IFACE unit <0-16385> family inet address PREFIX" "u-addr"
+    "" "" "interfaces IFACE unit <0-16385> family inet6" "unit"
+    "" "" "interfaces IFACE unit <0-16385> family inet6 address X:X::X/N" "u-six"
+    "" "" "routing-options rib inet6.0 static route X:X::X/N next-hop X:X::X" "s6-via"
+    "" "" "routing-options rib inet6.0 static route X:X::X/N next-hop IFACE" "s6-out"
+    "" "" "routing-options rib inet6.0 static route X:X::X/N discard" "s6-null"
+    "1" "" "routing-options rib inet6.0 static route X:X::X/N preference <0-255>" "s6-pref"
+    "" "" "routing-options rib inet6.0 static route X:X::X/N qualified-next-hop X:X::X" "s6-via"
+    "1" "" "routing-options rib inet6.0 static route X:X::X/N qualified-next-hop X:X::X interface IFACE" "s6-at"
+    "1" "" "routing-options rib inet6.0 static route X:X::X/N qualified-next-hop X:X::X preference <0-255>" "s6-qpref"
+    "" "rl" "protocols router-advertisement interface WORD" "-"
+    "" "rl" "protocols router-advertisement interface WORD prefix X:X::X/N" "o6-tell"
+    "" "rl" "interfaces IFACE unit <0-16385> family inet address PREFIX vrrp-group <1-255>" "g-on"
+    "1" "rl" "interfaces IFACE unit <0-16385> family inet address PREFIX vrrp-group <1-255> virtual-address A.B.C.D" "g-ip"
+    "1" "rl" "interfaces IFACE unit <0-16385> family inet address PREFIX vrrp-group <1-255> priority <1-254>" "g-prio"
+    "" "rl" "interfaces IFACE unit <0-16385> family inet address PREFIX vrrp-group <1-255> preempt" "g-on"
+    "" "rl" "interfaces IFACE unit <0-16385> family inet address PREFIX vrrp-group <1-255> no-preempt" "g-stay"
+    "" "rl" "interfaces IFACE unit <0-16385> family inet address PREFIX vrrp-group <1-255> accept-data" "g-on"
+    "1" "rl" "routing-options autonomous-system <1-4294967295>" "b-as"
+    "" "rl" "protocols bgp" "-"
+    "" "rl" "protocols bgp group WORD" "-"
+    "1" "rl" "protocols bgp group WORD type external" "-"
+    "1" "rl" "protocols bgp group WORD type internal" "bg-inner"
+    "1" "rl" "protocols bgp group WORD peer-as <1-4294967295>" "bg-as"
+    "" "rl" "protocols bgp group WORD export WORD" "bg-out"
+    "" "rl" "protocols bgp group WORD neighbor A.B.C.D" "b-peer"
+    "1" "rl" "protocols bgp group WORD neighbor A.B.C.D peer-as <1-4294967295>" "bp-as"
+    "1" "rl" "protocols bgp group WORD neighbor A.B.C.D description LINE" "bp-desc"
+    "" "rl" "protocols bgp group WORD neighbor A.B.C.D shutdown" "bp-off"
+    "1" "rl" "protocols bgp group WORD neighbor A.B.C.D multihop ttl <1-255>" "bp-hops"
+    "1" "rl" "protocols bgp group WORD neighbor A.B.C.D local-address A.B.C.D" "bp-from"
+    "" "rl" "protocols bgp group WORD neighbor A.B.C.D export WORD" "bp-out"
+    "" "rl" "policy-options policy-statement WORD from protocol ospf" "p-ospf"
+    "" "rl" "policy-options policy-statement WORD term WORD from protocol ospf" "pt-ospf"
+    "1" "rl" "policy-options policy-statement WORD then next-hop self" "p-self"
+    "1" "rl" "policy-options policy-statement WORD term WORD then next-hop self" "pt-self"
+    "" "rl" "protocols ospf3 area A.B.C.D" "-"
+    "" "rl" "protocols ospf3 area A.B.C.D interface WORD" "o6-if"
+    "" "rl" "protocols ospf3 area A.B.C.D interface WORD passive" "o6-quiet"
+    "1" "rl" "protocols ospf3 area A.B.C.D interface WORD metric <1-65535>" "o6-cost"
     "" "sl" "interfaces IFACE unit <0-16385> family ethernet-switching" "u-sw"
     "1" "sl" "interfaces IFACE unit <0-16385> family ethernet-switching interface-mode access" "u-access"
     "1" "sl" "interfaces IFACE unit <0-16385> family ethernet-switching interface-mode trunk" "u-trunk"
@@ -146,6 +185,11 @@ static SRL: &[Cmd] = crate::commands! {
     "1" "" "interface IFACE subinterface <0-9999> ipv4 admin-state enable" "unit"
     "1" "" "interface IFACE subinterface <0-9999> ipv4 admin-state disable" "u-no-ip"
     "" "" "interface IFACE subinterface <0-9999> ipv4 address PREFIX" "u-addr"
+    "" "" "interface IFACE subinterface <0-9999> ipv6" "unit"
+    "1" "" "interface IFACE subinterface <0-9999> ipv6 admin-state enable" "unit"
+    "" "" "interface IFACE subinterface <0-9999> ipv6 address X:X::X/N" "u-six"
+    "1" "rl" "interface IFACE subinterface <0-9999> ipv6 router-advertisement router-role admin-state enable" "u-tell"
+    "1" "rl" "interface IFACE subinterface <0-9999> ipv6 router-advertisement router-role admin-state disable" "unit"
     "1" "" "interface IFACE subinterface <0-9999> ipv4 dhcp-relay admin-state enable" "-"
     "" "" "interface IFACE subinterface <0-9999> ipv4 dhcp-relay server A.B.C.D" "x-at"
     "" "" "network-instance WORD" "ni"
@@ -190,6 +234,45 @@ static SRL: &[Cmd] = crate::commands! {
     "1" "" "network-instance WORD static-routes route PREFIX admin-state disable" "r-off"
     "1" "" "network-instance WORD static-routes route PREFIX next-hop-group WORD" "r-group"
     "1" "" "network-instance WORD static-routes route PREFIX preference <0-255>" "r-pref"
+    "" "rl" "interface IFACE subinterface <0-9999> ipv4 address PREFIX vrrp vrrp-group <1-255>" "g-on"
+    "1" "rl" "interface IFACE subinterface <0-9999> ipv4 address PREFIX vrrp vrrp-group <1-255> admin-state enable" "g-on"
+    "1" "rl" "interface IFACE subinterface <0-9999> ipv4 address PREFIX vrrp vrrp-group <1-255> virtual-address A.B.C.D" "g-ip"
+    "1" "rl" "interface IFACE subinterface <0-9999> ipv4 address PREFIX vrrp vrrp-group <1-255> priority <1-254>" "g-prio"
+    "1" "rl" "interface IFACE subinterface <0-9999> ipv4 address PREFIX vrrp vrrp-group <1-255> preempt true" "g-on"
+    "1" "rl" "interface IFACE subinterface <0-9999> ipv4 address PREFIX vrrp vrrp-group <1-255> preempt false" "g-stay"
+    "" "rl" "network-instance WORD protocols bgp" "-"
+    "1" "rl" "network-instance WORD protocols bgp admin-state enable" "-"
+    "1" "rl" "network-instance WORD protocols bgp admin-state disable" "b-stop"
+    "1" "rl" "network-instance WORD protocols bgp autonomous-system <1-4294967295>" "b-as"
+    "1" "rl" "network-instance WORD protocols bgp router-id A.B.C.D" "b-rid"
+    "1" "rl" "network-instance WORD protocols bgp afi-safi ipv4-unicast admin-state enable" "-"
+    "1" "rl" "network-instance WORD protocols bgp ebgp-default-policy import-reject-all false" "-"
+    "1" "rl" "network-instance WORD protocols bgp ebgp-default-policy import-reject-all true" "-"
+    "1" "rl" "network-instance WORD protocols bgp ebgp-default-policy export-reject-all false" "-"
+    "1" "rl" "network-instance WORD protocols bgp ebgp-default-policy export-reject-all true" "-"
+    "" "rl" "network-instance WORD protocols bgp group WORD" "-"
+    "1" "rl" "network-instance WORD protocols bgp group WORD peer-as <1-4294967295>" "bg-as"
+    "1" "rl" "network-instance WORD protocols bgp group WORD export-policy WORD" "bg-out"
+    "" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D" "b-peer"
+    "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D peer-group WORD" "bp-group"
+    "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D peer-as <1-4294967295>" "bp-as"
+    "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D description LINE" "bp-desc"
+    "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D admin-state enable" "b-peer"
+    "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D admin-state disable" "bp-off"
+    "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D multihop admin-state enable" "b-peer"
+    "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D multihop maximum-hops <1-255>" "bp-hops"
+    "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D transport local-address A.B.C.D" "bp-from"
+    "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D next-hop-self true" "bp-self"
+    "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D next-hop-self false" "b-peer"
+    "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D send-default-route ipv4-unicast true" "bp-default"
+    "1" "rl" "network-instance WORD protocols bgp neighbor A.B.C.D export-policy WORD" "bp-out"
+    "1" "rl" "routing-policy policy WORD statement WORD match protocol ospfv2" "y-ospf"
+    "1" "rl" "routing-policy policy WORD statement WORD match protocol bgp" "-"
+    "" "" "network-instance WORD static-routes route X:X::X/N" "-"
+    "1" "" "network-instance WORD static-routes route X:X::X/N admin-state enable" "-"
+    "1" "" "network-instance WORD static-routes route X:X::X/N next-hop-group WORD" "z6-group"
+    "1" "" "network-instance WORD static-routes route X:X::X/N preference <0-255>" "z6-pref"
+    "1" "" "network-instance WORD next-hop-groups group WORD nexthop <0-65535> ip-address X:X::X" "g-via6"
     "" "" "network-instance WORD next-hop-groups group WORD" "-"
     "1" "" "network-instance WORD next-hop-groups group WORD admin-state enable" "-"
     "" "" "network-instance WORD next-hop-groups group WORD blackhole" "g-null"
@@ -416,7 +499,7 @@ fn flatten(v: Vendor, text: &str) -> Vec<(usize, String)> {
 }
 
 /// Words that name one of several: `unit 0`, `area 0.0.0.0`.
-const KEYED: &[&str] = &["unit", "area", "route", "policy-statement", "term", "pool", "range", "rule-set", "rule", "server-group", "family", "qualified-next-hop", "subinterface", "network-instance", "group", "nexthop", "instance", "address", "interface", "filter", "acl-filter", "entry", "prefix-set", "policy", "statement"];
+const KEYED: &[&str] = &["unit", "area", "route", "rib", "prefix", "policy-statement", "term", "pool", "range", "rule-set", "rule", "server-group", "family", "qualified-next-hop", "subinterface", "network-instance", "group", "nexthop", "instance", "address", "interface", "filter", "acl-filter", "entry", "prefix-set", "policy", "statement", "vrrp-group", "neighbor"];
 
 /// Statements as nested blocks. `end`: what closes a statement.
 fn blocks(lines: &[&str], pad: usize, end: &str, out: &mut Vec<String>) {
@@ -470,6 +553,8 @@ fn blocks(lines: &[&str], pad: usize, end: &str, out: &mut Vec<String>) {
 #[derive(Default)]
 struct Unit {
     ips: Vec<Net>,
+    six: Vec<(usize, crate::six::Net6)>,
+    tell: bool,
     vid: Option<u16>,
     desc: String,
     off: bool,
@@ -542,6 +627,22 @@ fn addresses(n: &mut Device, i: usize, list: &[Net], line: usize, bad: &mut Bad)
     }
 }
 
+/// The same for IPv6.
+fn addresses6(n: &mut Device, i: usize, u: &Unit, bad: &mut Bad) {
+    for (k, x) in &u.six {
+        if !crate::six::usable6(x.ip) || crate::six::is_local(x.ip) || x.len == 0 {
+            bad.push((*k, format!("{x} is not an address a device can have")));
+        } else if let Some(o) = n.ifaces.iter().enumerate().find(|(j, f)| *j != i && f.six.nets.iter().any(|y| y.overlaps(*x))) {
+            bad.push((*k, format!("{x} overlaps with an address of {}", o.1.name)));
+        } else {
+            n.ifaces[i].six.nets.push(*x);
+        }
+    }
+    if u.tell {
+        n.ifaces[i].six.ra = Some(true);
+    }
+}
+
 /// The device a text describes, and the statements that do not fit: number of the line, what is wrong.
 pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
     let mut n = d.bare();
@@ -573,7 +674,15 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
             "u-no-ip" => f.unit(&a[0], &a[1]).no_ip = true,
             "u-vlan" => f.unit(&a[0], &a[1]).vid = a[2].parse().ok(),
             "u-plain" => f.unit(&a[0], &a[1]).vid = None,
-            "u-addr" => f.unit(&a[0], &a[1]).ips.push(net(&a[2])),
+            // A shared gateway stands behind the address, and says it with that.
+            "u-addr" | "g-on" | "g-ip" | "g-prio" | "g-stay" => {
+                let u = f.unit(&a[0], &a[1]);
+                if !u.ips.contains(&net(&a[2])) {
+                    u.ips.push(net(&a[2]));
+                }
+            }
+            "u-six" => f.unit(&a[0], &a[1]).six.extend(crate::six::Net6::parse(&a[2]).map(|n| (k, n))),
+            "u-tell" => f.unit(&a[0], &a[1]).tell = true,
             "u-sw" | "u-access" => f.unit(&a[0], &a[1]).bridged = true,
             "u-trunk" => {
                 let u = f.unit(&a[0], &a[1]);
@@ -591,10 +700,79 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
         }
     }
     if v == Vendor::Juniper { junos(&mut n, &rows, f, &mut bad) } else { srl(&mut n, &rows, f, &mut bad) }
+    routes6(&mut n, &rows, &mut bad);
+    crate::peers::read(&mut n, &rows, &behind, &mut bad);
     filters(&mut n, &rows, &mut bad);
     services(&mut n, &rows, &mut bad);
     bad.sort();
     (n, bad)
+}
+
+/// Routes, announcements and OSPFv3 of IPv6.
+fn routes6(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], bad: &mut Bad) {
+    use crate::six::*;
+    let six = |s: &str| Net6::parse(s).unwrap_or(Net6::new(Ip6::UNSPECIFIED, 0));
+    let mut list: Vec<(usize, Static6)> = vec![];
+    let groups: Vec<(&String, Option<Ip6>)> = rows.iter().filter(|r| matches!(r.1, "g-via6" | "g-null")).map(|r| (&r.2[1], r.2.get(3).and_then(|x| x.parse().ok()))).collect();
+    let name = |n: &Device, s: &String| behind(n, s).map(|i| n.ifaces[i].name.clone()).unwrap_or(s.clone());
+    for (k, id, a) in rows {
+        let mut push = |net, via, out| list.push((*k, Static6 { net, via, out, distance: 5 }));
+        match *id {
+            "s6-via" => push(six(&a[0]), a[1].parse().ok(), None),
+            "s6-out" => push(six(&a[0]), None, Some(name(n, &a[1]))),
+            "s6-null" => push(six(&a[0]), None, Some("discard".into())),
+            "z6-group" if a[0] == "default" => {
+                let mine: Vec<_> = groups.iter().filter(|g| *g.0 == a[2]).collect();
+                if mine.is_empty() {
+                    bad.push((*k, format!("next-hop-group {} is not defined", a[2])));
+                }
+                mine.iter().for_each(|g| push(six(&a[1]), g.1, g.1.is_none().then(|| "blackhole".into())));
+            }
+            "s6-at" | "s6-qpref" => {
+                let (net, via): (Net6, Option<Ip6>) = (six(&a[0]), a[1].parse().ok());
+                if !list.iter().any(|r| r.1.net == net && r.1.via == via) {
+                    list.push((*k, Static6 { net, via, out: None, distance: 5 }));
+                }
+                let r = list.iter_mut().find(|r| r.1.net == net && r.1.via == via).unwrap();
+                if *id == "s6-at" {
+                    r.1.out = Some(name(n, &a[2]));
+                } else {
+                    r.1.distance = a[2].parse().unwrap_or(5);
+                }
+            }
+            "o6-tell" => {
+                if let Some(i) = behind(n, &a[0]) {
+                    n.ifaces[i].six.ra = Some(true);
+                }
+            }
+            "o6-if" | "o6-quiet" | "o6-cost" => {
+                n.ospf6.get_or_insert(Ospf6::new(1));
+                if let Some(i) = behind(n, &a[1]) {
+                    let s = &mut n.ifaces[i].six;
+                    s.area = a[0].parse::<Ip>().ok().map(u32::from);
+                    s.quiet |= *id == "o6-quiet";
+                    if *id == "o6-cost" {
+                        s.cost = a[2].parse().ok();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(o) = &mut n.ospf6 {
+        o.id = rows.iter().find(|r| r.1 == "rid").and_then(|r| r.2[0].parse().ok());
+    }
+    for (_, _, a) in rows.iter().filter(|r| matches!(r.1, "s6-pref" | "z6-pref")) {
+        let a = &a[a.len() - 2..];
+        list.iter_mut().filter(|r| r.1.net == six(&a[0])).for_each(|r| r.1.distance = a[1].parse().unwrap_or(5));
+    }
+    for (k, r) in list {
+        if r.net != r.net.network() {
+            bad.push((k, format!("{} is an address, not a network: {}", r.net, r.net.network())));
+        } else if !n.routes6.contains(&r) {
+            n.routes6.push(r);
+        }
+    }
 }
 
 /// Filters and where they are used.
@@ -861,6 +1039,7 @@ fn routed(n: &mut Device, i: usize, name: &str, p: &Port, bad: &mut Bad) {
         if !x.no_ip {
             addresses(n, at, &x.ips, p.line, bad);
         }
+        addresses6(n, at, x, bad);
     }
 }
 
@@ -1028,6 +1207,7 @@ fn junos(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], mut f: Fac
                     (g.desc, g.shutdown) = (x.desc.clone(), x.off || p.on == Some(false));
                     n.ifaces.push(g);
                     addresses(n, n.ifaces.len() - 1, &x.ips, p.line, bad);
+                    addresses6(n, n.ifaces.len() - 1, x, bad);
                 }
             }
             "lo0" => {
@@ -1036,6 +1216,7 @@ fn junos(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], mut f: Fac
                     (g.desc, g.shutdown) = (x.desc.clone(), x.off || p.on == Some(false));
                     n.ifaces.push(g);
                     addresses(n, n.ifaces.len() - 1, &x.ips, p.line, bad);
+                    addresses6(n, n.ifaces.len() - 1, x, bad);
                 }
             }
             _ => {
@@ -1184,7 +1365,10 @@ fn srl(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], mut f: Facts
                 (g.desc, g.shutdown) = (x.desc.clone(), x.off || p.on == Some(false));
                 n.ifaces.push(g);
                 if routes && !x.no_ip {
-                    addresses(n, n.ifaces.len() - 1, &x.ips, p.line, bad);
+                    addresses(n, n.ifaces.len() - 1, &x.ips, p.line, bad)
+                }
+                if routes {
+                    addresses6(n, n.ifaces.len() - 1, x, bad);
                 }
             }
             continue;
@@ -1195,6 +1379,7 @@ fn srl(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], mut f: Facts
                 (g.desc, g.shutdown) = (x.desc.clone(), x.off || p.on == Some(false));
                 n.ifaces.push(g);
                 addresses(n, n.ifaces.len() - 1, &x.ips, p.line, bad);
+                addresses6(n, n.ifaces.len() - 1, x, bad);
             }
             continue;
         }
@@ -1230,7 +1415,7 @@ fn srl(n: &mut Device, rows: &[(usize, &'static str, Vec<String>)], mut f: Facts
         // Addresses work only inside the network instance.
         let mut q = Port { line: p.line, tagging: p.tagging, ..Default::default() };
         for (u, x) in p.units.iter().filter(|(u, x)| !x.bridged && main(&format!("{name}.{u}"))) {
-            q.units.insert(*u, Unit { ips: x.ips.clone(), vid: x.vid, desc: x.desc.clone(), off: x.off, no_ip: x.no_ip, ..Default::default() });
+            q.units.insert(*u, Unit { ips: x.ips.clone(), six: x.six.clone(), tell: x.tell, vid: x.vid, desc: x.desc.clone(), off: x.off, no_ip: x.no_ip, ..Default::default() });
         }
         later.push((name.clone(), q));
     }
@@ -1317,6 +1502,14 @@ static JUNOS_CLI: &[Cmd] = crate::commands! {
     "U" "" "show interfaces IFACE" "sh-int"
     "U" "" "show arp" "sh-arp"
     "U" "" "show arp no-resolve" "sh-arp"
+    "U" "" "ping X:X::X" "s6-ping"
+    "U" "" "ping X:X::X count <1-1000>" "s6-ping"
+    "U" "" "ping inet6 X:X::X" "s6-ping"
+    "U" "" "traceroute X:X::X" "s6-trace"
+    "U" "" "show route table inet6.0" "s6-route"
+    "U" "" "show ipv6 neighbors" "s6-near"
+    "U" "" "show interfaces terse inet6" "s6-brief"
+    "U" "rl" "show ospf3 neighbor" "s6-ospf-near"
     "U" "" "show route" "sh-route"
     "U" "" "show route A.B.C.D" "sh-route-to"
     "U" "" "show route PREFIX" "sh-route-to"
@@ -1330,6 +1523,9 @@ static JUNOS_CLI: &[Cmd] = crate::commands! {
     "U" "sl" "show ethernet-switching interface" "sh-eth"
     "U" "sl" "show spanning-tree interface" "sh-stp-if"
     "U" "sl" "show spanning-tree bridge" "sh-stp-br"
+    "U" "rl" "show bgp summary" "pb-sum"
+    "U" "rl" "show vrrp" "pv-show"
+    "U" "rl" "show route protocol bgp" "sh-route-bgp"
     "U" "rl" "show ospf neighbor" "sh-ospf-nei"
     "U" "rl" "show ospf interface" "sh-ospf-if"
     "U" "rl" "show ospf overview" "sh-ospf"
@@ -1404,8 +1600,18 @@ static SRL_CLI: &[Cmd] = crate::commands! {
     "UC" "" "show system lldp neighbor" "sh-lldp"
     "UC" "" "show network-instance summary" "sh-ni"
     "UC" "" "show network-instance interfaces" "sh-ni-if"
+    "UC" "" "ping6 X:X::X" "s6-ping"
+    "UC" "" "ping6 X:X::X -c <1-1000>" "s6-ping"
+    "UC" "" "ping6 X:X::X network-instance default" "s6-ping"
+    "UC" "" "ping6 X:X::X network-instance default -c <1-1000>" "s6-ping"
+    "UC" "" "traceroute6 X:X::X" "s6-trace"
+    "UC" "" "traceroute6 X:X::X network-instance default" "s6-trace"
+    "UC" "" "show network-instance default route-table ipv6-unicast summary" "s6-route"
+    "UC" "" "show arpnd neighbors" "s6-near"
+    "UC" "" "show interface all ipv6" "s6-brief"
     "UC" "" "show network-instance default route-table" "sh-route"
     "UC" "" "show network-instance default route-table ipv4-unicast summary" "sh-route"
+    "UC" "rl" "show network-instance default protocols bgp neighbor" "pb-sum"
     "UC" "rl" "show network-instance default protocols ospf neighbor" "sh-ospf-nei"
     "UC" "rl" "show network-instance default protocols ospf interface" "sh-ospf-if"
     "UC" "sl" "show network-instance WORD bridge-table mac-table all" "sh-mac"
@@ -1690,6 +1896,10 @@ impl Lab {
         let junos = self.devices[d].vendor == Vendor::Juniper;
         let has = |w: &str| pipe.iter().any(|p| p.starts_with(w));
         match id {
+            "s6-ping" => return self.ping_six(d, a[0].parse().unwrap(), a.get(1).and_then(|n| n.parse().ok()).unwrap_or(5), 104),
+            "s6-trace" => return self.trace_six(d, a[0].parse().unwrap()),
+            _ if id.starts_with("pb-") || id.starts_with("pv-") => return self.peers_show(d, id),
+            _ if id.starts_with("s6-") => return self.six_show(d, id, a),
             "nothing" => {}
             "cli" => return ok(if junos { format!("Screen length or width set to {}", a[0]) } else { String::new() }),
             "later" => return err("unsupported", NOT_YET),

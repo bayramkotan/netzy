@@ -239,6 +239,7 @@ pub struct Iface {
     pub bundle: Option<(u16, crate::lag::Bond)>,
     /// Shared gateway addresses (VRRP, HSRP) by group.
     pub gates: BTreeMap<u8, crate::gate::Group>,
+    pub six: crate::six::Six,
     /// Names of the lists that packets are checked against, coming in and going out.
     pub inspect_in: Option<String>,
     pub inspect_out: Option<String>,
@@ -255,6 +256,13 @@ pub struct Iface {
     pub count: Counters,
     /// The other end of the cable: device, port, one-way delay in microseconds.
     pub peer: Option<(usize, usize, u64)>,
+}
+
+impl Iface {
+    /// Has it an address, of either kind?
+    pub fn numbered(&self) -> bool {
+        !self.ips.is_empty() || self.six != Default::default()
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -297,6 +305,14 @@ pub struct Device {
     pub ifaces: Vec<Iface>,
     pub vlans: BTreeMap<u16, String>,
     pub routes: Vec<Static>,
+    /// Passes IPv6 packets on.
+    pub six_routing: bool,
+    pub routes6: Vec<crate::six::Static6>,
+    pub ospf6: Option<crate::six::Ospf6>,
+    pub gateway6: Option<crate::six::Ip6>,
+    /// Neighbours by interface and address, and packets that wait for one.
+    pub near6: BTreeMap<(usize, crate::six::Ip6), Mac>,
+    pub waiting6: Vec<(usize, crate::six::Ip6, crate::six::P6)>,
     pub gateway: Option<Ip>,
     pub ip_routing: bool,
     pub domain_lookup: bool,
@@ -364,6 +380,12 @@ impl Device {
             ifaces: vec![],
             vlans: BTreeMap::new(),
             routes: vec![],
+            six_routing: false,
+            routes6: vec![],
+            ospf6: None,
+            gateway6: None,
+            near6: BTreeMap::new(),
+            waiting6: vec![],
             gateway: None,
             ip_routing: false,
             domain_lookup: true,
@@ -434,6 +456,7 @@ impl Device {
         self.inspect.clear();
         self.off.clear();
         self.no_services();
+        self.no_six();
         self.leases.clear();
         self.forget();
     }
@@ -490,6 +513,8 @@ impl Device {
         self.arp.clear();
         self.macs.clear();
         self.waiting.clear();
+        self.near6.clear();
+        self.waiting6.clear();
         self.hits.clear();
     }
 
@@ -531,6 +556,7 @@ impl Device {
             ospf_area: None,
             ospf_passive: None,
             gates: BTreeMap::new(),
+            six: Default::default(),
             count: Counters::default(),
             peer: None,
         }
@@ -559,6 +585,7 @@ impl Device {
         n.routes.clear();
         n.acls.clear();
         n.no_services();
+        n.no_six();
         n.gateway = None;
         n.ip_routing = self.kind != Kind::Switch;
         n.banner.clear();
@@ -740,6 +767,8 @@ impl Device {
             self.ifaces.remove(i);
             self.arp.clear();
             self.waiting.clear();
+            self.near6.clear();
+            self.waiting6.clear();
         }
     }
 

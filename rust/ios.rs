@@ -25,6 +25,10 @@ pub enum At {
     Map(String),
     /// BGP by its AS number.
     Bgp(u32),
+    /// OSPFv3 by its process number.
+    Ospf6(u16),
+    /// A shared gateway of interfaces, at Aruba.
+    Gate(Vec<String>, u8),
     /// A section that is not simulated yet: its lines are reported, not applied.
     Skip(&'static str),
 }
@@ -142,9 +146,9 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "UP" "sl" "show spanning-tree" "sh-stp"
     "UP" "sl" "show spanning-tree vlan <1-4094>" "sh-stp"
 
-    "CIVRLDMB" "" "end" "end"
-    "CIVRLDMB" "" "exit" "up"
-    "CIVRLDMB" "" "do LINE" "do"
+    "CIVRLDMBXG" "" "end" "end"
+    "CIVRLDMBXG" "" "exit" "up"
+    "CIVRLDMBXG" "" "do LINE" "do"
     "C" "" "hostname WORD" "host"
     "C" "" "no hostname" "no-host"
     "C" "" "interface IFACE" "int"
@@ -427,6 +431,71 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "I" "rl" "standby <0-255> preempt" "vr-s-preempt"
     "I" "rl" "no standby <0-255> preempt" "vr-s-no-preempt"
     "I" "rl" "no standby <0-255>" "vr-s-no-group"
+    "UP" "" "ping X:X::X" "s6-ping"
+    "P" "" "ping X:X::X repeat <1-1000>" "s6-ping"
+    "UP" "" "ping ipv6 X:X::X" "s6-ping"
+    "P" "" "ping ipv6 X:X::X repeat <1-1000>" "s6-ping"
+    "UP" "" "traceroute X:X::X" "s6-trace"
+    "UP" "" "traceroute ipv6 X:X::X" "s6-trace"
+    "UP" "" "show ipv6 interface brief" "s6-brief"
+    "UP" "" "show ipv6 interface" "s6-if"
+    "UP" "" "show ipv6 interface IFACE" "s6-if"
+    "UP" "" "show ipv6 route" "s6-route"
+    "UP" "" "show ipv6 neighbors" "s6-near"
+    "UP" "rl" "show ipv6 ospf neighbor" "s6-ospf-near"
+    "P" "" "clear ipv6 neighbors" "s6-clear"
+    "C" "rl" "ipv6 unicast-routing" "v6-routing"
+    "C" "rl" "no ipv6 unicast-routing" "v6-no-routing"
+    "C" "rl" "ipv6 route X:X::X/N X:X::X" "v6-r-v"
+    "C" "rl" "ipv6 route X:X::X/N X:X::X <1-254>" "v6-r-vd"
+    "C" "rl" "no ipv6 route X:X::X/N X:X::X" "v6-no-r-v"
+    "C" "rl" "no ipv6 route X:X::X/N X:X::X <1-254>" "v6-no-r-vd"
+    "C" "rl" "ipv6 route X:X::X/N IFACE" "v6-r-o"
+    "C" "rl" "ipv6 route X:X::X/N IFACE <1-254>" "v6-r-od"
+    "C" "rl" "no ipv6 route X:X::X/N IFACE" "v6-no-r-o"
+    "C" "rl" "no ipv6 route X:X::X/N IFACE <1-254>" "v6-no-r-od"
+    "C" "rl" "ipv6 route X:X::X/N IFACE X:X::X" "v6-r-ov"
+    "C" "rl" "ipv6 route X:X::X/N IFACE X:X::X <1-254>" "v6-r-ovd"
+    "C" "rl" "no ipv6 route X:X::X/N IFACE X:X::X" "v6-no-r-ov"
+    "C" "rl" "no ipv6 route X:X::X/N IFACE X:X::X <1-254>" "v6-no-r-ovd"
+    "C" "rl" "no ipv6 route X:X::X/N" "v6-no-r-"
+    "C" "rl" "ipv6 router ospf <1-65535>" "v6-ospf"
+    "C" "rl" "no ipv6 router ospf <1-65535>" "v6-no-ospf"
+    "X" "" "router-id A.B.C.D" "v6x-id"
+    "X" "" "no router-id" "v6x-no-id"
+    "X" "" "no router-id A.B.C.D" "v6x-no-id"
+    "X" "" "default-information originate" "v6x-default"
+    "X" "" "default-information originate always" "v6x-always"
+    "X" "" "no default-information originate" "v6x-no-default"
+    "X" "" "no default-information originate always" "v6x-no-default"
+    "X" "" "redistribute static" "v6x-static"
+    "X" "" "no redistribute static" "v6x-no-static"
+    "X" "" "redistribute connected" "v6x-connected"
+    "X" "" "no redistribute connected" "v6x-no-connected"
+    "X" "" "passive-interface IFACE" "v6x-quiet"
+    "X" "" "no passive-interface IFACE" "v6x-no-quiet"
+    "I" "" "ipv6 enable" "v6i-on"
+    "I" "" "no ipv6 enable" "v6i-no-on"
+    "I" "" "ipv6 address X:X::X/N" "v6i-addr"
+    "I" "" "no ipv6 address X:X::X/N" "v6i-no-addr"
+    "I" "" "ipv6 address X:X::X/N eui-64" "v6i-eui"
+    "I" "" "no ipv6 address X:X::X/N eui-64" "v6i-no-eui"
+    "I" "" "ipv6 address X:X::X link-local" "v6i-local"
+    "I" "" "no ipv6 address X:X::X link-local" "v6i-no-local"
+    "I" "" "ipv6 address autoconfig" "v6i-auto"
+    "I" "" "no ipv6 address autoconfig" "v6i-no-auto"
+    "I" "" "no ipv6 address" "v6i-none"
+    "I" "rl" "ipv6 nd ra suppress" "v6i-quiet"
+    "I" "rl" "ipv6 nd ra suppress all" "v6i-quiet"
+    "I" "rl" "no ipv6 nd ra suppress" "v6i-speak"
+    "I" "rl" "no ipv6 nd ra suppress all" "v6i-speak"
+    "I" "rl" "ipv6 ospf <1-65535> area <0-4294967295>" "v6i-area"
+    "I" "rl" "ipv6 ospf <1-65535> area A.B.C.D" "v6i-area"
+    "I" "rl" "no ipv6 ospf <1-65535> area <0-4294967295>" "v6i-no-area"
+    "I" "rl" "no ipv6 ospf <1-65535> area A.B.C.D" "v6i-no-area"
+    "I" "rl" "ipv6 ospf cost <1-65535>" "v6i-cost"
+    "I" "rl" "no ipv6 ospf cost" "v6i-no-cost"
+    "I" "rl" "no ipv6 ospf cost <1-65535>" "v6i-no-cost"
     "UP" "rl" "show vrrp" "sh-vrrp"
     "UP" "rl" "show vrrp brief" "sh-vrrp-brief"
     "UP" "rl" "show standby" "sh-standby"
@@ -461,7 +530,6 @@ static SECTIONS: &[(&str, &str)] = &[
     ("router rip", "config-router"),
     ("ip dhcp pool", "dhcp-config"),
     ("ip access-list", "config-ext-nacl"),
-    ("ipv6 router", "config-rtr"),
     ("class-map", "config-cmap"),
     ("policy-map", "config-pmap"),
     ("crypto", "config-crypto"),
@@ -492,6 +560,8 @@ pub fn prompt(d: &Device, s: &Session) -> String {
             At::Vlan(v) => return format!("{h}(config-vlan-{})#", v[0]),
             At::Router(_) => return format!("{h}(config-router-ospf)#"),
             At::Bgp(_) => return format!("{h}(config-router-bgp)#"),
+            At::Ospf6(_) => return format!("{h}(config-ospfv3)#"),
+            At::Gate(..) => return format!("{h}(config-if-vrrp)#"),
             At::Acl(n) => return format!("{h}(config-{}acl-{n})#", if d.acls.get(n).is_some_and(|a| a.basic) { "std-" } else { "" }),
             At::Pool(n) => return if n.is_empty() { format!("{h}(config-dhcp-server)#") } else { format!("{h}(config-dhcp-server-subnet)#") },
             _ => {}
@@ -517,6 +587,8 @@ pub fn prompt(d: &Device, s: &Session) -> String {
         At::If(_) => format!("{h}(config-if)#"),
         At::Vlan(_) => format!("{h}(config-vlan)#"),
         At::Router(_) | At::Bgp(_) | At::Area(..) => format!("{h}(config-router)#"),
+        At::Gate(..) => format!("{h}(config-if-vrrp)#"),
+        At::Ospf6(_) => format!("{h}({})#", if d.vendor == Vendor::Cisco { "config-rtr" } else { "config-router-ospf3" }),
         At::Acl(n) => format!("{h}(config-{}-nacl)#", if d.acls.get(n).is_some_and(|a| a.basic) { "std" } else { "ext" }),
         At::Pool(_) => format!("{h}(dhcp-config)#"),
         At::Map(_) => format!("{h}(config-route-map)#"),
@@ -536,11 +608,15 @@ fn letter(at: &At) -> char {
         At::Pool(_) => 'D',
         At::Map(_) => 'M',
         At::Bgp(_) => 'B',
+        At::Ospf6(_) => 'X',
+        At::Gate(..) => 'G',
     }
 }
 
 /// What Arista EOS says differently, and what it does not have.
 static ARISTA: &[Cmd] = crate::commands! {
+    "I" "rl" "ipv6 nd ra disabled" "v6i-quiet"
+    "I" "rl" "no ipv6 nd ra disabled" "v6i-speak"
     "C" "" "ip access-list WORD" "acl-ext"
     "C" "" "no ip access-list WORD" "acl-no"
     "P" "" "clear ip access-lists counters" "acl-clear"
@@ -635,6 +711,29 @@ static ARISTA: &[Cmd] = crate::commands! {
 static ARUBA: &[Cmd] = crate::commands! {
     "C" "" "access-list ip WORD" "acl-ext"
     "C" "" "no access-list ip WORD" "acl-no"
+    "C" "rl" "ipv6 route X:X::X/N X:X::X distance <1-255>" "v6-r-vd"
+    "C" "rl" "no ipv6 route X:X::X/N X:X::X distance <1-255>" "v6-no-r-vd"
+    "C" "rl" "ipv6 route X:X::X/N IFACE distance <1-255>" "v6-r-od"
+    "C" "rl" "no ipv6 route X:X::X/N IFACE distance <1-255>" "v6-no-r-od"
+    "C" "rl" "ipv6 route X:X::X/N nullroute" "v6-r-z"
+    "C" "rl" "no ipv6 route X:X::X/N nullroute" "v6-no-r-z"
+    "C" "rl" "router ospfv3 <1-65535>" "v6-ospf"
+    "C" "rl" "no router ospfv3 <1-65535>" "v6-no-ospf"
+    "X" "" "area <0-4294967295>" "nothing"
+    "X" "" "area A.B.C.D" "nothing"
+    "I" "" "ipv6 address link-local" "v6i-on"
+    "I" "" "no ipv6 address link-local" "v6i-no-on"
+    "I" "rl" "no ipv6 nd suppress-ra" "v6i-speak"
+    "I" "rl" "ipv6 nd suppress-ra" "v6i-quiet"
+    "I" "rl" "ipv6 ospfv3 <1-65535> area <0-4294967295>" "v6i-area"
+    "I" "rl" "ipv6 ospfv3 <1-65535> area A.B.C.D" "v6i-area"
+    "I" "rl" "no ipv6 ospfv3 <1-65535> area <0-4294967295>" "v6i-no-area"
+    "I" "rl" "no ipv6 ospfv3 <1-65535> area A.B.C.D" "v6i-no-area"
+    "I" "rl" "ipv6 ospfv3 passive" "v6i-ifquiet"
+    "I" "rl" "no ipv6 ospfv3 passive" "v6i-no-ifquiet"
+    "I" "rl" "ipv6 ospfv3 cost <1-65535>" "v6i-cost"
+    "I" "rl" "no ipv6 ospfv3 cost" "v6i-no-cost"
+    "UP" "rl" "show ipv6 ospfv3 neighbors" "s6-ospf-near"
     "I" "" "apply access-list ip WORD in" "acl-in"
     "I" "" "apply access-list ip WORD out" "acl-out"
     "I" "" "apply access-list ip WORD routed-in" "acl-in"
@@ -726,10 +825,34 @@ static ARUBA: &[Cmd] = crate::commands! {
     "I" "sl" "spanning-tree cost <1-200000000>" "p-stp-cost"
     "I" "sl" "no spanning-tree cost" "p-no-stp-cost"
     "I" "rl" "ip ospf passive" "p-if-quiet"
+    "B" "rl" "network PREFIX" "bg-net-p"
+    "B" "rl" "no network PREFIX" "bg-no-net-p"
+    "B" "rl" "redistribute ospf" "bg-ospf"
+    "B" "rl" "no redistribute ospf" "bg-no-ospf"
+    "B" "rl" "address-family ipv4 unicast" "nothing"
+    "B" "rl" "exit-address-family" "nothing"
+    "B" "rl" "no neighbor A.B.C.D activate" "nothing"
+    "UP" "rl" "show bgp ipv4 unicast" "sb-table"
+    "UP" "rl" "show bgp ipv4 unicast summary" "sb-sum"
+    "UP" "rl" "show vrrp" "sh-vrrp"
+    "UP" "rl" "show vrrp brief" "sh-vrrp-brief"
+    "C" "rl" "router vrrp enable" "nothing"
+    "C" "rl" "no router vrrp enable" "nothing"
+    "I" "rl" "vrrp <1-255> address-family ipv4" "vr-enter"
+    "I" "rl" "no vrrp <1-255> address-family ipv4" "vr-no-group"
+    "G" "" "address A.B.C.D primary" "vrg-ip"
+    "G" "" "no address A.B.C.D primary" "vrg-no-ip"
+    "G" "" "priority <1-254>" "vrg-prio"
+    "G" "" "no priority" "vrg-no-prio"
+    "G" "" "no priority <1-254>" "vrg-no-prio"
+    "G" "" "preempt" "vrg-preempt"
+    "G" "" "no preempt" "vrg-no-preempt"
+    "G" "" "no shutdown" "nothing"
     "I" "rl" "no ip ospf passive" "p-if-no-quiet"
 };
 static NOT_ARUBA: &[&str] = &[
-    "router bgp", "bgp ", "neighbor", "show ip bgp", "vrrp", "standby", "show vrrp", "show standby",
+    "ipv6 unicast-routing", "ipv6 router", "ipv6 ospf ", "ipv6 nd ra", "show ipv6 ospf ", "ipv6 enable", "passive-interface IFACE",
+    "show ip bgp", "vrrp", "standby", "address-family ipv4", "show vrrp", "show standby",
     "ip access-list", "access-list <1-199>", "ip access-group", "show access-lists", "show ip access-lists", "clear access-list",
     "show interfaces", "show ip arp", "show ip ospf neighbor", "show ip interface", "show mac", "show vlan", "show arp", "show cdp", "show ip route", "show spanning-tree", "show ip protocols", "reload", "clear mac", "terminal", "ip domain",
     "ip domain-lookup", "ip default-gateway", "ip route A.B.C.D", "ip routing", "spanning-tree", "encapsulation dot1Q", "switchport", "switchport mode", "ip address A.B.C.D", "network", "passive-interface IFACE", "redistribute static subnets", "redistribute connected subnets", "interface range", "copy running-config",
@@ -760,9 +883,6 @@ pub(crate) fn table_of(common: &'static [Cmd], own: &'static [Cmd], not: &[&str]
 
 pub fn available(kind: Kind, mode: char, vendor: Vendor) -> Vec<&'static Cmd> {
     if vendor == Vendor::Aruba {
-        if mode == 'B' {
-            return vec![];
-        }
         return table_of(CMDS, ARUBA, NOT_ARUBA, "no ", kind, mode);
     }
     if vendor == Vendor::Arista {
@@ -891,7 +1011,7 @@ impl Lab {
         };
         let mode = letter(&s.at);
         let mut m = find(mode);
-        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Acl(_) | At::Pool(_) | At::Map(_)) {
+        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Acl(_) | At::Pool(_) | At::Map(_)) {
             // Global commands work inside a section and leave it.
             let global = find('C');
             if matches!(global, Match::Ok(..)) {
@@ -930,7 +1050,7 @@ impl Lab {
             _ => {}
         }
         let later = LATER.iter().any(|(ms, w)| ms.contains(mode) && starts(w, first))
-            || matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Acl(_) | At::Pool(_) | At::Map(_)) && LATER.iter().any(|(ms, w)| *ms == "C" && starts(w, first));
+            || matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Acl(_) | At::Pool(_) | At::Map(_)) && LATER.iter().any(|(ms, w)| *ms == "C" && starts(w, first));
         if mode == 'B' && first.len() >= 3 && "neighbor".starts_with(first) && known.split_whitespace().nth(2).is_some_and(|w| w.len() >= 3 && starts(PEER_LATER, w)) {
             return err("unsupported", NOT_YET);
         }
@@ -966,7 +1086,7 @@ impl Lab {
             return self.ios_help(d, &Session { at: At::Priv, ..Default::default() }, line);
         }
         let table = Table { cmds: available(dev.kind, letter(&s.at), dev.vendor), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() };
-        let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Acl(_) | At::Pool(_) | At::Map(_)).then(|| line.trim_start().strip_prefix("do ")).flatten();
+        let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Acl(_) | At::Pool(_) | At::Map(_)).then(|| line.trim_start().strip_prefix("do ")).flatten();
         if let Some(rest) = doing {
             return self.ios_help(d, &Session { at: At::Priv, ..Default::default() }, rest);
         }
@@ -991,7 +1111,7 @@ impl Lab {
         if let (Some(rest), false) = (line.strip_prefix("do "), matches!(s.at, At::User | At::Priv)) {
             return self.ios_complete(d, &Session { at: At::Priv, ..Default::default() }, rest).map(|x| format!("do {x}"));
         }
-        try_mode(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Acl(_) | At::Pool(_) | At::Map(_)).then(|| try_mode('C')).flatten())
+        try_mode(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Acl(_) | At::Pool(_) | At::Map(_)).then(|| try_mode('C')).flatten())
     }
 
     fn ios_run(&mut self, d: usize, s: &mut Session, id: &str, a: &[String]) -> Reply {
@@ -1023,6 +1143,7 @@ impl Lab {
             "up" => {
                 s.at = match &s.at {
                     At::Config => At::Priv,
+                    At::Gate(l, _) => At::If(l.clone()),
                     // A pool lies inside its server at Arista and Aruba.
                     At::Pool(n) if !n.is_empty() && self.devices[d].vendor != Vendor::Cisco => At::Pool(String::new()),
                     _ => At::Config,
@@ -1081,7 +1202,12 @@ impl Lab {
             _ if id.starts_with("dr-") => return self.door_run(d, s, id, a),
             _ if id.starts_with("bg-") => return self.bgp_run(d, s, id, a),
             _ if id.starts_with("sb-") => return self.bgp_show(d, id),
-            _ if id.starts_with("vr-") => return self.gate_run(d, s, id, a),
+            "s6-ping" => return self.ping_six(d, a[0].parse().unwrap(), a.get(1).and_then(|n| n.parse().ok()).unwrap_or(5), 100),
+            "s6-trace" => return self.trace_six(d, a[0].parse().unwrap()),
+            "s6-clear" => self.devices[d].near6.clear(),
+            _ if id.starts_with("s6-") => return self.six_show(d, id, a),
+            _ if id.starts_with("v6") => return self.six_run(d, s, id, a),
+            _ if id.starts_with("vr-") || id.starts_with("vrg-") => return self.gate_run(d, s, id, a),
             _ if id.starts_with("sh-vrrp") || id.starts_with("sh-standby") => return self.gate_show(d, id),
             _ if id.starts_with("p-") => return self.proto_run(d, s, id, a),
             _ if id.starts_with("sh-stp") || id.starts_with("sh-ospf") || id == "sh-protocols" => return self.ios_proto_show(d, id, a),
