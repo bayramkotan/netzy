@@ -1,8 +1,23 @@
 # netzy
 
-**A network engine.** Build a topology, type the commands you would type on the real devices, and follow every packet through every cable, switch and router. One Rust engine, the same from pip, npm and cargo: a command line, a library, and a JSON interface that gives a user interface everything it has to draw.
+**Build a network, type the commands of the real devices, and follow every packet.**
 
-[![PyPI](https://img.shields.io/pypi/v/netzy)](https://pypi.org/project/netzy/) [![npm](https://img.shields.io/npm/v/netzy-js)](https://www.npmjs.com/package/netzy-js) [![crates.io](https://img.shields.io/crates/v/netzy)](https://crates.io/crates/netzy)
+netzy is a network engine in one small program. Routers and switches of eight vendors stand side by side, understand their own command languages, and forward real packets to each other. No device images, no virtual machines, no administrator rights.
+
+[![PyPI](https://img.shields.io/pypi/v/netzy)](https://pypi.org/project/netzy/) [![npm](https://img.shields.io/npm/v/netzy-js)](https://www.npmjs.com/package/netzy-js) [![crates.io](https://img.shields.io/crates/v/netzy)](https://crates.io/crates/netzy) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/bayramkotan/netzy/blob/main/LICENSE)
+
+![nz trace follows a ping from one office to another: into the VPN, encrypted through the internet, and out at the other end](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/trace.png)
+
+## What it is good for
+
+- **Learning and teaching.** `nz live` shows a network at work, slowly enough to read along, and says why each packet goes where it goes.
+- **Trying a change first.** Load the configurations you have, change something, and let `nz check` and `nz whatif` tell you what breaks.
+- **Moving between vendors.** `nz convert` translates a configuration and lists every line it could not carry over.
+- **Designing.** `nz plan` turns "30 people in sales, a branch in Izmir, guests" into a configured network, with the reasons.
+- **Real devices.** Back up, compare and load configurations over the console cable or SSH.
+- **Building on it.** The same engine is a library for Python, JavaScript and Rust, with a JSON interface for everything else.
+
+## Install
 
 ```
 pip install netzy        # or: pipx install netzy
@@ -10,56 +25,59 @@ npm install -g netzy-js
 cargo install netzy
 ```
 
-Later, `netzy update` brings every copy on the computer to the newest version, whichever way it was installed: pip, pipx, uv, npm, cargo or a release file. `netzy update --check` only looks. Netzy Lab, when it is installed, is updated with it.
+Each of them brings the command `netzy` and its short form `nz`. Later, `netzy update` brings every copy on the computer to the newest version, whichever way it was installed: pip, pipx, uv, npm, cargo or a release file. `netzy update --check` only looks. Netzy Lab, when it is installed, is updated with it.
 
-Two commands are installed, `netzy` and the short `nz`. They are the same. No device images, no virtual machines and no administrator rights are needed.
-
-## Start
+## The first five minutes
 
 ```
-nz new two-routers          a ready-made lab in this folder (nz templates lists them)
+nz new two-routers          a ready-made lab in this folder
 nz show                     devices, addresses, cables
 nz trace PC1 PC2            one packet, step by step
-nz live                     the network at work, slowly enough to read along (--step waits for Enter)
-nz new company              internet, firewall, server, printer, and phone and laptop on the Wi-Fi
-nz new bundle               cables between switches that work as one (LACP)
-nz new vpn                  two offices joined through the internet by an encrypted tunnel
-nz vpn R1 R2                a VPN between two routers: addresses, key and routes at both ends (--plain, --remove)
-nz new ipv6                 two offices with IPv4 and IPv6 side by side
-nz six                      IPv6 beside the IPv4 of this lab: addresses, routes and OSPFv3 for every device
-nz ping PC1 PC2 --six       the same question over IPv6
-nz new bgp                  a company with two providers, each under its own number
-nz protocols                27 protocols that can be watched
-nz talk ospf                what the devices say to each other: ospf, stp or dhcp
-nz talk http PC1 PC2 --packets   a web page as a table of packets; --packet 6 opens one byte by byte
-nz set R1 "interface gi0/2" "shutdown"   configure a device: all of the lines or none
-nz undo                     take the last change back (nz redo does it again)
-nz capture a.pcap PC1 PC2   record it for Wireshark
-nz read a.pcap              open a recording of Wireshark; --packet 6 opens one byte by byte
-nz discover --draw          look into the real network, and make a lab of it
 nz R1 "show ip route"       a command on a device
 nz console R1               sit down at the device: Tab, ? and history work
-nz gui                      the same lab in Netzy Lab, the graphical program (not public yet)
-nz plan Sales=20 IT=5 --guests       a whole network from a few answers, with the reasons
-nz recipes                  templates with values to fill in, for eight vendors
-nz push COM3 access-switch --vendor cisco    load one into a real switch over its console cable
+nz live                     the network at work (--step waits for Enter)
 ```
 
-```
-$ nz trace PC1 PC2
-PC1 to 192.168.2.10
+Now break something and look again:
 
-       0 ms  PC1        eth0        send     ICMP echo request 1
-     0.5 ms  SW1        Gi0/24      forward  VLAN 1: 02:4e:5a:00:03:01 is behind this port
-       1 ms  R1         Gi0/1       route    192.168.2.10 matches S 192.168.2.0/24, next hop 10.0.0.2
-       1 ms  R1         Gi0/1       send     ICMP echo request 1
-     1.5 ms  R2         Gi0/0       route    192.168.2.10 matches C 192.168.2.0/24, directly connected
-       ...
+```
+nz set R1 "interface gi0/1" "shutdown"
+nz trace PC1 PC2            says where the packet stopped, and why
+nz undo                     take the change back
 ```
 
-When a packet does not arrive, the trace says where it stopped and why: `VLAN 10 is not allowed on this trunk`, `no route to 192.168.2.10`, `nobody answered the ARP request`.
+When a packet does not arrive, the trace names the reason: `VLAN 10 is not allowed on this trunk`, `no route to 192.168.2.10`, `nobody answered the ARP request`.
 
-Build your own:
+## Contents
+
+[Eight vendors](#eight-vendors) · [Your own lab](#your-own-lab) · [Commands](#commands) · [Ready-made labs](#ready-made-labs) · [A network from answers](#a-network-from-answers) · [Templates for any vendor](#templates-for-any-vendor) · [Watching protocols](#watching-protocols) · [A real device](#a-real-device) · [The real network](#the-real-network) · [What is simulated](#what-is-simulated) · [What is not](#what-is-not) · [As a library](#as-a-library) · [For a user interface](#for-a-user-interface)
+
+## Eight vendors
+
+![The same OSPF network asked on a Cisco, a Huawei and a MikroTik router, each in its own language](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/vendors.png)
+
+Every device answers in its own language, and all of them work in one network. `nz new eight-vendors` puts one of each into a ring.
+
+| | Cisco IOS | Arista EOS | Aruba AOS-CX | Juniper Junos | Huawei VRP | HPE Comware | Nokia SR Linux | MikroTik RouterOS 7 |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| VLANs, trunks, static routes | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Spanning tree | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✓ |
+| OSPF | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| BGP | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| VRRP | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| IPv6 addresses and routes | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| OSPFv3 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | – |
+| Access lists with ports | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| DHCP server | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | relay only | ✓ |
+| NAT behind one address | ✓ | ✓ | – | ✓ | ✓ | ✓ | – | ✓ |
+| Port forwarding, static NAT | ✓ | ✓ | – | – | ✓ | ✓ | – | ✓ |
+| Several cables as one (LACP) | ✓ | ✓ | – | – | ✓ | ✓ | – | – |
+| GRE tunnel | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✓ |
+| IPsec | ✓ | – | – | – | ✓ | ✓ | – | ✓ |
+
+Some gaps are those of the device itself (SR Linux has no spanning tree), the others are still to come here. HPE Comware also stands for H3C. HSRP exists on Cisco.
+
+## Your own lab
 
 ```
 nz new
@@ -75,6 +93,62 @@ nz ping PC1 R1
 ```
 
 The lab is one readable file, `lab.netzy.json`, that fits in Git. `nz load R1 router.cfg` types an existing configuration into a device and lists every line it could not use; `nz export` writes all configurations as files. `nz shell` keeps the lab open, `nz help` shows the rest.
+
+
+## Commands
+
+| Build | |
+|---|---|
+| `nz new [TEMPLATE]` | start a lab in this folder, empty or ready-made |
+| `nz add KIND NAME...` `nz link A B` | devices and cables; `nz unlink`, `nz remove`, `nz rename`, `nz power`, `nz move` |
+| `nz set R1 "interface gi0/2" "shutdown"` | configure a device: all of the lines or none |
+| `nz vendor R1 huawei` | exchange a device for one of another vendor, with its configuration |
+| `nz vpn R1 R2` | a VPN between two routers: addresses, key and routes at both ends (`--plain`, `--check`, `--remove`); alone it lists the tunnels and what is wrong with them |
+| `nz six` | IPv6 beside the IPv4 of this lab: addresses, routes and OSPFv3 for every device |
+| `nz undo` `nz redo` | take the last change back, or do it again |
+
+| Look | |
+|---|---|
+| `nz show` `nz find TEXT` | the network; where a name, address, MAC or VLAN is |
+| `nz ping` `nz traceroute` `nz trace` | the way of a packet (`--six` over IPv6, `--packets` as a table) |
+| `nz live` | the network at work, one conversation after another |
+| `nz talk ospf` | what the devices say to each other; `nz talk http PC1 PC2 --packet 6` opens one packet byte by byte |
+| `nz protocols` | the 27 protocols that can be watched |
+| `nz check` `nz whatif` | mistakes in this lab; what stops when something fails |
+| `nz image net.svg` | draw the network into a picture |
+
+| Files | |
+|---|---|
+| `nz config R1 --to juniper` `nz convert FILE --to V` | a configuration in the language of another vendor |
+| `nz compare X [Y]` | what differs between two devices or files |
+| `nz load` `nz export` | configurations into the lab, and out of it |
+| `nz capture a.pcap PC1 PC2` `nz read a.pcap` | record for Wireshark, open a recording |
+
+| The real world | |
+|---|---|
+| `nz ports` `nz terminal` `nz backup` `nz push` | a real device over its console cable or SSH |
+| `nz discover --draw` | look into the real network, and make a lab of it |
+
+`nz gui` opens the lab in Netzy Lab, the graphical program (not public yet). `nz help` lists everything, `nz help COMMAND` explains one, and `--json` prints results for programs.
+
+## Ready-made labs
+
+| `nz new ...` | |
+|---|---|
+| `two-routers` | two networks behind two routers, joined by static routes |
+| `vlans` | two switches, two VLANs and a trunk between them |
+| `router-on-a-stick` | one router port routes between two VLANs |
+| `l3-switch` | a layer 3 switch routes between VLANs and to a router |
+| `backup-route` | a floating static route takes over when a cable fails |
+| `loop` | three switches in a ring; spanning tree closes one port and opens it when a cable fails |
+| `ospf` | four routers of two vendors find the way around a broken cable by themselves |
+| `company` | internet, firewall, server, printer, and phone and laptop on the Wi-Fi |
+| `two-gateways` | two routers stand in for each other in front of one network |
+| `bundle` | cables between switches that work as one (LACP) |
+| `vpn` | two offices behind NAT and firewall, a Cisco and a Huawei, joined by an encrypted tunnel |
+| `ipv6` | two offices with IPv4 and IPv6 side by side |
+| `bgp` | a company with two providers, each under its own number |
+| `two-vendors` `four-vendors` `eight-vendors` | mixed networks |
 
 ## A network from answers
 
@@ -112,6 +186,24 @@ set interfaces ge-0/0/0 unit 0 family inet address 10.7.0.1/24
 The eight: Cisco IOS, Huawei VRP, Juniper Junos, Nokia SR Linux, Arista EOS, Aruba AOS-CX, HPE Comware (H3C) and MikroTik RouterOS 7. All of them can stand in a lab as well.
 
 `nz convert FILE --to V` and `nz config DEVICE --to V` read and write all eight. What does not carry over is said in a note.
+
+## Watching protocols
+
+27 protocols can be played as real packets, through your lab, with its lists and its translation:
+
+| | |
+|---|---|
+| Network | ARP, STP, LACP, Wi-Fi (WPA2), ICMP, IPv6, UDP, TCP |
+| Between routers | OSPF, BGP, VRRP, IPsec, WireGuard |
+| Services | DHCP, DNS, HTTP, HTTPS, SMTP, IMAP, FTP, SIP |
+| Management | SSH, NTP, SNMP, syslog, TFTP, RADIUS |
+
+```
+nz talk https PC1 PC2                  message by message
+nz talk https PC1 PC2 --packets        as a table of packets
+nz talk https PC1 PC2 --packet 6       one of them byte by byte, with a sentence for every field
+nz capture web.pcap https PC1 PC2      the same for Wireshark
+```
 
 ## A real device
 
@@ -176,9 +268,13 @@ It asks who is there, which of ten usual ports are open, and, where a device ans
 | Menus | MikroTik RouterOS 7: `/ip address add`, `set [find interface=ether1]`, `remove`, `print`, `/export`. Bridges with VLAN filtering, VLAN interfaces, routes, OSPF; every change works at once and is kept |
 | Between vendors | `nz convert FILE` translates a configuration and lists every line it could not carry over. `nz vendor R1 huawei` exchanges a device in the lab; cables and configuration stay |
 
+## What is not
+
 A command that exists on real devices but not here says so (`% netzy does not simulate this command yet.`) instead of pretending. Spanning tree and OSPF are always in the state they settle in, and convergence takes no time. Their messages can be watched and recorded: `nz talk ospf` tells the way from the first hello to the full neighbour, with real hello, database, request, update and acknowledge packets, and `nz talk stp` the election of the root. A loop of switches without spanning tree ends as a reported broadcast storm. Bundles on Juniper, Nokia, MikroTik and Aruba, OSPFv3 on Nokia and MikroTik, access lists for IPv6, and IS-IS are planned on the same engine; until then a device exchanged for one of these says what was left out.
 
-## Python
+## As a library
+
+### Python
 
 ```python
 from netzy import Lab
@@ -191,7 +287,7 @@ print(result["received"], "of", result["sent"])
 lab.save("lab.netzy.json")
 ```
 
-## JavaScript
+### JavaScript
 
 ```js
 import { Lab } from 'netzy-js';                  // Node
@@ -202,7 +298,7 @@ console.log(lab.run('SW1', 'show vlan brief'));
 const { events } = lab.ping('PC1', 'PC3', { trace: true });
 ```
 
-## Rust
+### Rust
 
 ```rust
 use netzy::Engine;
@@ -236,6 +332,12 @@ Every operation is a JSON request, `{"op": "ping", "from": "PC1", "to": "PC2"}`,
 | `ping` `traceroute` `events` `advance` | send packets and receive every step with time, device, port and frame, ready to animate |
 
 The state of a lab contains nothing vendor specific. Command languages sit on top of it.
+
+## Versions and questions
+
+What changed in a version stands on the [releases page](https://github.com/bayramkotan/netzy/releases). Something behaves differently from the real device? [Open an issue](https://github.com/bayramkotan/netzy/issues) with the lab file, the command and what the device says.
+
+From source: `cargo build --release`, and `cargo test` runs the tests.
 
 ## License
 
