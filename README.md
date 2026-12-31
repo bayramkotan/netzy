@@ -120,6 +120,7 @@ nz ports                                     the cables on this computer
 nz terminal /dev/ttyUSB0                     sit down at the device; Ctrl+] leaves
 nz backup COM3 --vendor huawei               its configuration, into a file
 nz backup admin@10.0.0.1 --vendor cisco      the same over SSH; --old speaks with old devices too
+nz push admin@10.0.0.1 config.txt --via me@pc.example --vendor cisco    over a computer that reaches the device
 nz push COM3 access-switch --vendor cisco --set hostname=SW7
 ```
 
@@ -127,7 +128,7 @@ nz push COM3 access-switch --vendor cisco --set hostname=SW7
 
 On a device that is not empty, `push` for Junos, SR Linux and RouterOS also takes away what stands in the way of the new text, such as an old address or VLAN of the same port, and changes what is there already instead of adding it twice.
 
-SSH goes through the `ssh` program of the computer, with your keys, or with a password that is asked for and not stored. The key of a new device is taken when it is seen for the first time; if it changes later, the connection is refused.
+SSH goes through the `ssh` program of the computer, with your keys, or with a password that is asked for and not stored. The key of a new device is taken when it is seen for the first time; if it changes later, the connection is refused. With `--via` the computer in between is entered first and the device from there (`ssh -W`); nothing is installed on it, and each of them gets only its own password.
 
 This part was tested against the simulated devices on a serial line and with a stand-in for `ssh`, not yet against hardware of every vendor. Read what it is about to type.
 

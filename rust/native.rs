@@ -98,9 +98,9 @@ impl Host for Native {
     fn wire(&mut self, port: &str, baud: u32) -> Result<Box<dyn Wire>, String> {
         Ok(Box::new(crate::desk::Serial::open(port, baud)?))
     }
-    fn ssh(&mut self, to: &str, password: Option<&str>, old: bool) -> Result<Box<dyn Wire>, String> {
+    fn ssh(&mut self, to: &str, password: Option<&str>, old: bool, via: crate::ssh::Via) -> Result<Box<dyn Wire>, String> {
         let alone = !self.tty();
-        Ok(Box::new(crate::ssh::Ssh::open(to, password, old, alone)?))
+        Ok(Box::new(crate::ssh::Ssh::open(to, password, old, alone, via)?))
     }
     fn read_bytes(&mut self, path: &str) -> Result<Vec<u8>, String> {
         std::fs::read(path).map_err(|e| format!("{path}: {e}"))

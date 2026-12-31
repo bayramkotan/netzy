@@ -1,6 +1,6 @@
 [package]
 name = "netzy"
-version = "0.1.3"
+version = "0.1.5"
 edition = "2021"
 rust-version = "1.87"
 description = "A network engine: build a topology, type real device commands, and follow every packet. Library, command line and JSON interface"
@@ -30,6 +30,8 @@ doc = false
 
 [features]
 python = ["dep:pyo3"]
+# SSH without the ssh program of the system: for phones.
+own-ssh = ["dep:russh", "dep:tokio"]
 
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -37,6 +39,8 @@ pyo3 = { version = "0.30", features = ["abi3-py310", "extension-module"], option
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 crossterm = "0.29"
+russh = { version = "0.67", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-cbc", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa", "hash-sha1"], optional = true }
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "sync", "macros"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

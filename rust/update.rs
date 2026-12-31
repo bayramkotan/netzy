@@ -24,6 +24,8 @@ enum Kind {
     Npm,
     /// One file from the release page.
     File,
+    /// It came with Netzy Lab and is renewed with it.
+    Lab,
 }
 
 impl Kind {
@@ -35,6 +37,7 @@ impl Kind {
             Kind::Cargo => "cargo",
             Kind::Npm => "npm",
             Kind::File => "release file",
+            Kind::Lab => "with Netzy Lab",
         }
     }
 }
@@ -55,7 +58,14 @@ struct Place {
     home: String,
     data: String,
     path: Vec<String>,
+    /// Where Netzy Lab is, or would be put.
+    lab: String,
+    /// The package manager of the system put it there: only that may replace it.
+    packaged: bool,
 }
+
+/// Where the .deb, .rpm and Arch packages put Netzy Lab.
+const PACKAGED: &str = "/usr/lib/netzy-lab";
 
 fn numbers(v: &str) -> Vec<u64> {
     v.trim().trim_start_matches('v').split('.').map(|p| p.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0)).collect()
@@ -68,14 +78,22 @@ pub fn newer(a: &str, b: &str) -> bool {
 fn place(h: &mut dyn Host) -> Place {
     let i = h.info();
     let t = |k: &str| i[k].as_str().unwrap_or("").to_string();
-    Place {
+    let mut p = Place {
         windows: t("os") == "windows",
         os: t("os"),
         arch: t("arch"),
         home: t("home"),
         data: t("data"),
         path: i["path"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(String::from)).collect(),
+        lab: String::new(),
+        packaged: false,
+    };
+    p.lab = if p.windows { p.join(&[&p.data, "Programs", "netzy-lab"]) } else { p.join(&[&p.home, ".local", "opt", "netzy-lab"]) };
+    if p.os == "linux" && !h.exists(&p.lab_program()) && h.exists(&format!("{PACKAGED}/netzy_lab")) {
+        p.lab = PACKAGED.into();
+        p.packaged = true;
     }
+    p
 }
 
 impl Place {
@@ -90,7 +108,7 @@ impl Place {
         }
     }
     fn lab(&self) -> String {
-        if self.windows { self.join(&[&self.data, "Programs", "netzy-lab"]) } else { self.join(&[&self.home, ".local", "opt", "netzy-lab"]) }
+        self.lab.clone()
     }
     fn lab_program(&self) -> String {
         self.join(&[&self.lab(), if self.windows { "netzy_lab.exe" } else { "netzy_lab" }])
@@ -131,7 +149,7 @@ fn latest(h: &mut dyn Host, k: Kind) -> Result<String, String> {
         Kind::Pip | Kind::Pipx | Kind::Uv => ("https://pypi.org/pypi/netzy/json".into(), &["info", "version"]),
         Kind::Cargo => ("https://crates.io/api/v1/crates/netzy".into(), &["crate", "max_version"]),
         Kind::Npm => ("https://registry.npmjs.org/netzy-js/latest".into(), &["version"]),
-        Kind::File => (format!("https://api.github.com/repos/{REPO}/releases/latest"), &["tag_name"]),
+        Kind::File | Kind::Lab => (format!("https://api.github.com/repos/{REPO}/releases/latest"), &["tag_name"]),
     };
     let v = fetch(h, &url)?;
     let v = at.iter().fold(&v, |v, k| &v[*k]);
@@ -160,7 +178,12 @@ fn copies(h: &mut dyn Host, p: &Place) -> Vec<Copy> {
             let near = p.join(&[&d, "node_modules", "netzy-js"]);
             let pipx = [p.join(&[&p.home, "pipx", "venvs", "netzy"]), p.join(&[&p.data, "pipx", "pipx", "venvs", "netzy"])];
             let mut python = String::new();
-            let kind = if r.contains("/node_modules/netzy-js/") || p.windows && h.exists(&near) {
+            // On Windows a small nz.cmd leads to the program inside Netzy Lab.
+            let lab = p.lab().replace('\\', "/").to_lowercase() + "/";
+            let leads = p.windows && n.ends_with(".cmd") && h.read(&file).is_ok_and(|t| t.contains("\\netzy-lab\\nz.exe"));
+            let kind = if leads || r.starts_with(&lab) || r.starts_with("/usr/lib/netzy-lab/") {
+                Kind::Lab
+            } else if r.contains("/node_modules/netzy-js/") || p.windows && h.exists(&near) {
                 Kind::Npm
             } else if r.contains("/pipx/") && r.contains("/venvs/netzy/") || p.windows && d.to_lowercase().ends_with(".local\\bin") && pipx.iter().any(|x| h.exists(x)) {
                 Kind::Pipx
@@ -253,6 +276,7 @@ fn update_copy(h: &mut dyn Host, p: &Place, c: &Copy, to: &str) -> Result<(), St
             cmd.extend(["install".into(), "-g".into(), format!("netzy-js@{to}")]);
             show(h, &cmd.iter().map(String::as_str).collect::<Vec<_>>())
         }
+        Kind::Lab => Err("it is renewed with Netzy Lab".into()),
         Kind::File => {
             let arch = match (p.os.as_str(), p.arch.as_str()) {
                 ("linux", "x86_64") => "linux-x86_64",
@@ -321,10 +345,28 @@ pub fn lab_latest(h: &mut dyn Host) -> Result<String, String> {
     }
 }
 
+/// A package of the system is replaced by the next package; this needs the administrator and is left to the user.
+fn by_package(h: &mut dyn Host, v: &str) -> String {
+    let (file, with) = [
+        ("/usr/bin/pacman", format!("netzy-lab_v{v}_linux-x86_64.pkg.tar.zst"), "pacman -U"),
+        ("/usr/bin/apt", format!("netzy-lab_v{v}_linux-x86_64.deb"), "apt install"),
+        ("/usr/bin/zypper", format!("netzy-lab_v{v}_linux-x86_64.rpm"), "zypper install --allow-unsigned-rpm"),
+        ("/usr/bin/dnf", format!("netzy-lab_v{v}_linux-x86_64.rpm"), "dnf install"),
+    ]
+    .into_iter()
+    .find(|x| h.exists(x.0))
+    .map(|x| (x.1, x.2))
+    .unwrap_or((format!("netzy-lab_v{v}_linux-x86_64.rpm"), "rpm -U"));
+    format!("Netzy Lab was installed as a package here, and the next package replaces it:\n    gh release download v{v} -R {LAB} -p {file} -D /tmp --clobber\n    sudo {with} /tmp/{file}")
+}
+
 /// Downloads Netzy Lab and installs it for this user.
 /// On Windows a running program cannot be replaced: with `after`, the installation waits for that process to end.
 pub fn lab_install(h: &mut dyn Host, v: &str, after: Option<u64>) -> Result<(), String> {
     let p = place(h);
+    if p.packaged {
+        return Err(by_package(h, v));
+    }
     let asset = p.lab_asset(v).ok_or("Netzy Lab runs on 64-bit Linux and Windows")?;
     let dir = p.temp();
     h.write(&p.join(&[&dir, "about.txt"]), "Files of netzy update. May be deleted.\n")?;
@@ -379,6 +421,10 @@ pub fn update(h: &mut dyn Host, check: bool, as_json: bool) -> Result<i32, Strin
     let mut list = copies(h, &p);
     let mut known: Vec<(Kind, Result<String, String>)> = vec![];
     for c in &mut list {
+        if c.kind == Kind::Lab {
+            c.latest = Ok(c.version.clone());
+            continue;
+        }
         let k = if matches!(c.kind, Kind::Pipx | Kind::Uv) { Kind::Pip } else { c.kind };
         if !known.iter().any(|x| x.0 == k) {
             let v = latest(h, k);
@@ -388,7 +434,7 @@ pub fn update(h: &mut dyn Host, check: bool, as_json: bool) -> Result<i32, Strin
     }
     let lab = lab_version(h);
     let lab_new = lab.as_ref().map(|_| lab_latest(h));
-    let old = |c: &Copy| c.latest.as_ref().is_ok_and(|l| c.version == "?" || newer(l, &c.version));
+    let old = |c: &Copy| c.kind != Kind::Lab && c.latest.as_ref().is_ok_and(|l| c.version == "?" || newer(l, &c.version));
     let lab_old = matches!((&lab, &lab_new), (Some(a), Some(Ok(b))) if newer(b, a));
     if as_json {
         let rows: Vec<Value> = list.iter().map(|c| json!({"paths": c.at, "source": c.kind.name(), "installed": c.version, "latest": c.latest.as_ref().ok(), "error": c.latest.as_ref().err(), "update": old(c)})).collect();
@@ -402,6 +448,7 @@ pub fn update(h: &mut dyn Host, check: bool, as_json: bool) -> Result<i32, Strin
     let mut rows: Vec<[String; 5]> = vec![];
     for c in &list {
         let (new, word) = match &c.latest {
+            Ok(_) if c.kind == Kind::Lab => ("-".into(), "comes with Netzy Lab"),
             Ok(l) if old(c) => (l.clone(), "update"),
             Ok(l) if newer(&c.version, l) => (l.clone(), "newer than the published one"),
             Ok(l) => (l.clone(), "up to date"),
@@ -511,4 +558,112 @@ pub fn gui(h: &mut dyn Host, file: Option<&str>) -> Result<i32, String> {
     cmd.extend(full.as_deref());
     h.exec(&cmd, How::Detach).map_err(|e| format!("Netzy Lab does not start: {e}"))?;
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edit::Key;
+    use std::collections::HashMap;
+
+    /// A computer that is only a list of files and answers.
+    struct Pc {
+        os: &'static str,
+        path: Vec<&'static str>,
+        files: HashMap<&'static str, &'static str>,
+        links: HashMap<&'static str, &'static str>,
+        ran: Vec<String>,
+        out: String,
+    }
+    impl Host for Pc {
+        fn read(&mut self, p: &str) -> Result<String, String> {
+            self.files.get(p).map(|s| s.to_string()).ok_or("no".into())
+        }
+        fn write(&mut self, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn exists(&mut self, p: &str) -> bool {
+            self.files.contains_key(p) || self.links.contains_key(p)
+        }
+        fn print(&mut self, t: &str) {
+            self.out += t;
+        }
+        fn error(&mut self, t: &str) {
+            self.out += t;
+        }
+        fn line(&mut self) -> Option<String> {
+            None
+        }
+        fn tty(&mut self) -> bool {
+            false
+        }
+        fn color(&mut self) -> bool {
+            false
+        }
+        fn columns(&mut self) -> usize {
+            80
+        }
+        fn raw(&mut self, _: bool) {}
+        fn key(&mut self) -> Option<Key> {
+            None
+        }
+        fn info(&mut self) -> Value {
+            json!({"os": self.os, "arch": "x86_64", "home": if self.os == "windows" { "C:\\Users\\b" } else { "/home/b" }, "data": "C:\\Users\\b\\AppData\\Local", "path": self.path})
+        }
+        fn real(&mut self, p: &str) -> String {
+            self.links.get(p).copied().unwrap_or(p).into()
+        }
+        fn exec(&mut self, cmd: &[&str], _: How) -> Result<(i32, String), String> {
+            let c = cmd.join(" ");
+            self.ran.push(c.clone());
+            Ok((0, if c.ends_with("--version") {
+                "netzy 0.0.1".into()
+            } else if c.starts_with("gh release view") {
+                "v9.0.0".into()
+            } else if c.contains("releases/latest") {
+                r#"{"tag_name":"v9.0.0"}"#.into()
+            } else {
+                "[]".into()
+            }))
+        }
+    }
+
+    const VERSION: &str = r#"{"version":"0.1.0"}"#;
+
+    #[test]
+    fn a_package_of_the_system_is_left_to_its_package_manager() {
+        let mut h = Pc {
+            os: "linux",
+            path: vec!["/usr/bin"],
+            files: HashMap::from([("/usr/lib/netzy-lab/netzy_lab", ""), ("/usr/lib/netzy-lab/data/flutter_assets/version.json", VERSION), ("/usr/bin/apt", "")]),
+            links: HashMap::from([("/usr/bin/nz", "/usr/lib/netzy-lab/nz"), ("/usr/bin/netzy", "/usr/lib/netzy-lab/nz")]),
+            ran: vec![],
+            out: String::new(),
+        };
+        assert_eq!(update(&mut h, false, false), Ok(1));
+        assert!(h.out.contains("comes with Netzy Lab") && h.out.contains("sudo apt install /tmp/netzy-lab_v9.0.0_linux-x86_64.deb"), "{}", h.out);
+        assert!(!h.ran.iter().any(|c| c.starts_with("gh release download") || c.starts_with("curl -fSL")), "{:?}", h.ran);
+        // It is still the one that opens.
+        assert_eq!(gui(&mut h, None), Ok(0));
+        assert_eq!(h.ran.last().unwrap(), "/usr/lib/netzy-lab/netzy_lab");
+    }
+
+    #[test]
+    fn the_nz_of_netzy_lab_is_not_updated_by_itself() {
+        let dir = "C:\\Users\\b\\AppData\\Local\\Microsoft\\WindowsApps";
+        let mut h = Pc {
+            os: "windows",
+            path: vec![dir, "C:\\tools"],
+            files: HashMap::from([
+                ("C:\\Users\\b\\AppData\\Local\\Microsoft\\WindowsApps\\nz.cmd", "@\"C:\\Users\\b\\AppData\\Local\\Programs\\netzy-lab\\nz.exe\" %*"),
+                ("C:\\tools\\nz.exe", ""),
+            ]),
+            links: HashMap::new(),
+            ran: vec![],
+            out: String::new(),
+        };
+        let p = place(&mut h);
+        let kinds: Vec<Kind> = copies(&mut h, &p).iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, [Kind::Lab, Kind::File]);
+    }
 }

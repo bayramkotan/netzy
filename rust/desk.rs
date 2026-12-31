@@ -183,6 +183,29 @@ fn job(w: &mut dyn Wire, q: &Value, seen: &mut dyn FnMut(&[u8])) -> Result<Value
     }
 }
 
+/// `via` is a computer in between, with `via_password`. `known` is where a phone keeps the keys of the devices:
+/// it has no ssh program, and the SSH of our own is taken.
+fn over_ssh(port: &str, q: &Value) -> Result<Box<dyn Wire>, String> {
+    let via = q["via"].as_str().filter(|v| !v.is_empty());
+    #[cfg(feature = "own-ssh")]
+    if let Some(known) = q["known"].as_str() {
+        use crate::own_ssh::{Own, Stop};
+        let mut stops = vec![];
+        if let Some(v) = via {
+            stops.push(Stop::read(v, q["via_password"].as_str().unwrap_or(""))?);
+        }
+        stops.push(Stop::read(port, q["password"].as_str().unwrap_or(""))?);
+        // Only the one whose new key somebody has agreed to.
+        if let Some(who) = q["renew"].as_str() {
+            for (n, s) in stops.iter().enumerate().filter(|x| x.1.host == who) {
+                crate::own_ssh::forget(known.as_ref(), &crate::ssh::alias(&s.host, n.checked_sub(1).map(|i| stops[i].host.as_str())), s.port)?;
+            }
+        }
+        return Ok(Box::new(Own::open(stops, q["old"] == true, known.into())));
+    }
+    Ok(Box::new(crate::ssh::Ssh::open(port, q["password"].as_str(), q["old"] == true, true, via.map(|v| (v, q["via_password"].as_str())))?))
+}
+
 /// `{"op": "ports" | "open" | "type" | "job" | "poll" | "stop" | "close"}`
 pub fn ask(q: &str) -> String {
     let q: Value = serde_json::from_str(q).unwrap_or_default();
@@ -223,7 +246,7 @@ fn answer(q: &Value) -> Result<Value, String> {
             }
             let port = q["port"].as_str().unwrap_or("");
             let wire: Box<dyn Wire> = if port.contains('@') {
-                Box::new(crate::ssh::Ssh::open(port, q["password"].as_str(), q["old"] == true, true)?)
+                over_ssh(port, q)?
             } else {
                 Box::new(Serial::open(port, q["baud"].as_u64().unwrap_or(9600) as u32)?)
             };

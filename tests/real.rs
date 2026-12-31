@@ -187,9 +187,7 @@ fn a_backup_over_ssh() {
     let dir = std::env::temp_dir().join(format!("netzy-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let fake = dir.join("ssh");
-    std::fs::write(
-        &fake,
-        r##"#!/bin/sh
+    let direct = r##"#!/bin/sh
 p=$("$SSH_ASKPASS" "admin@10.0.0.1's password: ")
 echo "Warning: Permanently added '10.0.0.1' to the list of known hosts." >&2
 [ "$p" = 'Good "one" $x' ] || { echo "admin@10.0.0.1: Permission denied (password)." >&2; exit 255; }
@@ -201,19 +199,44 @@ stdbuf -o0 tr '\r' '\n' | while IFS= read -r l; do
     *) printf '%s\r\nR9#' "$l";;
   esac
 done
-"##,
-    )
-    .unwrap();
+"##;
+    std::fs::write(&fake, direct).unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::env::set_var("PATH", format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()));
     let read = |password: &str| -> Result<String, String> {
-        let mut w = netzy::ssh::Ssh::open("admin@10.0.0.1", Some(password), false, true)?;
+        let mut w = netzy::ssh::Ssh::open("admin@10.0.0.1", Some(password), false, true, None)?;
         let mut seen = |_: &[u8]| {};
         let mut ask = |_: Ask| None;
         let mut t = Talk::new(&mut w, netzy::model::Vendor::Cisco, &mut seen, &mut ask);
         t.enter()?;
         t.backup()
     };
+    // Over a computer in between: it is asked first, and its password never goes to the device.
+    std::fs::write(
+        &fake,
+        r##"#!/bin/sh
+case "$*" in *"ProxyCommand=ssh "*"-W 10.0.0.1:22 me@pc.example -o HostKeyAlias=10.0.0.1_behind_pc.example"*);; *) echo "wrong: $*" >&2; exit 255;; esac
+p=$("$SSH_ASKPASS" "me@pc.example's password: ")
+[ "$p" = 'first' ] || { echo "me@pc.example: Permission denied (password)." >&2; echo "Connection closed by UNKNOWN port 65535" >&2; exit 255; }
+p=$("$SSH_ASKPASS" "admin@10.0.0.1's password: ")
+[ "$p" = 'second' ] || { echo "admin@10.0.0.1: Permission denied (password)." >&2; exit 255; }
+printf 'R9#'
+sleep 5
+"##,
+    )
+    .unwrap();
+    let over = |one: &str, two: &str| -> Result<(), String> {
+        let mut w = netzy::ssh::Ssh::open("admin@10.0.0.1", Some(two), false, true, Some(("me@pc.example", Some(one))))?;
+        loop {
+            if netzy::console::Wire::take(&mut w)? == b"R9#" {
+                return Ok(());
+            }
+        }
+    };
+    over("first", "second").unwrap();
+    assert_eq!(over("no", "second").unwrap_err(), "pc.example, the computer in between, did not accept this name and password");
+    assert_eq!(over("first", "no").unwrap_err(), "the device did not accept this name and password");
+    std::fs::write(&fake, direct).unwrap();
     let c = read("Good \"one\" $x").unwrap();
     assert!(c.contains("hostname R9") && c.contains(" ip address 10.0.0.1"), "{c}");
     assert_eq!(read("wrong").unwrap_err(), "the device did not accept this name and password");

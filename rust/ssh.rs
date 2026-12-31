@@ -16,6 +16,9 @@ pub struct Ssh {
     /// The last words, for the reason when it ends.
     last: Vec<u8>,
     helper: Option<PathBuf>,
+    /// The computer in between, and the name the device's key is remembered by.
+    via: Option<String>,
+    alias: String,
 }
 
 /// `admin@10.0.0.1` or `admin@10.0.0.1:2222`: the target and the port.
@@ -29,11 +32,20 @@ pub fn target(s: &str) -> Option<(String, String)> {
     (fine(user, "._+-") && fine(host, ".:-") && port.parse::<u16>().is_ok_and(|p| p > 0)).then(|| (format!("{user}@{host}"), port.into()))
 }
 
+/// A computer that is reached first, and from there the device: `user@computer` and its password (none: a key).
+pub type Via<'a> = Option<(&'a str, Option<&'a str>)>;
+
+/// The name a key is remembered by: behind another computer 192.168.1.1 is somebody else than here.
+pub fn alias(host: &str, via: Option<&str>) -> String {
+    via.map(|v| format!("{host}_behind_{v}")).unwrap_or(host.into())
+}
+
 /// ssh asks a program for the password. This one only repeats what ssh itself was started with, so that the
-/// password never stands in a file or in the list of running programs.
+/// password never stands in a file or in the list of running programs. With two passwords the computer in between
+/// is asked first: the first answer is for it, and an empty folder beside the program remembers that it was given.
 fn helper() -> Result<PathBuf, String> {
     let name = format!("netzy-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
-    let (ext, text) = if cfg!(windows) { ("cmd", "@powershell -NoProfile -Command \"[Console]::Out.WriteLine($env:NETZY_SECRET)\"\r\n") } else { ("sh", "#!/bin/sh\nprintf '%s\\n' \"$NETZY_SECRET\"\n") };
+    let (ext, text) = if cfg!(windows) { ("cmd", "@echo off\r\nif not defined NETZY_FIRST goto last\r\nmkdir \"%~f0.1\" 2>nul || goto last\r\npowershell -NoProfile -Command \"[Console]::Out.WriteLine($env:NETZY_FIRST)\"\r\nexit /b 0\r\n:last\r\npowershell -NoProfile -Command \"[Console]::Out.WriteLine($env:NETZY_SECRET)\"\r\n") } else { ("sh", "#!/bin/sh\nif [ -n \"$NETZY_FIRST\" ] && mkdir \"$0.1\" 2>/dev/null; then printf '%s\\n' \"$NETZY_FIRST\"; else printf '%s\\n' \"$NETZY_SECRET\"; fi\n") };
     let path = std::env::temp_dir().join(format!("{name}.{ext}"));
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create_new(true);
@@ -46,7 +58,7 @@ fn helper() -> Result<PathBuf, String> {
 impl Ssh {
     /// Without a password ssh asks for it itself, in the terminal, or uses a key. `old`: also the ciphers of old devices.
     /// `alone`: nobody sits at a terminal and could be asked.
-    pub fn open(to: &str, password: Option<&str>, old: bool, alone: bool) -> Result<Ssh, String> {
+    pub fn open(to: &str, password: Option<&str>, old: bool, alone: bool, via: Via) -> Result<Ssh, String> {
         let (who, port) = target(to).ok_or(format!("{to} is not written like admin@10.0.0.1"))?;
         let mut c = Command::new("ssh");
         c.args(["-tt", "-e", "none", "-p", &port, "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=10", "-o", "NumberOfPasswordPrompts=1", "-o", "ServerAliveInterval=20"]);
@@ -55,13 +67,36 @@ impl Ssh {
         }
         c.env("TERM", "vt100");
         let password = password.filter(|p| !p.is_empty());
-        if password.is_none() && alone {
+        let host = who.split_once('@').map(|x| x.1).unwrap_or("").to_string();
+        let mut name = host.clone();
+        let mut first = None;
+        if let Some((pc, secret)) = via {
+            let (pc, pc_port) = target(pc).ok_or(format!("{pc} is not written like admin@10.0.0.1"))?;
+            let pc_host = pc.split_once('@').map(|x| x.1).unwrap_or("");
+            name = alias(&host, Some(pc_host));
+            first = secret.filter(|p| !p.is_empty()).map(String::from);
+            // Whoever has no password is not asked for one: the answers would get mixed up.
+            let how = if first.is_some() { "-o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive" } else if alone || password.is_some() { "-o BatchMode=yes" } else { "" };
+            // Every part has passed `target`: letters, digits and a few signs no shell cares about.
+            let aim = match (host.contains(':'), cfg!(windows)) {
+                (false, _) => format!("{host}:{port}"),
+                (_, true) => format!("[{host}]:{port}"),
+                _ => format!("'[{host}]:{port}'"),
+            };
+            c.arg("-o").arg(format!("ProxyCommand=ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o NumberOfPasswordPrompts=1 -o ServerAliveInterval=20 {how} -p {pc_port} -W {aim} {pc}"));
+            c.arg("-o").arg(format!("HostKeyAlias={name}"));
+        }
+        if password.is_none() && (alone || first.is_some()) {
             c.args(["-o", "BatchMode=yes"]);
         }
         let mut made = None;
-        if let Some(p) = password {
+        if password.is_some() || first.is_some() {
             let h = helper()?;
-            c.env("NETZY_SECRET", p).env("SSH_ASKPASS", &h).env("SSH_ASKPASS_REQUIRE", "force");
+            match (&first, password) {
+                (Some(f), Some(p)) => c.env("NETZY_FIRST", f).env("NETZY_SECRET", p),
+                (one, p) => c.env("NETZY_SECRET", one.as_deref().or(p).unwrap_or("")),
+            };
+            c.env("SSH_ASKPASS", &h).env("SSH_ASKPASS_REQUIRE", "force");
             if std::env::var_os("DISPLAY").is_none() {
                 c.env("DISPLAY", ":0");
             }
@@ -92,12 +127,15 @@ impl Ssh {
                 }
             });
         }
-        Ok(Ssh { child, hear, early: vec![], greeted: false, last: vec![], helper: made })
+        Ok(Ssh { child, hear, early: vec![], greeted: false, last: vec![], helper: made, via: via.map(|v| v.0.split_once('@').map(|x| x.1).unwrap_or("").split(':').next().unwrap_or("").into()), alias: name })
     }
 
     fn done(&mut self) {
         if let Some(h) = self.helper.take() {
-            let _ = std::fs::remove_file(h);
+            let _ = std::fs::remove_file(&h);
+            let mut used = h.into_os_string();
+            used.push(".1");
+            let _ = std::fs::remove_dir(used);
         }
     }
 }
@@ -144,9 +182,21 @@ impl Wire for Ssh {
                 self.done();
                 let t = String::from_utf8_lossy(&self.last).into_owned();
                 let line = t.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_string();
+                if let Some(pc) = &self.via {
+                    // What the computer in between has said stands before the last line, which only says that it is over.
+                    if t.lines().any(|l| l.contains("Permission denied") && l.contains(&format!("@{pc}"))) {
+                        return Err(format!("{pc}, the computer in between, did not accept this name and password"));
+                    }
+                    if t.contains("administratively prohibited") {
+                        return Err(format!("{pc} passes no connections on (AllowTcpForwarding)"));
+                    }
+                    if t.contains("open failed") || t.contains("stdio forwarding failed") {
+                        return Err(format!("{pc} cannot reach the device either"));
+                    }
+                }
                 Err(match line.as_str() {
                     l if l.contains("Permission denied") => "the device did not accept this name and password".into(),
-                    l if l.contains("Host key verification failed") => "this device shows another key than last time. Either it was replaced, or somebody sits in between. If you know why, remove the old key with: ssh-keygen -R ADDRESS".into(),
+                    l if l.contains("Host key verification failed") => format!("this device shows another key than last time. Either it was replaced, or somebody sits in between. If you know why, remove the old key with: ssh-keygen -R {}", self.alias),
                     l if l.contains("no matching") => format!("{l}. An old device; try --old"),
                     l if l.contains("Connection refused") => "nothing listens for SSH there".into(),
                     l if l.contains("timed out") => "no answer from that address".into(),

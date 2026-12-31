@@ -49,7 +49,7 @@ pub trait Host {
         Err(NO_PORT.into())
     }
     /// A device over the network.
-    fn ssh(&mut self, _to: &str, _password: Option<&str>, _old: bool) -> Result<Box<dyn Wire>, String> {
+    fn ssh(&mut self, _to: &str, _password: Option<&str>, _old: bool, _via: Option<(&str, Option<&str>)>) -> Result<Box<dyn Wire>, String> {
         Err(NO_NET.into())
     }
     fn read_bytes(&mut self, path: &str) -> Result<Vec<u8>, String> {
@@ -126,9 +126,9 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("recipes", "", "templates with values to fill in, for one device"),
     ("recipe", "NAME [--set K=VALUE] [--to V]", "write the configuration of a template; NAME can also be a file of yours with {{values}}"),
     ("ports", "", "the console cables on this computer (USB, USB-C, RS-232)"),
-    ("terminal", "PORT [--baud N] | USER@ADDRESS [--old]", "sit down at a real device, over its console cable or over SSH; Ctrl+] leaves"),
-    ("backup", "PORT|USER@ADDRESS --vendor V [FILE]", "read the configuration of a real device into a file; --old speaks with old devices too"),
-    ("push", "PORT|USER@ADDRESS WHAT --vendor V [--save]", "WHAT is a file or a template: load a configuration into a real device: backup first, show what changes, ask, load, compare"),
+    ("terminal", "PORT [--baud N] | USER@ADDRESS [--via USER@COMPUTER] [--old]", "sit down at a real device, over its console cable or over SSH, also from a computer that reaches it (--via); Ctrl+] leaves"),
+    ("backup", "PORT|USER@ADDRESS [--via USER@COMPUTER] --vendor V [FILE]", "read the configuration of a real device into a file; --old speaks with old devices too"),
+    ("push", "PORT|USER@ADDRESS WHAT [--via USER@COMPUTER] --vendor V [--save]", "WHAT is a file or a template: load a configuration into a real device: backup first, show what changes, ask, load, compare"),
     ("gui", "[FILE]", "open this lab in Netzy Lab, the graphical program; installs or updates it first when needed"),
     ("update", "[--check] [--json]", "bring every netzy on this computer and Netzy Lab to the newest version; --check only looks"),
     ("shell", "", "stay in the lab and leave out the nz"),
@@ -170,6 +170,7 @@ struct Args {
     step: bool,
     udp: bool,
     six: bool,
+    via: Option<String>,
     packets: bool,
     packet: Option<u64>,
     old: bool,
@@ -179,7 +180,7 @@ struct Args {
 }
 
 fn parse(list: &[String]) -> Result<Args, String> {
-    let mut a = Args { words: vec![], json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None, baud: 9600, save: false, yes: false, set: vec![], branch: vec![], guests: false, two_lines: false, sturdy: false, at: None, area: None, color: None, id: None, speed: None, step: false, udp: false, six: false, packets: false, packet: None, old: false, draw: false, community: None, snmp: 161 };
+    let mut a = Args { words: vec![], json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None, baud: 9600, save: false, yes: false, set: vec![], branch: vec![], guests: false, two_lines: false, sturdy: false, at: None, area: None, color: None, id: None, speed: None, step: false, udp: false, six: false, via: None, packets: false, packet: None, old: false, draw: false, community: None, snmp: 161 };
     let mut i = 0;
     let mut plain = false;
     while i < list.len() {
@@ -242,6 +243,7 @@ fn parse(list: &[String]) -> Result<Args, String> {
             "-f" | "--file" => a.file = Some(value()?),
             "--vendor" => a.vendor = Some(value()?),
             "--to" => a.to = Some(value()?),
+            "--via" => a.via = Some(value()?),
             "--kind" => a.kind = Some(value()?),
             "--ports" => a.ports = Some(num(k, value()?)?),
             "-n" | "--count" => a.count = Some(num(k, value()?)?),
@@ -519,13 +521,20 @@ impl App<'_> {
     /// The console cable, or SSH when it is written like admin@10.0.0.1.
     fn reach(&mut self, port: &str, a: &Args) -> Result<Box<dyn Wire>, String> {
         let Some((user, rest)) = port.split_once('@') else { return self.h.wire(port, a.baud) };
+        // The computer in between is entered first.
+        let mut first = None;
+        if let Some(v) = &a.via {
+            self.h.print(&format!("Password for {v} (empty: your SSH key): "));
+            first = self.h.secret();
+            self.say("");
+        }
         self.h.print(&format!("Password for {port} (empty: your SSH key): "));
         let p = self.h.secret();
         self.say("");
         // RouterOS: no colours, a wide screen.
         let mikrotik = a.vendor.as_deref().is_some_and(|v| matches!(Vendor::read(v), Ok(Vendor::Mikrotik)));
         let to = if mikrotik && !user.contains('+') { format!("{user}+ct1000w@{rest}") } else { port.to_string() };
-        self.h.ssh(&to, p.as_deref().filter(|p| !p.is_empty()), a.old)
+        self.h.ssh(&to, p.as_deref().filter(|p| !p.is_empty()), a.old, a.via.as_deref().map(|v| (v, first.as_deref())))
     }
 
     fn push(&mut self, port: &str, what: &str, a: &Args) -> Out {

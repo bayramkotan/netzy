@@ -64,6 +64,8 @@ pub mod native;
 pub mod scout;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ssh;
+#[cfg(all(feature = "own-ssh", not(target_arch = "wasm32")))]
+pub mod own_ssh;
 #[cfg(unix)]
 mod tty;
 #[cfg(feature = "python")]
