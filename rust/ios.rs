@@ -21,8 +21,8 @@ pub enum At {
     Acl(String),
     /// A pool of addresses by its name; empty: the server around them.
     Pool(String),
-    /// A route-map by its name.
-    Map(String),
+    /// One step of a route-map or route policy: name and number.
+    Map(String, u32),
     /// BGP by its AS number.
     Bgp(u32),
     /// OSPFv3 by its process number.
@@ -110,7 +110,28 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "UP" "" "show history" "sh-hist"
     "UP" "" "show arp" "sh-arp"
     "UP" "" "show ip arp" "sh-arp"
-    "UP" "" "show cdp neighbors" "sh-cdp"
+    "C" "" "lldp run" "ll-on"
+    "C" "" "no lldp run" "ll-off"
+    "C" "" "cdp run" "ll-cdp"
+    "C" "" "no cdp run" "ll-no-cdp"
+    "I" "" "lldp transmit" "ll-tx"
+    "I" "" "no lldp transmit" "ll-no-tx"
+    "I" "" "lldp receive" "ll-rx"
+    "I" "" "no lldp receive" "ll-no-rx"
+    "I" "" "cdp enable" "ll-if-cdp"
+    "I" "" "no cdp enable" "ll-if-no-cdp"
+    "UP" "" "show lldp" "ls-all"
+    "UP" "" "show lldp neighbors" "ls-near"
+    "UP" "" "show lldp neighbors detail" "ls-detail"
+    "UP" "" "show lldp neighbors IFACE" "ls-near"
+    "UP" "" "show lldp neighbors IFACE detail" "ls-detail"
+    "UP" "" "show lldp interface" "ls-if"
+    "UP" "" "show lldp interface IFACE" "ls-if"
+    "UP" "" "show cdp" "lc-all"
+    "UP" "" "show cdp neighbors" "lc-near"
+    "UP" "" "show cdp neighbors detail" "lc-detail"
+    "UP" "" "show cdp entry *" "lc-entry"
+    "UP" "" "show cdp entry WORD" "lc-entry"
     "P" "" "show running-config" "sh-run"
     "P" "" "show running-config interface IFACE" "sh-run-if"
     "P" "" "show startup-config" "sh-start"
@@ -253,12 +274,6 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "C" "rl" "ip nat inside source route-map WORD interface IFACE overload" "sv-nat-map"
     "C" "rl" "no ip nat inside source route-map WORD interface IFACE overload" "sv-no-nat-map"
     "C" "rl" "no ip nat inside source route-map WORD" "sv-no-nat-map"
-    "C" "rl" "route-map WORD permit <10-10>" "sv-map"
-    "C" "rl" "no route-map WORD" "sv-no-map"
-    "M" "rl" "match ip address WORD" "sv-map-list"
-    "M" "rl" "match interface IFACE" "sv-map-out"
-    "M" "rl" "no match ip address" "sv-map-no-list"
-    "M" "rl" "no match interface" "sv-map-no-out"
     "I" "" "ip helper-address A.B.C.D" "sv-relay"
     "I" "" "no ip helper-address A.B.C.D" "sv-no-relay"
     "I" "" "no ip helper-address" "sv-no-relays"
@@ -382,7 +397,6 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "B" "rl" "no neighbor A.B.C.D" "bg-no-peer"
     "B" "rl" "no neighbor A.B.C.D remote-as" "bg-no-peer"
     "B" "rl" "no neighbor A.B.C.D remote-as <1-4294967295>" "bg-no-peer"
-    "B" "rl" "neighbor A.B.C.D activate" "nothing"
     "B" "rl" "neighbor A.B.C.D description LINE" "bg-desc"
     "B" "rl" "no neighbor A.B.C.D description" "bg-no-desc"
     "B" "rl" "neighbor A.B.C.D shutdown" "bg-shut"
@@ -408,6 +422,174 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "B" "rl" "no redistribute static" "bg-no-static"
     "B" "rl" "redistribute ospf <1-65535>" "bg-ospf"
     "B" "rl" "no redistribute ospf <1-65535>" "bg-no-ospf"
+    "B" "rl" "neighbor A.B.C.D peer-group WORD" "bg-join"
+    "B" "rl" "no neighbor A.B.C.D peer-group" "bg-no-join"
+    "B" "rl" "no neighbor A.B.C.D peer-group WORD" "bg-no-join"
+    "B" "rl" "neighbor A.B.C.D activate" "bg-on-peer"
+    "B" "rl" "no neighbor A.B.C.D activate" "bg-no-on"
+    "B" "rl" "neighbor A.B.C.D password LINE" "bg-key"
+    "B" "rl" "no neighbor A.B.C.D password" "bg-no-key"
+    "B" "rl" "neighbor A.B.C.D timers <0-65535> <0-65535>" "bg-timer"
+    "B" "rl" "no neighbor A.B.C.D timers" "bg-no-timer"
+    "B" "rl" "neighbor A.B.C.D soft-reconfiguration inbound" "bg-soft"
+    "B" "rl" "no neighbor A.B.C.D soft-reconfiguration inbound" "bg-no-soft"
+    "B" "rl" "neighbor A.B.C.D route-reflector-client" "bg-client"
+    "B" "rl" "no neighbor A.B.C.D route-reflector-client" "bg-no-client"
+    "B" "rl" "neighbor A.B.C.D route-map WORD in" "bg-min"
+    "B" "rl" "no neighbor A.B.C.D route-map WORD in" "bg-no-min"
+    "B" "rl" "neighbor A.B.C.D route-map WORD out" "bg-mout"
+    "B" "rl" "no neighbor A.B.C.D route-map WORD out" "bg-no-mout"
+    "B" "rl" "neighbor A.B.C.D prefix-list WORD in" "bg-pin"
+    "B" "rl" "no neighbor A.B.C.D prefix-list WORD in" "bg-no-pin"
+    "B" "rl" "neighbor A.B.C.D prefix-list WORD out" "bg-pout"
+    "B" "rl" "no neighbor A.B.C.D prefix-list WORD out" "bg-no-pout"
+    "B" "rl" "neighbor A.B.C.D send-community" "bg-comm"
+    "B" "rl" "no neighbor A.B.C.D send-community" "bg-no-comm"
+    "B" "rl" "neighbor A.B.C.D send-community both" "bg-comm"
+    "B" "rl" "no neighbor A.B.C.D send-community both" "bg-no-comm"
+    "B" "rl" "neighbor A.B.C.D send-community standard" "bg-comm"
+    "B" "rl" "no neighbor A.B.C.D send-community standard" "bg-no-comm"
+    "B" "rl" "neighbor A.B.C.D send-community extended" "bg-comm"
+    "B" "rl" "no neighbor A.B.C.D send-community extended" "bg-no-comm"
+    "B" "rl" "neighbor WORD peer-group" "bg-group"
+    "B" "rl" "no neighbor WORD peer-group" "bg-no-group"
+    "B" "rl" "neighbor WORD remote-as <1-4294967295>" "bg-peer"
+    "B" "rl" "no neighbor WORD remote-as" "bg-no-peer"
+    "B" "rl" "neighbor WORD description LINE" "bg-desc"
+    "B" "rl" "no neighbor WORD description" "bg-no-desc"
+    "B" "rl" "neighbor WORD shutdown" "bg-shut"
+    "B" "rl" "no neighbor WORD shutdown" "bg-no-shut"
+    "B" "rl" "neighbor WORD ebgp-multihop" "bg-hops"
+    "B" "rl" "neighbor WORD ebgp-multihop <1-255>" "bg-hops"
+    "B" "rl" "no neighbor WORD ebgp-multihop" "bg-no-hops"
+    "B" "rl" "neighbor WORD update-source IFACE" "bg-source"
+    "B" "rl" "no neighbor WORD update-source" "bg-no-source"
+    "B" "rl" "neighbor WORD next-hop-self" "bg-self"
+    "B" "rl" "no neighbor WORD next-hop-self" "bg-no-self"
+    "B" "rl" "neighbor WORD weight <0-65535>" "bg-weight"
+    "B" "rl" "no neighbor WORD weight" "bg-no-weight"
+    "B" "rl" "neighbor WORD default-originate" "bg-default"
+    "B" "rl" "no neighbor WORD default-originate" "bg-no-default"
+    "B" "rl" "neighbor WORD activate" "bg-on-peer"
+    "B" "rl" "no neighbor WORD activate" "bg-no-on"
+    "B" "rl" "neighbor WORD password LINE" "bg-key"
+    "B" "rl" "no neighbor WORD password" "bg-no-key"
+    "B" "rl" "neighbor WORD timers <0-65535> <0-65535>" "bg-timer"
+    "B" "rl" "no neighbor WORD timers" "bg-no-timer"
+    "B" "rl" "neighbor WORD soft-reconfiguration inbound" "bg-soft"
+    "B" "rl" "no neighbor WORD soft-reconfiguration inbound" "bg-no-soft"
+    "B" "rl" "neighbor WORD route-reflector-client" "bg-client"
+    "B" "rl" "no neighbor WORD route-reflector-client" "bg-no-client"
+    "B" "rl" "neighbor WORD route-map WORD in" "bg-min"
+    "B" "rl" "no neighbor WORD route-map WORD in" "bg-no-min"
+    "B" "rl" "neighbor WORD route-map WORD out" "bg-mout"
+    "B" "rl" "no neighbor WORD route-map WORD out" "bg-no-mout"
+    "B" "rl" "neighbor WORD prefix-list WORD in" "bg-pin"
+    "B" "rl" "no neighbor WORD prefix-list WORD in" "bg-no-pin"
+    "B" "rl" "neighbor WORD prefix-list WORD out" "bg-pout"
+    "B" "rl" "no neighbor WORD prefix-list WORD out" "bg-no-pout"
+    "B" "rl" "neighbor WORD send-community" "bg-comm"
+    "B" "rl" "no neighbor WORD send-community" "bg-no-comm"
+    "B" "rl" "neighbor WORD send-community both" "bg-comm"
+    "B" "rl" "no neighbor WORD send-community both" "bg-no-comm"
+    "B" "rl" "neighbor WORD send-community standard" "bg-comm"
+    "B" "rl" "no neighbor WORD send-community standard" "bg-no-comm"
+    "B" "rl" "neighbor WORD send-community extended" "bg-comm"
+    "B" "rl" "no neighbor WORD send-community extended" "bg-no-comm"
+    "B" "rl" "address-family ipv4" "bg-af"
+    "B" "rl" "address-family ipv4 unicast" "bg-af"
+    "B" "rl" "exit-address-family" "bg-af-end"
+    "B" "rl" "bgp default ipv4-unicast" "bg-no-quiet"
+    "B" "rl" "no bgp default ipv4-unicast" "bg-quiet"
+    "B" "rl" "timers bgp <0-65535> <0-65535>" "bg-timers"
+    "B" "rl" "no timers bgp" "bg-no-timers"
+    "B" "rl" "no auto-summary" "nothing"
+    "B" "rl" "no synchronization" "nothing"
+    "B" "rl" "aggregate-address A.B.C.D A.B.C.D" "bg-sum"
+    "B" "rl" "aggregate-address A.B.C.D A.B.C.D summary-only" "bg-sum-only"
+    "B" "rl" "no aggregate-address A.B.C.D A.B.C.D" "bg-no-sum"
+    "B" "rl" "no aggregate-address A.B.C.D A.B.C.D summary-only" "bg-no-sum"
+    "C" "rl" "ip prefix-list WORD permit PREFIX" "ru-pl-p"
+    "C" "rl" "ip prefix-list WORD permit PREFIX le <0-32>" "ru-pl-pl"
+    "C" "rl" "ip prefix-list WORD permit PREFIX ge <0-32>" "ru-pl-pg"
+    "C" "rl" "ip prefix-list WORD permit PREFIX ge <0-32> le <0-32>" "ru-pl-pgl"
+    "C" "rl" "ip prefix-list WORD deny PREFIX" "ru-pl-d"
+    "C" "rl" "ip prefix-list WORD deny PREFIX le <0-32>" "ru-pl-dl"
+    "C" "rl" "ip prefix-list WORD deny PREFIX ge <0-32>" "ru-pl-dg"
+    "C" "rl" "ip prefix-list WORD deny PREFIX ge <0-32> le <0-32>" "ru-pl-dgl"
+    "C" "rl" "ip prefix-list WORD seq <1-4294967295> permit PREFIX" "ru-pl-ps"
+    "C" "rl" "ip prefix-list WORD seq <1-4294967295> permit PREFIX le <0-32>" "ru-pl-psl"
+    "C" "rl" "ip prefix-list WORD seq <1-4294967295> permit PREFIX ge <0-32>" "ru-pl-psg"
+    "C" "rl" "ip prefix-list WORD seq <1-4294967295> permit PREFIX ge <0-32> le <0-32>" "ru-pl-psgl"
+    "C" "rl" "ip prefix-list WORD seq <1-4294967295> deny PREFIX" "ru-pl-ds"
+    "C" "rl" "ip prefix-list WORD seq <1-4294967295> deny PREFIX le <0-32>" "ru-pl-dsl"
+    "C" "rl" "ip prefix-list WORD seq <1-4294967295> deny PREFIX ge <0-32>" "ru-pl-dsg"
+    "C" "rl" "ip prefix-list WORD seq <1-4294967295> deny PREFIX ge <0-32> le <0-32>" "ru-pl-dsgl"
+    "C" "rl" "no ip prefix-list WORD" "ru-no-pl"
+    "C" "rl" "no ip prefix-list WORD seq <1-4294967295>" "ru-no-pl-s"
+    "C" "rl" "route-map WORD" "ru-map"
+    "C" "rl" "route-map WORD permit" "ru-map-p"
+    "C" "rl" "route-map WORD deny" "ru-map-d"
+    "C" "rl" "route-map WORD permit <0-65535>" "ru-map-p"
+    "C" "rl" "route-map WORD deny <0-65535>" "ru-map-d"
+    "C" "rl" "no route-map WORD" "ru-no-map"
+    "C" "rl" "no route-map WORD permit <0-65535>" "ru-no-map-s"
+    "C" "rl" "no route-map WORD deny <0-65535>" "ru-no-map-s"
+    "M" "rl" "match ip address WORD" "ru-list"
+    "M" "rl" "no match ip address" "ru-no-list"
+    "M" "rl" "no match ip address WORD" "ru-no-list"
+    "M" "rl" "match ip address prefix-list WORD" "ru-prefix"
+    "M" "rl" "no match ip address prefix-list" "ru-no-prefix"
+    "M" "rl" "no match ip address prefix-list WORD" "ru-no-prefix"
+    "M" "rl" "match interface IFACE" "ru-out"
+    "M" "rl" "no match interface" "ru-no-out"
+    "M" "rl" "set local-preference <0-4294967295>" "ru-pref"
+    "M" "rl" "no set local-preference" "ru-no-pref"
+    "M" "rl" "no set local-preference <0-4294967295>" "ru-no-pref"
+    "M" "rl" "set metric <0-4294967295>" "ru-med"
+    "M" "rl" "no set metric" "ru-no-med"
+    "M" "rl" "no set metric <0-4294967295>" "ru-no-med"
+    "M" "rl" "set weight <0-65535>" "ru-weight"
+    "M" "rl" "no set weight" "ru-no-weight"
+    "M" "rl" "no set weight <0-65535>" "ru-no-weight"
+    "M" "rl" "set as-path prepend LINE" "ru-path"
+    "M" "rl" "no set as-path prepend" "ru-no-path"
+    "M" "rl" "no set as-path prepend LINE" "ru-no-path"
+    "M" "rl" "set ip next-hop A.B.C.D" "ru-hop"
+    "M" "rl" "no set ip next-hop" "ru-no-hop"
+    "M" "rl" "no set ip next-hop A.B.C.D" "ru-no-hop"
+    "P" "rl" "clear ip bgp *" "nothing"
+    "P" "rl" "clear ip bgp * in" "nothing"
+    "P" "rl" "clear ip bgp * out" "nothing"
+    "P" "rl" "clear ip bgp * soft" "nothing"
+    "P" "rl" "clear ip bgp * soft in" "nothing"
+    "P" "rl" "clear ip bgp * soft out" "nothing"
+    "P" "rl" "clear ip bgp A.B.C.D" "nothing"
+    "P" "rl" "clear ip bgp A.B.C.D in" "nothing"
+    "P" "rl" "clear ip bgp A.B.C.D out" "nothing"
+    "P" "rl" "clear ip bgp A.B.C.D soft" "nothing"
+    "P" "rl" "clear ip bgp A.B.C.D soft in" "nothing"
+    "P" "rl" "clear ip bgp A.B.C.D soft out" "nothing"
+    "UP" "rl" "show ip bgp neighbors" "sb-nei"
+    "UP" "rl" "show ip bgp neighbors A.B.C.D" "sb-nei"
+    "UP" "rl" "show ip bgp neighbors A.B.C.D advertised-routes" "sb-adv"
+    "UP" "rl" "show ip bgp neighbors A.B.C.D routes" "sb-routes"
+    "UP" "rl" "show ip bgp neighbors A.B.C.D received-routes" "sb-rec"
+    "UP" "rl" "show ip bgp A.B.C.D" "sb-net"
+    "UP" "rl" "show ip bgp PREFIX" "sb-net"
+    "UP" "rl" "show bgp ipv4 unicast" "sb-table"
+    "UP" "rl" "show bgp ipv4 unicast summary" "sb-sum"
+    "UP" "rl" "show bgp ipv4 unicast neighbors" "sb-nei"
+    "UP" "rl" "show bgp ipv4 unicast neighbors A.B.C.D" "sb-nei"
+    "UP" "rl" "show bgp" "sb-table"
+    "UP" "rl" "show bgp summary" "sb-sum"
+    "UP" "rl" "show bgp neighbors" "sb-nei"
+    "UP" "rl" "show bgp neighbors A.B.C.D" "sb-nei"
+    "UP" "rl" "show bgp all summary" "sb-sum"
+    "UP" "rl" "show ip prefix-list" "rs-prefix"
+    "UP" "rl" "show ip prefix-list WORD" "rs-prefix"
+    "UP" "rl" "show route-map" "rs-map"
+    "UP" "rl" "show route-map WORD" "rs-map"
     "UP" "rl" "show ip bgp" "sb-table"
     "UP" "rl" "show ip bgp summary" "sb-sum"
     "UP" "rl" "show ip route bgp" "sh-route-b"
@@ -546,18 +728,18 @@ pub static CMDS: &[Cmd] = crate::commands! {
 };
 
 /// What can be set at a neighbour on a real device but not here.
-const PEER_LATER: &str = "activate advertisement-interval allowas-in distribute-list fall-over filter-list inherit local-as maximum-prefix password peer-group prefix-list \
-                          remove-private-as route-map route-reflector-client send-community send-label soft-reconfiguration timers translate-update ttl-security unsuppress-map version";
+const PEER_LATER: &str = "advertisement-interval allowas-in distribute-list fall-over filter-list inherit local-as maximum-prefix \
+                          remove-private-as send-label translate-update ttl-security unsuppress-map version";
 /// Commands of real devices that this version does not simulate, by the mode they start in.
 static LATER: &[(&str, &str)] = &[
     ("P", "debug undebug delete dir boot archive copy telnet ssh clock test monitor vtp"),
     ("UP", "show telnet ssh"),
-    ("C", "aaa access-list alias arp archive boot cdp class-map clock control-plane crypto dot1x enable errdisable event \
-           ip ipv6 key lldp logging login mac monitor ntp policy-map port-channel privilege qos radius route-map router \
+    ("C", "aaa access-list alias arp archive boot class-map clock control-plane crypto dot1x enable errdisable event \
+           ip ipv6 key logging login mac monitor ntp policy-map port-channel privilege qos radius router \
            license mls multilink platform redundancy scheduler security service snmp-server spanning-tree standby system \
            tacacs track username vtp"),
-    ("I", "arp bandwidth carrier-delay cdp channel-group channel-protocol clock crypto delay encapsulation glbp ip ipv6 \
-           keepalive lldp load-interval mdix media-type mls mtu negotiation ntp power service-policy snmp spanning-tree \
+    ("I", "arp bandwidth carrier-delay channel-group channel-protocol clock crypto delay encapsulation glbp ip ipv6 \
+           keepalive load-interval mdix media-type mls mtu negotiation ntp power service-policy snmp spanning-tree \
            storm-control switchport tunnel vrf"),
     ("I", "standby vrrp"),
     ("B", "address-family aggregate-address auto-summary bgp distance maximum-paths neighbor redistribute synchronization table-map timers"),
@@ -576,12 +758,11 @@ static SECTIONS: &[(&str, &str)] = &[
     ("class-map", "config-cmap"),
     ("policy-map", "config-pmap"),
     ("crypto", "config-crypto"),
-    ("route-map", "config-route-map"),
 ];
 
 /// Known top-level words of `show`, to tell "not yet" from "wrong".
-const SHOW_LATER: &str = "access-lists adjacency authentication boot cdp controllers crypto debugging dtp env etherchannel \
-    flash: interfaces inventory ip ipv6 lldp logging mac memory monitor ntp platform port-security power privilege processes \
+const SHOW_LATER: &str = "access-lists adjacency authentication boot controllers crypto debugging dtp env etherchannel \
+    flash: interfaces inventory ip ipv6 logging mac memory monitor ntp platform port-security power privilege processes \
     protocols sdm sessions snmp spanning-tree ssh tcp tech-support terminal track users vtp";
 
 pub const NOT_YET: &str = "% netzy does not simulate this command yet.";
@@ -602,7 +783,8 @@ pub fn prompt(d: &Device, s: &Session) -> String {
             At::If(v) => return format!("{h}(config-if-{})#", short(v)),
             At::Vlan(v) => return format!("{h}(config-vlan-{})#", v[0]),
             At::Router(_) => return format!("{h}(config-router-ospf)#"),
-            At::Bgp(_) => return format!("{h}(config-router-bgp)#"),
+            At::Bgp(_) => return format!("{h}(config-router-bgp{})#", if s.path.is_empty() { "" } else { "-af" }),
+            At::Map(n, _) => return format!("{h}(config-route-map-{n})#"),
             At::Ospf6(_) => return format!("{h}(config-ospfv3)#"),
             At::Gate(..) => return format!("{h}(config-if-vrrp)#"),
             At::Acl(n) => return format!("{h}(config-{}acl-{n})#", if d.acls.get(n).is_some_and(|a| a.basic) { "std-" } else { "" }),
@@ -629,12 +811,13 @@ pub fn prompt(d: &Device, s: &Session) -> String {
         At::If(v) if v.iter().any(|n| n.contains('.')) => format!("{h}(config-subif)#"),
         At::If(_) => format!("{h}(config-if)#"),
         At::Vlan(_) => format!("{h}(config-vlan)#"),
+        At::Bgp(_) if !s.path.is_empty() => format!("{h}(config-router-af)#"),
         At::Router(_) | At::Bgp(_) | At::Area(..) => format!("{h}(config-router)#"),
         At::Gate(..) => format!("{h}(config-if-vrrp)#"),
         At::Ospf6(_) => format!("{h}({})#", if d.vendor == Vendor::Cisco { "config-rtr" } else { "config-router-ospf3" }),
         At::Acl(n) => format!("{h}(config-{}-nacl)#", if d.acls.get(n).is_some_and(|a| a.basic) { "std" } else { "ext" }),
         At::Pool(_) => format!("{h}(dhcp-config)#"),
-        At::Map(_) => format!("{h}(config-route-map)#"),
+        At::Map(..) => format!("{h}(config-route-map)#"),
         At::Vpn(c, _) => format!("{h}({})#", match c { 'K' => "config-isakmp", 'T' => "cfg-crypto-trans", _ => "ipsec-profile" }),
         At::Skip(p) => format!("{h}({p})#"),
     }
@@ -650,7 +833,7 @@ fn letter(at: &At) -> char {
         At::Router(_) | At::Area(..) => 'R',
         At::Acl(_) => 'L',
         At::Pool(_) => 'D',
-        At::Map(_) => 'M',
+        At::Map(..) => 'M',
         At::Bgp(_) => 'B',
         At::Ospf6(_) => 'X',
         At::Gate(..) => 'G',
@@ -660,6 +843,14 @@ fn letter(at: &At) -> char {
 
 /// What Arista EOS says differently, and what it does not have.
 static ARISTA: &[Cmd] = crate::commands! {
+    "B" "rl" "aggregate-address PREFIX" "bg-sum-p"
+    "B" "rl" "aggregate-address PREFIX summary-only" "bg-sum-p-only"
+    "B" "rl" "no aggregate-address PREFIX" "bg-no-sum-p"
+    "B" "rl" "neighbor WORD peer group" "bg-group"
+    "B" "rl" "no neighbor WORD peer group" "bg-no-group"
+    "B" "rl" "neighbor A.B.C.D peer group WORD" "bg-join"
+    "B" "rl" "no neighbor A.B.C.D peer group" "bg-no-join"
+    "B" "rl" "no neighbor A.B.C.D peer group WORD" "bg-no-join"
     "I" "rl" "ipv6 nd ra disabled" "v6i-quiet"
     "I" "rl" "no ipv6 nd ra disabled" "v6i-speak"
     "C" "" "ip access-list WORD" "acl-ext"
@@ -818,6 +1009,16 @@ static ARUBA: &[Cmd] = crate::commands! {
     "UP" "sl" "show mac-address-table" "ar-mac"
     "UP" "" "show arp" "ar-arp"
     "UP" "" "show lldp neighbor-info" "ar-lldp"
+    "C" "" "lldp" "ll-on"
+    "C" "" "no lldp" "ll-off"
+    "UP" "rl" "show bgp ipv4 unicast" "sb-table"
+    "UP" "rl" "show bgp ipv4 unicast summary" "sb-sum"
+    "UP" "rl" "show bgp ipv4 unicast neighbors" "sb-nei"
+    "UP" "rl" "show bgp ipv4 unicast neighbors A.B.C.D" "sb-nei"
+    "B" "rl" "neighbor A.B.C.D activate" "bg-on-peer"
+    "B" "rl" "no neighbor A.B.C.D activate" "bg-no-on"
+    "B" "rl" "address-family ipv4 unicast" "bg-af"
+    "B" "rl" "exit-address-family" "bg-af-end"
     "UP" "rl" "show ip route" "ar-route"
     "UP" "rl" "show ip ospf neighbors" "ar-ospf-nei"
     "UP" "rl" "show ip ospf interface brief" "sh-ospf-brief"
@@ -876,11 +1077,6 @@ static ARUBA: &[Cmd] = crate::commands! {
     "B" "rl" "no network PREFIX" "bg-no-net-p"
     "B" "rl" "redistribute ospf" "bg-ospf"
     "B" "rl" "no redistribute ospf" "bg-no-ospf"
-    "B" "rl" "address-family ipv4 unicast" "nothing"
-    "B" "rl" "exit-address-family" "nothing"
-    "B" "rl" "no neighbor A.B.C.D activate" "nothing"
-    "UP" "rl" "show bgp ipv4 unicast" "sb-table"
-    "UP" "rl" "show bgp ipv4 unicast summary" "sb-sum"
     "UP" "rl" "show vrrp" "sh-vrrp"
     "UP" "rl" "show vrrp brief" "sh-vrrp-brief"
     "C" "rl" "router vrrp enable" "nothing"
@@ -907,7 +1103,7 @@ static ARUBA: &[Cmd] = crate::commands! {
 };
 static NOT_ARUBA: &[&str] = &[
     "ipv6 unicast-routing", "ipv6 router", "ipv6 ospf ", "ipv6 nd ra", "show ipv6 ospf ", "ipv6 enable", "passive-interface IFACE",
-    "show ip bgp", "vrrp", "standby", "address-family ipv4", "show vrrp", "show standby",
+    "show ip bgp", "show bgp", "clear ip bgp", "vrrp", "standby", "address-family ipv4", "exit-address-family", "neighbor WORD", "neighbor A.B.C.D peer-group", "neighbor A.B.C.D activate", "neighbor A.B.C.D password", "neighbor A.B.C.D timers", "neighbor A.B.C.D soft-reconfiguration", "neighbor A.B.C.D route-reflector-client", "neighbor A.B.C.D route-map", "neighbor A.B.C.D prefix-list", "neighbor A.B.C.D send-community", "bgp default", "timers bgp", "auto-summary", "synchronization", "aggregate-address", "ip prefix-list", "show ip prefix-list", "show route-map", "lldp run", "show lldp", "cdp ", "show vrrp", "show standby",
     "ip access-list", "access-list <1-199>", "ip access-group", "show access-lists", "show ip access-lists", "clear access-list",
     "show interfaces", "show ip arp", "show ip ospf neighbor", "show ip interface", "show mac", "show vlan", "show arp", "show cdp", "show ip route", "show spanning-tree", "show ip protocols", "reload", "clear mac", "terminal", "ip domain",
     "ip domain-lookup", "ip default-gateway", "ip route A.B.C.D", "ip routing", "spanning-tree", "encapsulation dot1Q", "switchport", "switchport mode", "ip address A.B.C.D", "network", "passive-interface IFACE", "redistribute static subnets", "redistribute connected subnets", "interface range", "copy running-config",
@@ -916,11 +1112,12 @@ static NOT_ARUBA: &[&str] = &[
 ];
 
 static NOT_ARISTA: &[&str] = &[
-    "tunnel source IFACE", "tunnel mode", "tunnel protection", "crypto ", "show crypto", "encryption", "hash", "authentication", "group", "lifetime", "mode ", "set ",
+    "tunnel source IFACE", "tunnel mode", "tunnel protection", "crypto ", "show crypto", "encryption", "hash", "authentication", "group", "lifetime", "mode ", "set transform-set", "set pfs", "set security",
+    "cdp ", "address-family ipv4 unicast", "match interface", "auto-summary", "synchronization",
     "bgp router-id", "network A.B.C.D mask", "redistribute ospf <1-65535>", "vrrp <1-255> ip", "vrrp <1-255> priority", "standby", "show standby",
     "banner motd LINE", "ip domain-lookup", "ip domain lookup", "ip default-gateway", "ip route A.B.C.D", "spanning-tree mode", "spanning-tree extend", "spanning-tree vlan", "encapsulation dot1Q",
     "switchport mode dynamic", "switchport mode", "switchport nonegotiate", "switchport trunk encapsulation", "ip ospf <1-65535>", "show cdp", "redistribute static subnets", "redistribute connected subnets",
-    "show etherchannel", "ip inspect", "show ip inspect", "route-map", "match", "ip dhcp", "service dhcp", "ip nat inside", "ip nat outside", "show ip dhcp", "show ip nat translations", "clear ip nat", "clear ip dhcp", "default-router", "dns-server", "network A.B.C.D MASK", "domain-name", "lease",
+    "show etherchannel", "ip inspect", "show ip inspect", "ip dhcp", "service dhcp", "ip nat inside", "ip nat outside", "show ip dhcp", "show ip nat translations", "clear ip nat", "clear ip dhcp", "default-router", "dns-server", "network A.B.C.D MASK", "domain-name", "lease",
 ];
 
 /// The table of a vendor: the common one without `not`, and what is its own.
@@ -1068,7 +1265,7 @@ impl Lab {
         };
         let mode = letter(&s.at);
         let mut m = find(mode);
-        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(_)) {
+        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..)) {
             // Global commands work inside a section and leave it.
             let global = find('C');
             if matches!(global, Match::Ok(..)) {
@@ -1107,7 +1304,7 @@ impl Lab {
             _ => {}
         }
         let later = LATER.iter().any(|(ms, w)| ms.contains(mode) && starts(w, first))
-            || matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(_)) && LATER.iter().any(|(ms, w)| *ms == "C" && starts(w, first));
+            || matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..)) && LATER.iter().any(|(ms, w)| *ms == "C" && starts(w, first));
         if mode == 'B' && first.len() >= 3 && "neighbor".starts_with(first) && known.split_whitespace().nth(2).is_some_and(|w| w.len() >= 3 && starts(PEER_LATER, w)) {
             return err("unsupported", NOT_YET);
         }
@@ -1125,6 +1322,9 @@ impl Lab {
         } else if later {
             // "ip address 300.1.1.1" is a mistake, "ip nat inside" is not simulated.
             let two_known = !second.is_empty() && depth_ok(2) && ours.cmds.iter().any(|c| c.pat.trim_start_matches("no ").starts_with(&first[..first.len().min(2)]));
+            if !two_known && dev.kind == Kind::Switch && first.len() >= 4 && "router".starts_with(first) {
+                return err("rejected", "% netzy: this is a layer 2 switch, it does not route. A router or a layer 3 switch does.");
+            }
             if !two_known {
                 return err("unsupported", NOT_YET);
             }
@@ -1143,7 +1343,7 @@ impl Lab {
             return self.ios_help(d, &Session { at: At::Priv, ..Default::default() }, line);
         }
         let table = Table { cmds: available(dev.kind, letter(&s.at), dev.vendor), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() };
-        let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(_)).then(|| line.trim_start().strip_prefix("do ")).flatten();
+        let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..)).then(|| line.trim_start().strip_prefix("do ")).flatten();
         if let Some(rest) = doing {
             return self.ios_help(d, &Session { at: At::Priv, ..Default::default() }, rest);
         }
@@ -1168,7 +1368,7 @@ impl Lab {
         if let (Some(rest), false) = (line.strip_prefix("do "), matches!(s.at, At::User | At::Priv)) {
             return self.ios_complete(d, &Session { at: At::Priv, ..Default::default() }, rest).map(|x| format!("do {x}"));
         }
-        try_mode(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(_)).then(|| try_mode('C')).flatten())
+        try_mode(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..)).then(|| try_mode('C')).flatten())
     }
 
     fn ios_run(&mut self, d: usize, s: &mut Session, id: &str, a: &[String]) -> Reply {
@@ -1200,6 +1400,10 @@ impl Lab {
             "up" => {
                 s.at = match &s.at {
                     At::Config => At::Priv,
+                    At::Bgp(n) if !s.path.is_empty() => {
+                        s.path.clear();
+                        At::Bgp(*n)
+                    }
                     At::Gate(l, _) => At::If(l.clone()),
                     // A pool lies inside its server at Arista and Aruba.
                     At::Pool(n) if !n.is_empty() && self.devices[d].vendor != Vendor::Cisco => At::Pool(String::new()),
@@ -1258,7 +1462,11 @@ impl Lab {
             _ if id.starts_with("ld-") => return self.lag_show(d, id),
             _ if id.starts_with("dr-") => return self.door_run(d, s, id, a),
             _ if id.starts_with("bg-") => return self.bgp_run(d, s, id, a),
-            _ if id.starts_with("sb-") => return self.bgp_show(d, id),
+            _ if id.starts_with("sb-") => return self.bgp_show(d, id, a),
+            _ if id.starts_with("ru-") => return self.rules_run(d, s, id, a),
+            _ if id.starts_with("rs-") => return self.rules_show(d, id, a),
+            _ if id.starts_with("ll-") => return self.meet_run(d, s, id),
+            _ if id.starts_with("ls-") || id.starts_with("lc-") => return self.meet_show(d, id, a),
             "s6-ping" => return self.ping_six(d, a[0].parse().unwrap(), a.get(1).and_then(|n| n.parse().ok()).unwrap_or(5), 100),
             "s6-trace" => return self.trace_six(d, a[0].parse().unwrap()),
             "s6-clear" => self.devices[d].near6.clear(),

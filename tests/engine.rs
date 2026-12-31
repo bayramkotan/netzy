@@ -227,7 +227,7 @@ fn cisco_messages() {
     assert_eq!(x(&mut e, "area 0 authentication")["error"], "unsupported");
     assert_eq!(x(&mut e, "router bgp 65000")["prompt"], "R1(config-router)#");
     assert_eq!(x(&mut e, "neighbor 10.0.0.2 remote-as 65001")["error"], Value::Null);
-    assert_eq!(x(&mut e, "neighbor 10.0.0.2 route-reflector-client")["error"], "unsupported");
+    assert_eq!(x(&mut e, "neighbor 10.0.0.2 maximum-prefix 10")["error"], "unsupported");
     assert_eq!(x(&mut e, "hostname Core")["prompt"], "Core(config)#");
     let r = x(&mut e, "end");
     assert_eq!(r["log"], json!(["%SYS-5-CONFIG_I: Configured from console by console"]));
@@ -304,7 +304,7 @@ fn ios_commands(vendor: &str) {
 fn wrong_requests_are_answered() {
     let mut e = Engine::default();
     for q in [json!(null), json!({"op": "fly"}), json!({"op": "add", "kind": "toaster", "name": "T"}), json!({"op": "add", "kind": "host", "name": "a b"}),
-        json!({"op": "exec", "device": "R1", "command": "x"}), json!({"op": "load", "lab": {"netzy": 12}}), json!({"op": "load", "lab": 5}), json!({"op": "new", "template": "x"})] {
+        json!({"op": "exec", "device": "R1", "command": "x"}), json!({"op": "load", "lab": {"netzy": 13}}), json!({"op": "load", "lab": 5}), json!({"op": "new", "template": "x"})] {
         assert_eq!(e.call(&q)["ok"], false, "{q}");
     }
     assert!(e.call_text("{").contains("not JSON"));
@@ -403,7 +403,7 @@ fn vrp_commands(vendor: &str, kinds: [(&str, &str); 3]) {
             }).collect();
             let line = line.join(" ");
             let into: &[&str] = match mode {
-                "user" => &[], "system" => &["system-view"], "interface" => &["sys", if kind == "router" { &sub } else { &main }], "ospf" => &["sys", "ospf 1"], "ospf area" => &["sys", "ospf 1", "area 0"], "ospfv3" => if vendor == "huawei" { &["sys", "ipv6", "ospfv3 1"] } else { &["sys", "ospfv3 1"] }, "access list" => &["sys", "acl 3000"], "bgp" => &["sys", "bgp 1"], "ike proposal" => &["sys", "ike proposal 5"], "ipsec proposal" => &["sys", if vendor == "comware" { "ipsec transform-set T" } else { "ipsec proposal T" }], "ipsec profile" => &["sys", if vendor == "comware" { "ipsec profile P isakmp" } else { "ipsec profile P" }], "ike peer" => &["sys", if vendor == "comware" { "ike profile P" } else { "ike peer P" }], "ike keychain" => &["sys", "ike keychain K"], "address pool" => &["sys", if vendor == "comware" { "dhcp server ip-pool P" } else { "ip pool P" }], _ => &["sys", "vlan 9"],
+                "user" => &[], "system" => &["system-view"], "interface" => &["sys", if kind == "router" { &sub } else { &main }], "ospf" => &["sys", "ospf 1"], "ospf area" => &["sys", "ospf 1", "area 0"], "ospfv3" => if vendor == "huawei" { &["sys", "ipv6", "ospfv3 1"] } else { &["sys", "ospfv3 1"] }, "access list" => &["sys", "acl 3000"], "bgp" => &["sys", "bgp 1"], "ike proposal" => &["sys", "ike proposal 5"], "ipsec proposal" => &["sys", if vendor == "comware" { "ipsec transform-set T" } else { "ipsec proposal T" }], "ipsec profile" => &["sys", if vendor == "comware" { "ipsec profile P isakmp" } else { "ipsec profile P" }], "ike peer" => &["sys", if vendor == "comware" { "ike profile P" } else { "ike peer P" }], "ike keychain" => &["sys", "ike keychain K"], "route policy" => &["sys", "route-policy M permit node 10"], "address pool" => &["sys", if vendor == "comware" { "dhcp server ip-pool P" } else { "ip pool P" }], _ => &["sys", "vlan 9"],
             };
             let id = format!("s{line}{mode}");
             for l in into {

@@ -198,6 +198,7 @@ impl Lab {
                 for (i, p, pi) in self.neighbours(d) {
                     t.push(format!("{:<19}{:<20}{:<20}{:<19}{}", dev.ifaces[i].name, "-", self.devices[p].base_mac().to_string(), self.devices[p].ifaces[pi].name, self.devices[p].hostname));
                 }
+                t.extend(self.silent(d));
             }
             "sh-vlan" => {
                 t.push("\nRouting instance        VLAN name             Tag          Interfaces".into());
@@ -309,11 +310,6 @@ impl Lab {
     }
 
     /// Devices on the other end of the cables: own port, device, its port.
-    pub(crate) fn neighbours(&self, d: usize) -> Vec<(usize, usize, usize)> {
-        let dev = &self.devices[d];
-        (0..dev.ports).filter(|&i| self.up(d, i)).filter_map(|i| dev.ifaces[i].peer.map(|(p, q, _)| (i, p, q))).filter(|x| self.devices[x.1].kind != Kind::Host).collect()
-    }
-
     fn srl_show(&self, d: usize, id: &str, a: &[String]) -> Reply {
         let dev = &self.devices[d];
         let state = |i: usize| if self.up(d, i) { "up" } else { "down" };
@@ -375,6 +371,7 @@ impl Lab {
             "sh-lldp" => {
                 let rows: Vec<Vec<String>> = self.neighbours(d).into_iter().map(|(i, p, q)| vec![dev.ifaces[i].name.clone(), self.devices[p].base_mac().to_string().to_uppercase(), self.devices[p].hostname.clone(), self.devices[p].ifaces[q].name.clone()]).collect();
                 t.push(boxed(&["Name", "Neighbor", "Neighbor System Name", "Neighbor Port"], &rows));
+                t.extend(self.silent(d));
             }
             "sh-ni" => {
                 let mut rows: Vec<Vec<String>> = vec![vec!["default".into(), "default".into(), "enable".into(), "up".into()]];

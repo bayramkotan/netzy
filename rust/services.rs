@@ -25,13 +25,6 @@ pub struct Nat {
     pub map: String,
 }
 
-/// `route-map NAME permit 10` with what it looks at: a list, an interface.
-#[derive(Clone, PartialEq, Debug, Default)]
-pub struct Choice {
-    pub list: String,
-    pub out: String,
-}
-
 /// A conversation that crossed the translation.
 #[derive(Clone, Debug)]
 pub struct Talk {
@@ -114,8 +107,8 @@ impl Device {
         let name = &self.ifaces[out].name;
         self.nat
             .iter()
-            .filter(|r| if r.map.is_empty() { cisco || r.out == *name } else { self.maps.get(&r.map).is_some_and(|m| m.out.is_empty() || m.out == *name) })
-            .map(|r| Nat { list: self.maps.get(&r.map).map(|m| m.list.clone()).unwrap_or(r.list.clone()), ..r.clone() })
+            .filter(|r| if r.map.is_empty() { cisco || r.out == *name } else { self.policies.get(&r.map).and_then(|l| l.first()).is_some_and(|m| m.out.is_empty() || m.out == *name) })
+            .map(|r| Nat { list: self.policies.get(&r.map).and_then(|l| l.first()).map(|m| m.list.clone()).unwrap_or(r.list.clone()), ..r.clone() })
             .collect()
     }
 }
@@ -459,20 +452,10 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
 
 /// Cisco writes the translation as one global line.
 pub fn nat_config(d: &Device) -> Vec<String> {
-    if d.vendor != Vendor::Cisco || d.nat.is_empty() && d.maps.is_empty() && d.doors.is_empty() {
+    if d.vendor != Vendor::Cisco || d.nat.is_empty() && d.doors.is_empty() {
         return vec![];
     }
     let mut t = vec![];
-    for (n, m) in &d.maps {
-        t.push(format!("route-map {n} permit 10"));
-        if !m.list.is_empty() {
-            t.push(format!(" match ip address {}", m.list));
-        }
-        if !m.out.is_empty() {
-            t.push(format!(" match interface {}", m.out));
-        }
-        t.push("!".into());
-    }
     t.extend(d.nat.iter().map(|r| if r.map.is_empty() { format!("ip nat inside source list {} interface {} overload", r.list, r.out) } else { format!("ip nat inside source route-map {} interface {} overload", r.map, r.out) }));
     t.extend(crate::door::config(d));
     t.push("!".into());
@@ -533,14 +516,17 @@ pub fn convert(n: &mut Device, old: &Device, notes: &mut Vec<String>) {
     }
     if from == Vendor::Cisco && to != Vendor::Cisco {
         for r in n.nat.iter_mut().filter(|r| !r.map.is_empty()) {
+            let used = n.bgp.as_ref().is_some_and(|b| b.peers.values().any(|p| p.map_in == r.map || p.map_out == r.map));
+            if !used {
+                n.policies.remove(&r.map);
+            }
             r.map.clear();
         }
-        n.maps.clear();
     } else if to == Vendor::Cisco && from != to && n.nat.len() > 1 {
         // Two ways out: only a route-map says which address belongs to which.
         for (k, r) in n.nat.iter_mut().enumerate() {
             r.map = format!("OUT{}", k + 1);
-            n.maps.insert(r.map.clone(), Choice { list: r.list.clone(), out: r.out.clone() });
+            n.policies.insert(r.map.clone(), vec![crate::rules::Step { seq: 10, permit: true, list: r.list.clone(), out: r.out.clone(), ..Default::default() }]);
         }
     }
     let outs: Vec<String> = n.nat.iter().map(|r| r.out.clone()).chain(old.doors.iter().filter_map(|x| old.door_iface(x)).map(|i| n.ifaces[i].name.clone())).collect();
@@ -619,7 +605,7 @@ pub fn share(d: &Device, outs: &[usize]) -> Vec<String> {
     for r in &c.nat {
         t.push(if r.map.is_empty() { format!("no ip nat inside source list {}", r.list) } else { format!("no ip nat inside source route-map {}", r.map) });
     }
-    t.extend(c.maps.keys().map(|m| format!("no route-map {m}")));
+    t.extend(c.policies.keys().filter(|m| c.nat.iter().any(|r| r.map == **m)).map(|m| format!("no route-map {m}")));
     let filter = |n: &str| c.ifaces.iter().any(|f| [&f.acl_in, &f.acl_out].into_iter().any(|a| a.as_deref() == Some(n)));
     let mut old: Vec<&String> = c.nat.iter().map(|r| &r.list).filter(|l| !filter(l)).collect();
     old.sort();
@@ -835,29 +821,8 @@ impl Lab {
                     }
                 }
             }
-            "sv-map" => {
-                dev.maps.entry(a[0].clone()).or_default();
-                s.at = At::Map(a[0].clone());
-            }
-            "sv-no-map" => {
-                dev.maps.remove(&a[0]);
-            }
-            "sv-map-list" | "sv-map-out" | "sv-map-no-list" | "sv-map-no-out" => {
-                let At::Map(m) = &s.at else { return ok() };
-                let list = {
-                    let c = dev.maps.entry(m.clone()).or_default();
-                    match id {
-                        "sv-map-list" => c.list = a[0].clone(),
-                        "sv-map-out" => c.out = a[0].clone(),
-                        "sv-map-no-list" => c.list.clear(),
-                        _ => c.out.clear(),
-                    }
-                    c.list.clone()
-                };
-                dev.nat.iter_mut().filter(|r| r.map == *m).for_each(|r| r.list = list.clone());
-            }
             "sv-nat-map" => {
-                let list = dev.maps.get(&a[0]).map(|m| m.list.clone()).unwrap_or_default();
+                let list = dev.policies.get(&a[0]).and_then(|l| l.first()).map(|m| m.list.clone()).unwrap_or_default();
                 dev.nat.retain(|x| x.map != a[0]);
                 dev.nat.push(Nat { list, out: a[1].clone(), map: a[0].clone() });
             }

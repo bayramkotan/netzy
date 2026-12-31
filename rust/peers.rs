@@ -151,6 +151,7 @@ pub(crate) fn read(n: &mut Device, rows: &[Row], behind: &dyn Fn(&Device, &str) 
             desc: of("bp-desc").first().map(|r| crate::tree::unquote(&r.2[2])).unwrap_or_default(),
             weight: None,
             default: !of("bp-default").is_empty(),
+            ..Default::default()
         };
         let own = of("bp-out");
         for r in if own.is_empty() { ofg("bg-out") } else { own } {

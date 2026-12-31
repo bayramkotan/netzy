@@ -133,6 +133,15 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
     crate::gate::convert(&mut n, &mut notes);
     crate::six::convert(&mut n, from, &names, &mut notes);
     crate::bgp::convert(&mut n, &names, &mut notes);
+    crate::meet::convert(&mut n, from);
+    for s in n.policies.values_mut().flatten() {
+        // What only the translation of Cisco looks at, and the interface under its new name.
+        if to != Vendor::Cisco {
+            s.out.clear();
+        } else if let Some(x) = names.iter().find(|x| x.0 == s.out) {
+            s.out = x.1.clone();
+        }
+    }
     if to.written() && n.kind.switches() {
         // A port in a VLAN that does not exist is asleep at Cisco; here the text would not be taken.
         for i in 0..n.ports {

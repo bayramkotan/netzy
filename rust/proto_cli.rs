@@ -553,9 +553,21 @@ impl Lab {
             }
             return ok(t.join("\n"));
         }
+        if let ("sh-protocols", Some(b)) = (id, &dev.bgp) {
+            // What OSPF has to say comes first.
+            let rest = self.ios_proto_show(d, "sh-protocols2", a).out;
+            let own = self.bgp();
+            let yes = |x: bool| if x { "enabled" } else { "disabled" };
+            t.push(format!("{rest}\n\nRouting Protocol is \"bgp {}\"\n  Outgoing update filter list for all interfaces is not set\n  Incoming update filter list for all interfaces is not set\n  IGP synchronization is disabled\n  Automatic route summarization is disabled\n  Redistributing connected is {}, static is {}, ospf is {}\n  Neighbor(s):\n    Address          AS", b.asn, yes(b.connected), yes(b.statics), yes(b.ospf)));
+            t.extend(b.peers.iter().map(|(i, p)| format!("    {:<17}{}", i.to_string(), p.asn)));
+            t.push("  Routing Information Sources:\n    Gateway         Distance      Last Update".into());
+            t.extend(own.talks.get(&d).into_iter().flatten().filter(|x| x.why.is_none()).map(|x| format!("    {:<16}{:<14}00:00:00", x.peer.to_string(), if x.external { 20 } else { 200 })));
+            t.push("  Distance: external 20 internal 200 local 200".into());
+            return ok(t.join("\n"));
+        }
         let st = self.ospf();
         let Some(o) = &dev.ospf else {
-            return ok(if id == "sh-protocols" { "*** IP Routing is NSF aware ***" } else { "%OSPF: No router process is configured" });
+            return ok(if id.starts_with("sh-protocols") { "*** IP Routing is NSF aware ***" } else { "%OSPF: No router process is configured" });
         };
         let rid = st.ids.get(&d).map(|i| i.to_string()).unwrap_or("0.0.0.0".into());
         let mine: Vec<(usize, u32)> = st.active.iter().filter(|(k, _)| k.0 == d).map(|(k, a)| (k.1, *a)).collect();

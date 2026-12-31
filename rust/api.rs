@@ -74,7 +74,7 @@ impl Engine {
     /// Reads a saved lab. The second part lists configuration lines that did not work.
     pub fn load(v: &Value) -> Result<(Engine, Vec<Value>), String> {
         match v["netzy"].as_u64() {
-            Some(1..=11) => {}
+            Some(1..=12) => {}
             Some(_) => return Err("this lab was written by a newer netzy".into()),
             None => return Err("this is not a netzy lab".into()),
         }
@@ -188,6 +188,7 @@ impl Engine {
         let version = if newest { 9 } else { version };
         let version = if l.devices.iter().any(|d| d.speaks6() || (d.vendor.written() || d.vendor == Vendor::Aruba) && (d.bgp.is_some() || d.ifaces.iter().any(|f| !f.gates.is_empty()))) { 10 } else { version };
         let version = if l.devices.iter().any(|d| d.tunneled() || d.vpn != Default::default() || d.acls.values().any(|a| a.rules.iter().any(|r| matches!(r.proto, crate::acl::Proto::Gre | crate::acl::Proto::Esp)))) { 11 } else { version };
+        let version = if l.devices.iter().any(|d| d.has_rules() || d.lldp.is_some() || d.no_cdp || d.ifaces.iter().any(|f| f.shy != Default::default()) || d.bgp.as_ref().is_some_and(|b| b.newer())) { 12 } else { version };
         let mut v = json!({"netzy": version, "name": l.name, "devices": devices, "links": links});
         if !l.plan.is_null() {
             v["plan"] = l.plan.clone();
@@ -989,12 +990,12 @@ pub fn commands(kind: Kind, vendor: Vendor) -> Vec<Value> {
     }
     let modes: &[(char, &str)] = match vendor.family() {
         Vendor::Cisco => &[('U', "user"), ('P', "privileged"), ('C', "config"), ('I', "interface"), ('V', "vlan"), ('R', "router"), ('L', "access list"), ('D', "dhcp pool"), ('M', "route map"), ('B', "bgp"), ('X', "ospfv3"), ('K', "ike proposal"), ('T', "ipsec transform"), ('Y', "ipsec profile")],
-        _ => &[('U', "user"), ('S', "system"), ('I', "interface"), ('V', "vlan"), ('R', "ospf"), ('A', "ospf area"), ('L', "access list"), ('D', "address pool"), ('B', "bgp"), ('X', "ospfv3"), ('K', "ike proposal"), ('T', "ipsec proposal"), ('Y', "ipsec profile"), ('Z', "ike peer"), ('W', "ike keychain")],
+        _ => &[('U', "user"), ('S', "system"), ('I', "interface"), ('V', "vlan"), ('R', "ospf"), ('A', "ospf area"), ('L', "access list"), ('D', "address pool"), ('B', "bgp"), ('X', "ospfv3"), ('K', "ike proposal"), ('T', "ipsec proposal"), ('Y', "ipsec profile"), ('Z', "ike peer"), ('W', "ike keychain"), ('M', "route policy")],
     };
     let mut out = vec![];
     for (k, (m, name)) in modes.iter().enumerate().filter(|x| match x.1 .0 {
         'V' => kind.switches(),
-        'R' | 'A' | 'B' | 'X' => kind != Kind::Switch,
+        'R' | 'A' | 'B' | 'X' | 'M' => kind != Kind::Switch,
         'W' => kind != Kind::Switch && vendor == Vendor::Comware,
         'K' | 'T' | 'Y' | 'Z' => kind != Kind::Switch && vendor.encrypts(),
         _ => true,

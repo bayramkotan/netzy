@@ -20,6 +20,23 @@ pub struct Peer {
     pub weight: Option<u16>,
     /// Gets a default route from here.
     pub default: bool,
+    /// The secret both sides sign with (TCP MD5).
+    pub key: Option<String>,
+    /// Seconds between two signs of life, and after how many without one the session is over.
+    pub timers: Option<(u16, u16)>,
+    /// Keep what the rules refuse, to look at it.
+    pub soft: bool,
+    pub community: bool,
+    /// Inside the AS: what others say is passed on to it (route reflector).
+    pub client: bool,
+    /// Whether routes are told at all, where somebody has said something about it.
+    pub active: Option<bool>,
+    /// Route policies and prefix lists, coming in and going out. Empty: none.
+    pub map_in: String,
+    pub map_out: String,
+    pub prefix_in: String,
+    pub prefix_out: String,
+    pub group: Option<String>,
 }
 
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -31,6 +48,30 @@ pub struct Bgp {
     pub connected: bool,
     pub statics: bool,
     pub ospf: bool,
+    /// Settings that several neighbours share. The neighbours have them as well; this is what the configuration says.
+    pub groups: BTreeMap<String, Peer>,
+    /// Many networks told as one, and whether that is all that is told.
+    pub sums: Vec<(Net, bool)>,
+    pub timers: Option<(u16, u16)>,
+    /// Neighbours get no routes before they are activated.
+    pub quiet: bool,
+}
+
+impl Bgp {
+    /// Does it use what labs before netzy 0.1.7 cannot read?
+    pub fn newer(&self) -> bool {
+        let plain = |p: &Peer| Peer { asn: p.asn, source: p.source.clone(), hops: p.hops, next_self: p.next_self, off: p.off, desc: p.desc.clone(), weight: p.weight, default: p.default, ..Default::default() } == *p;
+        !self.groups.is_empty() || !self.sums.is_empty() || self.timers.is_some() || self.quiet || !self.peers.values().all(plain)
+    }
+
+    fn active(&self, p: &Peer) -> bool {
+        p.active.unwrap_or(!self.quiet)
+    }
+
+    /// Is this network told only as a part of a larger one?
+    fn hidden(&self, n: Net, best: &[Path]) -> bool {
+        self.sums.iter().any(|(s, only)| *only && n.len > s.len && s.contains(n.ip) && best.iter().any(|p| p.best && p.from.is_none() && p.net == *s))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -118,10 +159,17 @@ impl Lab {
             for &d in &on {
                 for t in s.talks[&d].iter().filter(|t| t.why.is_none()) {
                     let e = t.dev.unwrap();
-                    new.get_mut(&d).unwrap().extend(self.heard(d, e, t, &rib[&e], s.ids.get(&e).copied().unwrap_or(t.peer)));
+                    new.get_mut(&d).unwrap().extend(self.heard(d, e, t, &rib[&e], s.ids.get(&e).copied().unwrap_or(t.peer), true));
                 }
             }
-            new.iter_mut().for_each(|(d, l)| self.choose(*d, l, &tables[d]));
+            for (d, l) in new.iter_mut() {
+                self.choose(*d, l, &tables[d]);
+                let sums: Vec<Net> = self.devices[*d].bgp.as_ref().unwrap().sums.iter().map(|x| x.0).filter(|n| l.iter().any(|p| p.best && p.net.len > n.len && n.contains(p.net.ip))).collect();
+                if !sums.is_empty() {
+                    l.extend(sums.into_iter().map(|net| Path { net, next: Ip::UNSPECIFIED, path: vec![], weight: 32768, pref: 100, med: 0, origin: 'i', external: false, from: None, metric: 0, reach: true, best: false }));
+                    self.choose(*d, l, &tables[d]);
+                }
+            }
             if new == rib {
                 break;
             }
@@ -143,6 +191,10 @@ impl Lab {
                     };
                     Some(Route { code: 'B', sub: "", metric: p.med, net: p.net, distance, via: Some(p.next), out: None, hop: Some((i, Some(via.unwrap_or(p.next)))) })
                 })
+                .chain(self.devices[*d].bgp.as_ref().unwrap().sums.iter().filter(|x| l.iter().any(|p| p.best && p.from.is_none() && p.net == x.0)).map(|x| Route {
+                    // What nobody inside has does not go round in circles.
+                    code: 'B', sub: "", metric: 0, net: x.0, distance: if own.family() == Vendor::Huawei { 255 } else { 200 }, via: None, out: Some(own.null().into()), hop: None,
+                }))
                 .collect();
             s.routes.insert(*d, list);
         }
@@ -195,6 +247,13 @@ impl Lab {
         if back.asn != b.asn {
             return no(t, format!("{name} expects AS {} here, this is {}", back.asn, b.asn));
         }
+        if p.key != back.key {
+            return no(t, match (&p.key, &back.key) {
+                (Some(_), None) => format!("{name} has no password for this session"),
+                (None, _) => format!("{name} asks for a password"),
+                _ => format!("{name} has another password"),
+            });
+        }
         // The answer has to come from the address that is asked.
         let there = match &back.source {
             Some(n) => self.devices[e].iface(n).and_then(|i| self.devices[e].ifaces[i].ips.first()).map(|n| n.ip),
@@ -235,10 +294,14 @@ impl Lab {
     }
 
     /// What `d` hears from `e`.
-    fn heard(&self, d: usize, e: usize, t: &Talk, best: &[Path], id: Ip) -> Vec<Path> {
+    fn heard(&self, d: usize, e: usize, t: &Talk, best: &[Path], id: Ip, choosy: bool) -> Vec<Path> {
         let (me, you) = (self.devices[d].bgp.as_ref().unwrap(), self.devices[e].bgp.as_ref().unwrap());
         let mine = t.mine.unwrap();
         let theirs = &you.peers[&mine];
+        let ours = &me.peers[&t.peer];
+        if !me.active(ours) || !you.active(theirs) {
+            return vec![];
+        }
         let base = |net: Net, next: Ip, path: Vec<u32>, origin: char, med: u32, pref: u32| Path {
             net, next, path, weight: me.peers[&t.peer].weight.unwrap_or(0), pref, med, origin, external: t.external, from: Some((t.peer, id)), metric: 0, reach: false, best: false,
         };
@@ -246,21 +309,53 @@ impl Lab {
             .iter()
             .filter(|p| p.best && !(theirs.default && p.net.len == 0))
             // From inside to inside nobody passes on: everybody has to know everybody.
-            .filter(|p| t.external || p.from.is_none() || p.external)
+            // A route reflector does, for its clients.
+            .filter(|p| t.external || p.from.is_none_or(|f| p.external || theirs.client || you.peers.get(&f.0).is_some_and(|x| x.client)))
             .filter(|p| p.from.is_none_or(|f| f.0 != mine))
+            .filter(|p| !you.hidden(p.net, best))
+            .filter(|p| theirs.prefix_out.is_empty() || self.devices[e].prefix_lets(&theirs.prefix_out, p.net))
             .filter_map(|p| {
+                let mut p = p.clone();
+                let mut hop = None;
+                if !theirs.map_out.is_empty() {
+                    let s = self.devices[e].policy(&theirs.map_out, p.net)?;
+                    p.path.splice(0..0, s.prepend.iter().copied());
+                    p.pref = s.pref.unwrap_or(p.pref);
+                    hop = s.hop;
+                    if let Some(m) = s.med {
+                        (p.med, p.from) = (m, None);
+                    }
+                }
+                let p = &p;
                 if t.external {
                     let path: Vec<u32> = [&[you.asn][..], &p.path].concat();
                     // The own number in it: this way leads in a circle.
-                    (!path.contains(&me.asn)).then(|| base(p.net, t.peer, path, p.origin, if p.from.is_none() { p.med } else { 0 }, 100))
+                    (!path.contains(&me.asn)).then(|| base(p.net, hop.unwrap_or(t.peer), path, p.origin, if p.from.is_none() { p.med } else { 0 }, 100))
                 } else {
-                    let next = if p.from.is_none() || theirs.next_self { t.peer } else { p.next };
+                    let next = hop.unwrap_or(if p.next == Ip::UNSPECIFIED || theirs.next_self { t.peer } else { p.next });
                     Some(base(p.net, next, p.path.clone(), p.origin, p.med, p.pref))
                 }
             })
             .collect();
         if theirs.default {
             out.push(base(Net::new(Ip::UNSPECIFIED, 0), t.peer, if t.external { vec![you.asn] } else { vec![] }, 'i', 0, 100));
+        }
+        if choosy {
+            out.retain_mut(|p| {
+                if !ours.prefix_in.is_empty() && !self.devices[d].prefix_lets(&ours.prefix_in, p.net) {
+                    return false;
+                }
+                if ours.map_in.is_empty() {
+                    return true;
+                }
+                let Some(s) = self.devices[d].policy(&ours.map_in, p.net) else { return false };
+                p.path.splice(0..0, s.prepend.iter().copied());
+                p.pref = s.pref.unwrap_or(p.pref);
+                p.med = s.med.unwrap_or(p.med);
+                p.weight = s.weight.unwrap_or(p.weight);
+                p.next = s.hop.unwrap_or(p.next);
+                true
+            });
         }
         out
     }
@@ -301,6 +396,7 @@ impl Lab {
                 }
                 self.devices[d].bgp.get_or_insert(Bgp { asn: num(0), ..Default::default() });
                 s.at = At::Bgp(num(0));
+                s.path.clear();
                 return ok();
             }
             "bg-off" | "bg-off-all" => {
@@ -316,6 +412,20 @@ impl Lab {
         let own: Vec<Ip> = self.devices[d].ifaces.iter().flat_map(|f| f.ips.iter().map(|n| n.ip)).collect();
         let Some(b) = self.devices[d].bgp.as_mut() else { return ok() };
         let off = id.starts_with("bg-no-");
+        let word = |i: usize| a.get(i).cloned().unwrap_or_default();
+        let pair = || Some((num(a.len() - 2) as u16, num(a.len() - 1) as u16));
+        match id {
+            // The section for IPv4 inside; its lines work outside of it as well.
+            "bg-af" => {
+                s.path = vec!["af".into()];
+                return ok();
+            }
+            "bg-af-end" => {
+                s.path.clear();
+                return ok();
+            }
+            _ => {}
+        }
         match id.strip_prefix("bg-no-").or(id.strip_prefix("bg-")).unwrap_or("") {
             "id" => b.id = (!off).then(|| ip(0)),
             "net" | "net-p" | "net-len" | "net-class" => {
@@ -339,6 +449,61 @@ impl Lab {
             "connected" => b.connected = !off,
             "static" => b.statics = !off,
             "ospf" => b.ospf = !off,
+            "quiet" => b.quiet = !off,
+            "timers" => {
+                b.timers = if off { None } else { pair() };
+                if b.timers.is_some_and(|t| t.1 != 0 && t.1 < 3) {
+                    b.timers = None;
+                    return no("The hold time is 0 or at least 3 seconds.".into());
+                }
+            }
+            "sum" | "sum-only" | "sum-len" | "sum-len-only" | "sum-p" | "sum-p-only" => {
+                let n = if id.contains("sum-p") { Net::parse(&a[0]) } else if id.contains("-len") { Some(Net::new(ip(0), num(1) as u8)) } else { len_of(ip(1)).map(|l| Net::new(ip(0), l)) };
+                let Some(n) = n else { return no("The mask is wrong.".into()) };
+                let n = Net::new(n.network(), n.len);
+                b.sums.retain(|x| x.0 != n);
+                if !off {
+                    b.sums.push((n, id.ends_with("-only")));
+                    b.sums.sort();
+                }
+            }
+            "group" | "group-ex" => {
+                if off {
+                    let Some(_) = b.groups.remove(&a[0]) else { return no("There is no such group.".into()) };
+                    b.peers.retain(|_, p| p.group.as_deref() != Some(&a[0]));
+                } else {
+                    b.groups.entry(a[0].clone()).or_insert(Peer { asn: if vrp && id == "bg-group" { b.asn } else { 0 }, ..Default::default() });
+                }
+            }
+            "join" => {
+                if off {
+                    if let Some(p) = b.peers.get_mut(&ip(0)) {
+                        p.group = None;
+                    }
+                    return ok();
+                }
+                let Some(g) = b.groups.get(&a[1]).cloned() else { return no(format!("There is no group {}.", a[1])) };
+                if own.contains(&ip(0)) || !usable(ip(0)) {
+                    return no("Cannot configure the local system as neighbor".into());
+                }
+                let old = b.peers.get(&ip(0)).cloned();
+                let asn = if g.asn > 0 { g.asn } else { old.as_ref().map(|p| p.asn).unwrap_or(0) };
+                if asn == 0 {
+                    return no(if vrp { "The AS number comes first (peer as-number).".into() } else { "Specify remote-as or peer-group remote AS first".into() });
+                }
+                // What the neighbour has of its own stays.
+                let o = old.unwrap_or_default();
+                b.peers.insert(ip(0), Peer {
+                    asn, group: Some(a[1].clone()), desc: if o.desc.is_empty() { g.desc } else { o.desc }, source: o.source.or(g.source), hops: o.hops.or(g.hops), weight: o.weight.or(g.weight), key: o.key.or(g.key), timers: o.timers.or(g.timers), active: o.active.or(g.active),
+                    next_self: o.next_self || g.next_self, off: o.off || g.off, default: o.default || g.default, soft: o.soft || g.soft, community: o.community || g.community, client: o.client || g.client,
+                    map_in: if o.map_in.is_empty() { g.map_in } else { o.map_in }, map_out: if o.map_out.is_empty() { g.map_out } else { o.map_out }, prefix_in: if o.prefix_in.is_empty() { g.prefix_in } else { o.prefix_in }, prefix_out: if o.prefix_out.is_empty() { g.prefix_out } else { o.prefix_out },
+                });
+            }
+            "peer" if a[0].parse::<Ip>().is_err() => {
+                let Some(g) = b.groups.get_mut(&a[0]) else { return no(format!("There is no group {}.", a[0])) };
+                g.asn = if off { 0 } else { num(1) };
+                b.peers.values_mut().filter(|p| !off && p.group.as_deref() == Some(&a[0])).for_each(|p| p.asn = num(1));
+            }
             "peer" => {
                 if off {
                     if b.peers.remove(&ip(0)).is_none() {
@@ -357,10 +522,18 @@ impl Lab {
                     desc = a[1..].join(" ");
                 }
                 let source = if w == "source" && !off { Some(a[1].clone()) } else { None };
-                let Some(p) = b.peers.get_mut(&ip(0)) else {
-                    return no(if vrp { "The peer does not exist; its AS number comes first (peer as-number).".into() } else { "Specify remote-as or peer-group commands first".into() });
+                // A group and everybody in it, or one neighbour.
+                let mut who: Vec<&mut Peer> = match a[0].parse::<Ip>() {
+                    Ok(i) => b.peers.get_mut(&i).into_iter().collect(),
+                    Err(_) => {
+                        let g: Vec<&mut Peer> = b.groups.get_mut(&a[0]).into_iter().collect();
+                        if g.is_empty() { g } else { g.into_iter().chain(b.peers.values_mut().filter(|p| p.group.as_deref() == Some(&a[0]))).collect() }
+                    }
                 };
-                match w {
+                if who.is_empty() {
+                    return no(if vrp { "The peer does not exist; its AS number comes first (peer as-number).".into() } else { "Specify remote-as or peer-group commands first".into() });
+                }
+                for p in who.iter_mut() { let (desc, source) = (desc.clone(), source.clone()); match w {
                     "source" => p.source = source,
                     "hops" => p.hops = (!off).then(|| a.get(1).and_then(|x| x.parse().ok()).unwrap_or(255)),
                     "self" => p.next_self = !off,
@@ -368,8 +541,19 @@ impl Lab {
                     "desc" => p.desc = desc,
                     "weight" => p.weight = (!off).then(|| num(1) as u16),
                     "default" => p.default = !off,
+                    // Cisco puts a number in front that says how the word is hidden.
+                    "key" => p.key = (!off).then(|| a[1].strip_prefix("0 ").or(a[1].strip_prefix("7 ")).unwrap_or(&a[1]).to_string()),
+                    "timer" => p.timers = if off { None } else { pair() },
+                    "soft" => p.soft = !off,
+                    "comm" => p.community = !off,
+                    "client" => p.client = !off,
+                    "on" | "on-peer" => p.active = (off != b.quiet).then_some(!off),
+                    "min" => p.map_in = if off { String::new() } else { word(1) },
+                    "mout" => p.map_out = if off { String::new() } else { word(1) },
+                    "pin" => p.prefix_in = if off { String::new() } else { word(1) },
+                    "pout" => p.prefix_out = if off { String::new() } else { word(1) },
                     _ => {}
-                }
+                } }
             }
         }
         ok()
@@ -380,7 +564,7 @@ impl Lab {
         st.talks.get(&d).into_iter().flatten().filter_map(|t| Some(format!("% netzy: {}: {}", t.peer, t.why.as_ref()?))).collect()
     }
 
-    pub(crate) fn bgp_show(&self, d: usize, id: &str) -> Reply {
+    pub(crate) fn bgp_show(&self, d: usize, id: &str, a: &[String]) -> Reply {
         let dev = &self.devices[d];
         let vrp = dev.vendor.family() == Vendor::Huawei;
         let Some(b) = &dev.bgp else {
@@ -398,7 +582,11 @@ impl Lab {
         let talks = st.talks.get(&d).map(Vec::as_slice).unwrap_or(&[]);
         let idle = |x: &Talk| if x.why.as_deref() == Some("switched off here") { "Idle (Admin)" } else if x.dev.is_none() || x.why.as_ref().is_some_and(|w| w.starts_with("no route") || w.contains("multihop")) { "Idle" } else { "Active" };
         let line = |p: &Path| p.path.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" ");
-        match (id.ends_with("sum"), vrp) {
+        let kind = id.split_once('-').map(|x| x.1).unwrap_or("");
+        if !matches!(kind, "sum" | "table") {
+            return self.bgp_more(d, kind, a, &st, &clock);
+        }
+        match (kind == "sum", vrp) {
             (true, false) => {
                 t.push(format!("BGP router identifier {me}, local AS number {}\nBGP table version is {}, main routing table version {}\n{nets} network entries using {} bytes of memory\n", b.asn, nets + 1, nets + 1, nets * 144));
                 t.push(format!("{:<16}{:<2}{:>12} {:>7} {:>7} {:>8} {:>4} {:>4} {:<9}{}", "Neighbor", "V", "AS", "MsgRcvd", "MsgSent", "TblVer", "InQ", "OutQ", "Up/Down", "State/PfxRcd"));
@@ -426,7 +614,7 @@ impl Lab {
                     let name = if last == Some(p.net) { String::new() } else { p.net.to_string() };
                     last = Some(p.net);
                     let inner = p.from.is_some() && !p.external;
-                    t.push(format!(" {}{}{} {name:<18}{:<16}{:>7}{:>7}{:>7} {}", if p.reach { "*" } else { " " }, if p.best { ">" } else { " " }, if inner { "i" } else { " " }, p.next.to_string(), if p.from.is_none() || inner { p.med.to_string() } else if p.med > 0 { p.med.to_string() } else { String::new() }, if inner { p.pref.to_string() } else { String::new() }, p.weight, [line(p), p.origin.to_string()].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" ")));
+                    t.push(format!(" {}{}{} {name:<18}{:<16}{:>7}{:>7}{:>7} {}", if b.hidden(p.net, paths) { "s" } else if p.reach { "*" } else { " " }, if p.best { ">" } else { " " }, if inner { "i" } else { " " }, p.next.to_string(), if p.from.is_none() || inner { p.med.to_string() } else if p.med > 0 { p.med.to_string() } else { String::new() }, if inner { p.pref.to_string() } else { String::new() }, p.weight, [line(p), p.origin.to_string()].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" ")));
                 }
             }
             (_, true) => {
@@ -437,7 +625,7 @@ impl Lab {
                     let name = if last == Some(p.net) { String::new() } else { p.net.to_string() };
                     last = Some(p.net);
                     let inner = p.from.is_some() && !p.external;
-                    t.push(format!(" {}{}{}  {name:<20}{:<16}{:<11}{:<11}{:<8}{}{}", if p.reach { "*" } else { " " }, if p.best { ">" } else { " " }, if inner { "i" } else { " " }, p.next.to_string(), p.med, if inner { p.pref.to_string() } else { String::new() }, if p.from.is_none() { 0 } else { p.weight }, line(p), p.origin));
+                    t.push(format!(" {}{}{}  {name:<20}{:<16}{:<11}{:<11}{:<8}{}{}", if b.hidden(p.net, paths) { "s" } else if p.reach { "*" } else { " " }, if p.best { ">" } else { " " }, if inner { "i" } else { " " }, p.next.to_string(), p.med, if inner { p.pref.to_string() } else { String::new() }, if p.from.is_none() { 0 } else { p.weight }, line(p), p.origin));
                 }
             }
         }
@@ -447,6 +635,183 @@ impl Lab {
         t.extend(gone);
         Reply { out: t.join("\n"), ..Default::default() }
     }
+
+    /// One neighbour, one network, or what is said to and heard from a neighbour.
+    fn bgp_more(&self, d: usize, kind: &str, a: &[String], st: &State, clock: &str) -> Reply {
+        let dev = &self.devices[d];
+        let vrp = dev.vendor.family() == Vendor::Huawei;
+        let b = dev.bgp.as_ref().unwrap();
+        let no = |t: String| Reply { out: if vrp { format!("Error: {t}") } else { format!("% {t}") }, error: Some("rejected"), closed: false };
+        let me = st.ids.get(&d).copied().unwrap_or(Ip::UNSPECIFIED);
+        let none = vec![];
+        let paths = st.paths.get(&d).unwrap_or(&none);
+        let talks = st.talks.get(&d).map(Vec::as_slice).unwrap_or(&[]);
+        let line = |p: &Path| if p.path.is_empty() { if vrp { "Nil".into() } else { "Local".into() } } else { p.path.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" ") };
+        let want: Option<Ip> = a.first().and_then(|x| x.split('/').next()).and_then(|x| x.parse().ok());
+        let mut t: Vec<String> = vec![];
+        match kind {
+            "nei" => {
+                for x in talks.iter().filter(|x| want.is_none_or(|w| w == x.peer)) {
+                    let p = &b.peers[&x.peer];
+                    let up = x.why.is_none();
+                    let (keep, hold) = p.timers.or(b.timers).unwrap_or((60, 180));
+                    let got = paths.iter().filter(|q| q.from.is_some_and(|f| f.0 == x.peer)).count();
+                    let sent = self.bgp_told(d, x, st).len();
+                    let theirs = x.dev.and_then(|e| st.ids.get(&e)).copied().filter(|_| up).unwrap_or(Ip::UNSPECIFIED);
+                    let rules: Vec<(&str, &str, &String)> = vec![("Inbound", if vrp { "ip-prefix" } else { "prefix-list" }, &p.prefix_in), ("Outbound", if vrp { "ip-prefix" } else { "prefix-list" }, &p.prefix_out), ("Inbound", if vrp { "route-policy" } else { "route-map" }, &p.map_in), ("Outbound", if vrp { "route-policy" } else { "route-map" }, &p.map_out)];
+                    if vrp {
+                        t.push(format!("\n\t BGP Peer is {},  remote AS {}\n\t Type: {} link\n\t BGP version 4, Remote router ID {theirs}", x.peer, x.asn, if x.external { "EBGP" } else { "IBGP" }));
+                        if let Some(g) = &p.group {
+                            t.push(format!("\t Group ID : {g}"));
+                        }
+                        t.push(format!("\t BGP current state: {}{}", if up { "Established, Up for " } else { "Idle" }, if up { clock } else { "" }));
+                        t.push(format!("\t Received total routes: {got}\n\t Advertised total routes: {sent}\n\t Configured: Active Hold Time: {hold} sec\tKeepalive Time:{keep} sec"));
+                        if p.key.is_some() {
+                            t.push("\t Authentication type configured: MD5".into());
+                        }
+                        if p.client {
+                            t.push("\t It's route-reflector-client".into());
+                        }
+                        t.extend(rules.iter().filter(|r| !r.2.is_empty()).map(|(way, w, n)| format!("\t {} {w} is: {n}", if *way == "Inbound" { "Import" } else { "Export" })));
+                    } else {
+                        t.push(format!("BGP neighbor is {},  remote AS {}, {} link", x.peer, x.asn, if x.external { "external" } else { "internal" }));
+                        if !p.desc.is_empty() {
+                            t.push(format!(" Description: {}", p.desc));
+                        }
+                        if let Some(g) = &p.group {
+                            t.push(format!(" Member of peer-group {g} for session parameters"));
+                        }
+                        t.push(format!("  BGP version 4, remote router ID {theirs}\n  BGP state = {}{}", if up { "Established, up for " } else if p.off { "Idle (Admin)" } else { "Idle" }, if up { clock } else { "" }));
+                        t.push(format!("  Last read 00:00:05, last write 00:00:05, hold time is {hold}, keepalive interval is {keep} seconds"));
+                        if up {
+                            t.push("  Neighbor capabilities:\n    Route refresh: advertised and received(new)\n    Four-octets ASN Capability: advertised and received\n    Address family IPv4 Unicast: advertised and received".into());
+                        }
+                        t.push(format!("\n For address family: IPv4 Unicast\n  Prefixes Current: {sent} sent, {got} received"));
+                        for (on, w) in [(p.client, "Route-Reflector Client"), (p.next_self, "NEXT_HOP is always this router for eBGP paths"), (p.community, "Community attribute sent to this neighbor"), (p.soft, "Inbound soft reconfiguration allowed"), (p.default, "Default information originate, default sent")] {
+                            if on {
+                                t.push(format!("  {w}"));
+                            }
+                        }
+                        t.extend(rules.iter().filter(|r| !r.2.is_empty()).map(|(way, w, n)| if *w == "route-map" { format!("  Route map for {} advertisements is {n}", if *way == "Inbound" { "incoming" } else { "outgoing" }) } else { format!("  {way} update prefix filter list is {n}") }));
+                        if let Some(h) = p.hops.filter(|_| x.external) {
+                            t.push(format!("  External BGP neighbor may be up to {h} hops away."));
+                        }
+                        if p.key.is_some() {
+                            t.push("  TCP session uses MD5 authentication".into());
+                        }
+                        if let (true, Some(m)) = (up, x.mine) {
+                            t.push(format!("Local host: {m}, Foreign host: {}, Foreign port: 179", x.peer));
+                        }
+                        t.push(String::new());
+                    }
+                    t.extend(x.why.as_ref().map(|w| format!("% netzy: {}: {w}", x.peer)));
+                }
+                if t.is_empty() && want.is_some() {
+                    return no("No such neighbor or address family".into());
+                }
+            }
+            "net" => {
+                let (w, len) = (want.unwrap(), a.get(1).and_then(|x| x.parse::<u8>().ok()).or(a[0].split_once('/').and_then(|x| x.1.parse().ok())));
+                let Some(net) = paths.iter().map(|p| p.net).filter(|n| n.contains(w) && len.is_none_or(|l| l == n.len && n.ip == w)).max_by_key(|n| n.len) else { return no(if vrp { "The network does not exist.".into() } else { "Network not in table".into() }) };
+                let l: Vec<&Path> = paths.iter().filter(|p| p.net == net).collect();
+                let best = l.iter().position(|p| p.best).map(|x| x + 1);
+                t.push(if vrp { format!("\n BGP local router ID : {me}\n Local AS number : {}\n Paths:   {} available, {} best\n BGP routing table entry information of {net}:", b.asn, l.len(), best.map(|_| 1).unwrap_or(0)) } else { format!("BGP routing table entry for {net}, version 2\nPaths: ({} available, {})", l.len(), best.map(|n| format!("best #{n}, table default")).unwrap_or("no best path".into())) });
+                for p in l {
+                    let origin = match p.origin { 'i' => if vrp { "igp" } else { "IGP" }, _ => "incomplete" };
+                    let how = if p.from.is_none() { if vrp { "local" } else { "sourced, local" } } else if p.external { "external" } else { "internal" };
+                    let (from, id) = p.from.unwrap_or((Ip::UNSPECIFIED, me));
+                    if vrp {
+                        t.push(format!(" From: {from} ({id})\n Original nexthop: {}\n AS-path {}, origin {origin}, MED {}, localpref {}, pref-val {}, {}{how}{}\n", p.next, line(p), p.med, p.pref, if p.from.is_none() { 0 } else { p.weight }, if p.reach { "valid, " } else { "" }, if p.best { ", best" } else { "" }));
+                    } else {
+                        t.push(format!("  {}\n    {}{} from {from} ({id})\n      Origin {origin}, metric {}, localpref {}, weight {}, {}{how}{}", line(p), p.next, if p.reach { "" } else { " (inaccessible)" }, p.med, p.pref, p.weight, if p.reach { "valid, " } else { "" }, if p.best { ", best" } else { "" }));
+                    }
+                }
+            }
+            _ => {
+                let Some(x) = talks.iter().find(|x| Some(x.peer) == want) else { return no("No such neighbor or address family".into()) };
+                if kind == "rec" && !b.peers[&x.peer].soft && !vrp {
+                    return no(format!("Inbound soft reconfiguration not enabled on {}", x.peer));
+                }
+                let own: Vec<Path> = match kind {
+                    "adv" => self.bgp_told(d, x, st),
+                    // Before the rules, and after them.
+                    "rec" if b.peers[&x.peer].soft || !vrp => match x.dev.filter(|_| x.why.is_none()) {
+                        Some(e) => self.heard(d, e, x, st.paths.get(&e).unwrap_or(&none), st.ids.get(&e).copied().unwrap_or(x.peer), false),
+                        None => vec![],
+                    },
+                    _ => paths.iter().filter(|p| p.from.is_some_and(|f| f.0 == x.peer)).cloned().collect(),
+                };
+                let head = if vrp { format!(" BGP Local router ID is {me}\n Total Number of Routes: {}\n      {:<20}{:<16}{:<8}{:<8}{:<8}{}", own.len(), "Network", "NextHop", "MED", "LocPrf", "PrefVal", "Path/Ogn") } else { format!("BGP local router ID is {me}\n     {:<18}{:<16}{:>7}{:>7}{:>7} {}", "Network", "Next Hop", "Metric", "LocPrf", "Weight", "Path") };
+                t.push(head);
+                for p in &own {
+                    let path = p.path.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" ");
+                    t.push(if vrp { format!(" {}   {:<20}{:<16}{:<8}{:<8}{:<8}{path}{}", if p.best || kind != "routes" { "*>" } else { "* " }, p.net.to_string(), p.next.to_string(), p.med, p.pref, p.weight, p.origin) } else { format!(" {}  {:<18}{:<16}{:>7}{:>7}{:>7} {path}{}{}", if p.best || kind != "routes" { "*>" } else { "* " }, p.net.to_string(), p.next.to_string(), p.med, p.pref, p.weight, if path.is_empty() { "" } else { " " }, p.origin) });
+                }
+                if !vrp {
+                    t.push(format!("\nTotal number of prefixes {}", own.len()));
+                }
+                t.extend(x.why.as_ref().map(|w| format!("% netzy: {}: {w}", x.peer)));
+            }
+        }
+        Reply { out: t.join("\n"), ..Default::default() }
+    }
+
+    /// What this router tells a neighbour, as the neighbour hears it before its own rules.
+    fn bgp_told(&self, d: usize, x: &Talk, st: &State) -> Vec<Path> {
+        let (Some(e), None) = (x.dev, &x.why) else { return vec![] };
+        let Some(back) = st.talks.get(&e).and_then(|l| l.iter().find(|y| y.dev == Some(d) && y.why.is_none() && Some(y.peer) == x.mine)) else { return vec![] };
+        let mut l = self.heard(e, d, back, st.paths.get(&d).map(Vec::as_slice).unwrap_or(&[]), st.ids.get(&d).copied().unwrap_or(x.peer), false);
+        l.iter_mut().for_each(|p| (p.weight, p.best) = (0, true));
+        l
+    }
+}
+
+fn named(what: &str, name: &str, way: &str) -> Option<String> {
+    (!name.is_empty()).then(|| format!("{what} {name} {way}"))
+}
+
+/// Groups and neighbours as they are written: the name, what is still to say about it, and its first lines.
+/// What a neighbour has from its group is not repeated.
+fn everybody(b: &Bgp, asn: &str, group: &str, vrp: bool) -> Vec<(String, Peer, Vec<String>)> {
+    let mut out: Vec<(String, Peer, Vec<String>)> = vec![];
+    for (n, g) in &b.groups {
+        let mut first = vec![if vrp { format!("group {n}{}", if g.asn == b.asn { " internal" } else { " external" }) } else { group.to_string() }];
+        if g.asn > 0 && !(vrp && g.asn == b.asn) {
+            first.push(format!("{asn} {}", g.asn));
+        }
+        out.push((n.clone(), g.clone(), first));
+    }
+    for (ip, p) in &b.peers {
+        let g = p.group.as_ref().and_then(|n| b.groups.get(n).map(|g| (n, g)));
+        let mut first = vec![];
+        if g.is_none_or(|g| g.1.asn == 0) {
+            first.push(format!("{asn} {}", p.asn));
+        }
+        let mut x = p.clone();
+        if let Some((n, g)) = g {
+            first.push(format!("{group} {n}"));
+            let text = |a: &mut String, b: &String| if a == b { a.clear() };
+            text(&mut x.desc, &g.desc);
+            text(&mut x.map_in, &g.map_in);
+            text(&mut x.map_out, &g.map_out);
+            text(&mut x.prefix_in, &g.prefix_in);
+            text(&mut x.prefix_out, &g.prefix_out);
+            x.source = x.source.filter(|v| g.source.as_ref() != Some(v));
+            x.hops = x.hops.filter(|v| g.hops != Some(*v));
+            x.weight = x.weight.filter(|v| g.weight != Some(*v));
+            x.key = x.key.filter(|v| g.key.as_ref() != Some(v));
+            x.timers = x.timers.filter(|v| g.timers != Some(*v));
+            x.active = x.active.filter(|v| g.active != Some(*v));
+            x.next_self &= !g.next_self;
+            x.off &= !g.off;
+            x.default &= !g.default;
+            x.soft &= !g.soft;
+            x.community &= !g.community;
+            x.client &= !g.client;
+        }
+        out.push((ip.to_string(), x, first));
+    }
+    out
 }
 
 pub fn config(d: &Device) -> Vec<String> {
@@ -461,8 +826,14 @@ pub fn config(d: &Device) -> Vec<String> {
             if let Some(i) = b.id {
                 p(format!("{}router-id {i}", if arista { "" } else { "bgp " }));
             }
-            for (ip, x) in &b.peers {
-                p(format!("neighbor {ip} remote-as {}", x.asn));
+            if b.quiet {
+                p("no bgp default ipv4-unicast".into());
+            }
+            if let Some((k, h)) = b.timers {
+                p(format!("timers bgp {k} {h}"));
+            }
+            for (ip, x, first) in everybody(b, "remote-as", if arista { "peer group" } else { "peer-group" }, false) {
+                first.into_iter().for_each(|l| p(format!("neighbor {ip} {l}")));
                 for l in [
                     (!x.desc.is_empty()).then(|| format!("description {}", x.desc)),
                     x.off.then(|| "shutdown".into()),
@@ -471,12 +842,29 @@ pub fn config(d: &Device) -> Vec<String> {
                     x.next_self.then(|| "next-hop-self".into()),
                     x.weight.map(|w| format!("weight {w}")),
                     x.default.then(|| "default-originate".into()),
+                    x.key.as_ref().map(|k| format!("password {k}")),
+                    x.timers.map(|(k, h)| format!("timers {k} {h}")),
+                    x.client.then(|| "route-reflector-client".into()),
+                    x.community.then(|| "send-community".into()),
+                    x.soft.then(|| "soft-reconfiguration inbound".into()),
+                    named("prefix-list", &x.prefix_in, "in"),
+                    named("prefix-list", &x.prefix_out, "out"),
+                    named("route-map", &x.map_in, "in"),
+                    named("route-map", &x.map_out, "out"),
+                    x.active.map(|a| a.to_string()),
                 ]
                 .into_iter()
                 .flatten()
                 {
-                    p(format!("neighbor {ip} {l}"));
+                    p(match l.as_str() {
+                        "true" => format!("neighbor {ip} activate"),
+                        "false" => format!("no neighbor {ip} activate"),
+                        _ => format!("neighbor {ip} {l}"),
+                    });
                 }
+            }
+            for (n, only) in &b.sums {
+                p(format!("aggregate-address {}{}", if arista { n.to_string() } else { format!("{} {}", n.ip, n.mask()) }, if *only { " summary-only" } else { "" }));
             }
             for n in &b.nets {
                 p(if arista { format!("network {n}") } else { format!("network {} mask {}", n.ip, n.mask()) });
@@ -491,36 +879,59 @@ pub fn config(d: &Device) -> Vec<String> {
         }
         Vendor::Huawei | Vendor::Comware => {
             let hp = d.vendor == Vendor::Comware;
+            // HPE takes what concerns routes only in the section for IPv4; Huawei everywhere.
+            let mut inner: Vec<String> = vec![];
             let mut p = |s: String| t.push(format!(" {s}"));
             if let Some(i) = b.id {
                 p(format!("router-id {i}"));
             }
-            for (ip, x) in &b.peers {
-                p(format!("peer {ip} as-number {}", x.asn));
-                for l in [
-                    (!x.desc.is_empty()).then(|| format!("description {}", x.desc)),
-                    x.off.then(|| "ignore".into()),
-                    x.hops.map(|h| format!("ebgp-max-hop {h}")),
-                    x.source.as_ref().map(|s| format!("connect-interface {s}")),
-                    x.next_self.then(|| "next-hop-local".into()),
-                    x.weight.map(|w| format!("preferred-value {w}")),
-                    x.default.then(|| "default-route-advertise".into()),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    p(format!("peer {ip} {l}"));
+            if b.quiet && !hp {
+                p("undo default ipv4-unicast".into());
+            }
+            if let Some((k, h)) = b.timers {
+                p(format!("timer keepalive {k} hold {h}"));
+            }
+            for (ip, x, first) in everybody(b, "as-number", "group", true) {
+                first.into_iter().for_each(|l| p(if l.starts_with("group ") && ip.parse::<Ip>().is_err() { l } else { format!("peer {ip} {l}") }));
+                for (route, l) in [
+                    (false, (!x.desc.is_empty()).then(|| format!("description {}", x.desc))),
+                    (false, x.off.then(|| "ignore".into())),
+                    (false, x.hops.map(|h| format!("ebgp-max-hop {h}"))),
+                    (false, x.source.as_ref().map(|s| format!("connect-interface {s}"))),
+                    (false, x.key.as_ref().map(|k| format!("password {} {k}", if hp { "simple" } else { "cipher" }))),
+                    (false, x.timers.map(|(k, h)| format!("timer keepalive {k} hold {h}"))),
+                    (true, x.next_self.then(|| "next-hop-local".into())),
+                    (true, x.weight.map(|w| format!("preferred-value {w}"))),
+                    (true, x.default.then(|| "default-route-advertise".into())),
+                    (true, x.client.then(|| "reflect-client".into())),
+                    (true, x.community.then(|| "advertise-community".into())),
+                    (true, x.soft.then(|| "keep-all-routes".into())),
+                    (true, named(if hp { "prefix-list" } else { "ip-prefix" }, &x.prefix_in, "import")),
+                    (true, named(if hp { "prefix-list" } else { "ip-prefix" }, &x.prefix_out, "export")),
+                    (true, named("route-policy", &x.map_in, "import")),
+                    (true, named("route-policy", &x.map_out, "export")),
+                    (true, x.active.map(|a| if a { "enable".to_string() } else { "undo".to_string() }).or((hp && ip.parse::<Ip>().is_ok() && b.peers[&ip.parse().unwrap()].active.is_none()).then(|| "enable".into()))),
+                ] {
+                    let Some(l) = l else { continue };
+                    let l = if l == "undo" { format!("undo peer {ip} enable") } else { format!("peer {ip} {l}") };
+                    if hp && route { inner.push(l) } else { p(l) }
                 }
             }
+            for (n, only) in &b.sums {
+                inner.push(format!("aggregate {} {}{}", n.ip, n.mask(), if *only { " detail-suppressed" } else { "" }));
+            }
             for n in &b.nets {
-                p(format!("network {} {}", n.ip, n.mask()));
+                inner.push(format!("network {} {}", n.ip, n.mask()));
             }
             for (on, w) in [(b.connected, "direct".to_string()), (b.statics, "static".into()), (b.ospf, format!("ospf {pid}"))] {
                 if on {
-                    p(format!("import-route {w}"));
+                    inner.push(format!("import-route {w}"));
                 }
             }
-            let _ = hp;
+            if hp {
+                p("address-family ipv4 unicast".into());
+            }
+            inner.into_iter().for_each(|l| p(if hp { format!(" {l}") } else { l }));
             t.insert(0, format!("bgp {}", b.asn));
             t.push("#".into());
         }
@@ -539,7 +950,7 @@ pub fn config(d: &Device) -> Vec<String> {
                 }
                 x.hops.into_iter().for_each(|h| p(format!("ebgp-multihop {h}")));
                 x.source.iter().for_each(|s| p(format!("update-source {s}")));
-                inner.push(format!("neighbor {ip} activate"));
+                inner.push(format!("{}neighbor {ip} activate", if x.active == Some(false) { "no " } else { "" }));
                 for (on, w) in [(x.next_self, "next-hop-self".to_string()), (x.weight.is_some(), format!("weight {}", x.weight.unwrap_or(0))), (x.default, "default-originate".into())] {
                     if on {
                         inner.push(format!("neighbor {ip} {w}"));
@@ -564,7 +975,18 @@ pub fn config(d: &Device) -> Vec<String> {
 /// `names`: old and new names of the interfaces.
 pub fn convert(n: &mut Device, names: &[(String, String)], notes: &mut Vec<String>) {
     let to = n.vendor;
-    let Some(b) = &mut n.bgp else { return };
+    let Some(b) = &mut n.bgp else {
+        if to == Vendor::Aruba || to.written() {
+            n.policies.clear();
+            n.prefixes.clear();
+        }
+        return;
+    };
+    if to == Vendor::Comware && b.quiet {
+        // There this is always so.
+        b.quiet = false;
+        b.peers.values_mut().for_each(|p| p.active = p.active.is_none_or(|a| !a).then_some(false));
+    }
     if to.written() {
         if b.peers.values().any(|p| p.weight.is_some()) {
             notes.push(format!("BGP: the weight of a neighbour was left out: {} has none", to.language()));
@@ -574,7 +996,31 @@ pub fn convert(n: &mut Device, names: &[(String, String)], notes: &mut Vec<Strin
             notes.push(format!("BGP: {} announces the default route only while the device has one itself", to.language()));
         }
     }
-    for s in b.peers.values_mut().filter_map(|p| p.source.as_mut()) {
+    if to == Vendor::Aruba || to.written() {
+        // What is not written there yet is said, and does not go on working unseen.
+        let lang = to.language();
+        let ruled = |p: &Peer| ![&p.map_in, &p.map_out, &p.prefix_in, &p.prefix_out].iter().all(|x| x.is_empty());
+        if b.peers.values().any(ruled) {
+            notes.push(format!("BGP: the rules for routes were left out: netzy does not write them for {lang} yet"));
+        }
+        if b.peers.values().any(|p| p.key.is_some()) {
+            notes.push(format!("BGP: the passwords were left out: netzy does not write them for {lang} yet; without them the sessions stay down"));
+        }
+        if !b.sums.is_empty() {
+            notes.push(format!("BGP: the summary networks were left out: netzy does not write them for {lang} yet"));
+        }
+        if b.peers.values().any(|p| p.client) {
+            notes.push(format!("BGP: the route reflector was left out: netzy does not write it for {lang} yet"));
+        }
+        let quiet = b.quiet;
+        for p in b.peers.values_mut() {
+            *p = Peer { asn: p.asn, source: p.source.clone(), hops: p.hops, next_self: p.next_self, off: p.off || !p.active.unwrap_or(!quiet), desc: p.desc.clone(), weight: p.weight, default: p.default, ..Default::default() };
+        }
+        *b = Bgp { asn: b.asn, id: b.id, peers: std::mem::take(&mut b.peers), nets: std::mem::take(&mut b.nets), connected: b.connected, statics: b.statics, ospf: b.ospf, ..Default::default() };
+        n.policies.clear();
+        n.prefixes.clear();
+    }
+    for s in b.peers.values_mut().chain(b.groups.values_mut()).filter_map(|p| p.source.as_mut()) {
         if let Some(x) = names.iter().find(|x| x.0 == *s) {
             *s = x.1.clone();
         }

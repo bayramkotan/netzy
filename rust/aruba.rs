@@ -90,6 +90,7 @@ impl Lab {
                     let f = &self.devices[p].ifaces[q];
                     format!("{:<12}{:<19}{:<29}{:<29}{:<9}{}", dev.ifaces[i].name, self.devices[p].base_mac().to_string(), f.name, if f.desc.is_empty() { &f.name } else { &f.desc }, 120, self.devices[p].hostname)
                 }));
+                t.extend(self.silent(d));
             }
             "ar-route" => {
                 t.push("\nDisplaying ipv4 routes selected for forwarding\n\nOrigin Codes: C - connected, S - static, L - local\n              R - RIP, B - BGP, O - OSPF\nType Codes:   E - External BGP, I - Internal BGP, V - VPN, EV - EVPN\n              IA - OSPF internal area, E1 - OSPF external type 1\n              E2 - OSPF external type 2\n\nVRF: default\n".into());

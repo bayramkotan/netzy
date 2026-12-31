@@ -456,7 +456,7 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
                 bad.push((*k, format!("{}: netzy runs one BGP with one number, here {}", x.get("name"), b.asn)));
             }
             let source = x.get("local.address").parse::<Ip>().ok().and_then(|a| n.ifaces.iter().find(|f| f.ips.iter().any(|i| i.ip == a)).map(|f| f.name.clone()));
-            b.peers.insert(ip, crate::bgp::Peer { asn, source, hops: x.yes("multihop").then_some(255), next_self: x.get("nexthop-choice") == "force-self", off: x.yes("disabled"), desc: x.get("comment").into(), weight: None, default: matches!(x.get("output.default-originate"), "always" | "if-installed") });
+            b.peers.insert(ip, crate::bgp::Peer { asn, source, hops: x.yes("multihop").then_some(255), next_self: x.get("nexthop-choice") == "force-self", off: x.yes("disabled"), desc: x.get("comment").into(), weight: None, default: matches!(x.get("output.default-originate"), "always" | "if-installed"), ..Default::default() });
             for a in of("ip firewall address-list").filter(|a| a.1.get("list") == x.get("output.network")) {
                 b.nets.extend(Net::parse(a.1.get("address")).filter(|n| !b.nets.contains(n)));
             }
@@ -1183,7 +1183,7 @@ impl Lab {
                 t.push("Flags: D - DYNAMIC; C - COMPLETE".into());
                 t.push(table(&["#", "", "ADDRESS", "MAC-ADDRESS", "INTERFACE", "STATUS"], dev.arp.iter().enumerate().map(|(n, (ip, l))| vec![n.to_string(), "DC".into(), ip.to_string(), l.mac.to_string().to_uppercase(), dev.ifaces[l.iface].name.clone(), "reachable".into()]).collect()));
             }
-            "ip neighbor" => t.push(table(&["#", "INTERFACE", "MAC-ADDRESS", "IDENTITY", "INTERFACE-NAME"], self.neighbours(d).into_iter().enumerate().map(|(n, (i, p, q))| vec![n.to_string(), dev.ifaces[i].name.clone(), self.devices[p].ifaces[q].mac.to_string().to_uppercase(), self.devices[p].hostname.clone(), self.devices[p].ifaces[q].name.clone()]).collect())),
+            "ip neighbor" => t.push(table(&["#", "INTERFACE", "MAC-ADDRESS", "IDENTITY", "INTERFACE-NAME"], self.near_all(d).into_iter().enumerate().map(|(n, (i, p, q))| vec![n.to_string(), dev.ifaces[i].name.clone(), self.devices[p].ifaces[q].mac.to_string().to_uppercase(), self.devices[p].hostname.clone(), self.devices[p].ifaces[q].name.clone()]).collect())),
             "interface bridge host" => {
                 t.push("Flags: D - DYNAMIC".into());
                 t.push(table(&["#", "", "MAC-ADDRESS", "VID", "ON-INTERFACE"], dev.macs.iter().filter(|(_, l)| self.now - l.at < MAC_AGE && up(l.iface)).enumerate().map(|(n, ((v, m), l))| vec![n.to_string(), "D".into(), m.to_string().to_uppercase(), v.to_string(), dev.ifaces[l.iface].name.clone()]).collect()));

@@ -126,7 +126,7 @@ impl Vendor {
             Vendor::Cisco => "Cisco IOS",
             Vendor::Huawei => "Huawei VRP",
             Vendor::Arista => "Arista EOS",
-            Vendor::Comware => "HPE Comware",
+            Vendor::Comware => "H3C / HPE Comware",
             Vendor::Aruba => "Aruba AOS-CX",
             Vendor::Juniper => "Juniper Junos",
             Vendor::Mikrotik => "MikroTik RouterOS 7",
@@ -243,6 +243,8 @@ pub struct Iface {
     pub gates: BTreeMap<u8, crate::gate::Group>,
     pub six: crate::six::Six,
     pub tunnel: Option<crate::tunnel::Tunnel>,
+    /// What it does not say about itself (LLDP, CDP).
+    pub shy: crate::meet::Shy,
     /// Names of the lists that packets are checked against, coming in and going out.
     pub inspect_in: Option<String>,
     pub inspect_out: Option<String>,
@@ -335,7 +337,12 @@ pub struct Device {
     pub nat: Vec<crate::services::Nat>,
     /// Doors from outside: port forwarding and fixed addresses.
     pub doors: Vec<crate::door::Door>,
-    pub maps: BTreeMap<String, crate::services::Choice>,
+    /// Route policies and prefix lists.
+    pub policies: BTreeMap<String, Vec<crate::rules::Step>>,
+    pub prefixes: BTreeMap<String, Vec<crate::rules::Prefix>>,
+    /// LLDP, where somebody has said something about it; CDP only when it is switched off.
+    pub lldp: Option<bool>,
+    pub no_cdp: bool,
     pub nat_table: Vec<crate::services::Talk>,
     /// The configuration, statement by statement, where it is what the device keeps.
     pub text: Vec<String>,
@@ -407,7 +414,10 @@ impl Device {
             nat: vec![],
             doors: vec![],
             nat_table: vec![],
-            maps: BTreeMap::new(),
+            policies: BTreeMap::new(),
+            prefixes: BTreeMap::new(),
+            lldp: None,
+            no_cdp: false,
             text: vec![],
             draft: None,
             past: vec![],
@@ -457,6 +467,8 @@ impl Device {
         self.stp = crate::proto::Stp::new(self.vendor);
         self.ospf = None;
         self.bgp = None;
+        self.lldp = None;
+        self.no_cdp = false;
         self.vpn = Default::default();
         self.acls.clear();
         self.inspect.clear();
@@ -510,7 +522,8 @@ impl Device {
         self.excluded.clear();
         self.nat.clear();
         self.doors.clear();
-        self.maps.clear();
+        self.policies.clear();
+        self.prefixes.clear();
     }
 
     pub fn forget(&mut self) {
@@ -564,6 +577,7 @@ impl Device {
             gates: BTreeMap::new(),
             six: Default::default(),
             tunnel: None,
+            shy: Default::default(),
             count: Counters::default(),
             peer: None,
         }
@@ -600,6 +614,8 @@ impl Device {
         n.stp.off = Vlans::all();
         n.ospf = None;
         n.bgp = None;
+        n.lldp = None;
+        n.no_cdp = false;
         n.vpn = Default::default();
         n
     }

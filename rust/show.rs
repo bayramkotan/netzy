@@ -30,6 +30,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
     for (v, name) in d.vlans.iter().filter(|(v, n)| **v != 1 && **n != vlan_name(**v)) {
         t.extend([format!("vlan {v}"), format!(" name {name}"), "!".into()]);
     }
+    t.extend(crate::meet::config(d));
     t.extend(crate::services::pools_config(d));
     t.extend(crate::proto_cli::ios_stp_config(d, compact));
     t.extend(crate::six::config(d));
@@ -88,6 +89,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
         t.push("!".into());
     }
     t.extend(crate::acl::ios_config(d));
+    t.extend(crate::rules::config(d));
     t.extend(crate::services::nat_config(d));
     if !d.banner.is_empty() {
         if arista {
@@ -110,6 +112,7 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
     if !f.desc.is_empty() {
         p(format!("description {}", f.desc));
     }
+    crate::meet::iface_config(d, f).into_iter().for_each(&mut p);
     if let Some((v, native)) = f.tag {
         p(if arista { format!("encapsulation dot1q vlan {v}") } else { format!("encapsulation dot1Q {v}{}", if native { " native" } else { "" }) });
     }
@@ -253,25 +256,6 @@ impl Lab {
                 for (ip, age, mac, i) in rows {
                     t.push(format!("Internet  {:<15} {age:>8}   {}  ARPA   {}", ip.to_string(), mac.dotted(), dev.ifaces[i].name));
                 }
-            }
-            "sh-cdp" => {
-                t.push("Capability Codes: R - Router, S - Switch\n".into());
-                t.push("Device ID        Local Intrfce     Holdtme    Capability  Platform  Port ID".into());
-                let mut n = 0;
-                for i in (0..dev.ports).filter(|&i| self.up(d, i)) {
-                    let Some((pd, pi, _)) = dev.ifaces[i].peer else { continue };
-                    let p = &self.devices[pd];
-                    let cap = match p.kind {
-                        Kind::Router => "R",
-                        Kind::Switch => "S",
-                        Kind::L3Switch => "R S",
-                        Kind::Host => continue,
-                    };
-                    let sp = |n: &str| Device::short(n).replacen("Gi", "Gig ", 1);
-                    t.push(format!("{:<17}{:<18}{:<14}{:<9}{:<10}{}", p.hostname, sp(&dev.ifaces[i].name), 180, cap, "netzy", sp(&p.ifaces[pi].name)));
-                    n += 1;
-                }
-                t.push(format!("\nTotal cdp entries displayed : {n}"));
             }
             "sh-int" => {
                 let list = match one(a.first()) {
@@ -571,6 +555,14 @@ impl Lab {
 
 /// Words explained by `?`. The longest matching end of the command line wins.
 static HELP: &[(&str, &str)] = &[
+    ("detail", "Everything about it"),
+    ("prefix-list", "Networks by their address and length"), ("ip prefix-list", "Networks by their address and length"), ("seq", "Its place in the order"), ("ge", "This length or longer"), ("le", "This length or shorter"), ("<0-32>", "Length of a network"),
+    ("lldp run", "Speak LLDP on all ports"), ("transmit", "Tell the other end who this is"), ("receive", "Listen to the other end"), ("cdp run", "Speak CDP on all ports"), ("cdp enable", "Speak CDP on this port"), 
+    ("neighbor WORD", "A group of neighbours"), ("peer-group", "Neighbours that share their settings"), ("peer", "Neighbours that share their settings"), ("password", "The secret both sides sign with"), ("timers", "How often a sign of life comes, and how long to wait for one"), ("soft-reconfiguration", "Keep what the rules refuse, to look at it"), 
+    ("route-reflector-client", "Pass on to it what others inside the AS say"), ("send-community", "Send communities along"), ("both", "Standard and extended"), 
+    ("auto-summary", "Classful summary networks"), ("synchronization", "Wait for the routing protocol inside"), ("aggregate-address", "Many networks told as one"), ("summary-only", "Only the large one, not its parts"),
+    ("local-preference", "Which way out the whole AS prefers; the highest wins"), ("as-path", "The AS a route came through"), ("prepend", "Make the way look longer"), 
+    ("clear ip bgp", "Start sessions anew or ask for the routes again"), ("soft", "Without breaking the session"), ("advertised-routes", "What this router tells it"), ("received-routes", "What it says, before the rules"), ("routes", "What was taken from it"), 
     ("ipv6", "Internet Protocol version 6"), ("X:X::X", "IPv6 address"), ("X:X::X/N", "IPv6 network with its length, 2001:db8:1::/64"), ("neighbors", "Which IPv6 address has which MAC address"), 
     ("eui-64", "The second half comes from the MAC address"), ("link-local", "Only for this cable"), ("nd", "Finding neighbours"), ("ra", "Telling computers the network"),
     ("ospfv3", "OSPF for IPv6"), ("ipv6 address X:X::X/N", "Address with the length of its network, 2001:db8:1::1/64"),

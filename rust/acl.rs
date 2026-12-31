@@ -376,7 +376,7 @@ pub fn convert(n: &mut Device, from: Vendor) {
         }
         n.acls.insert(new(&k, a.basic), a);
     }
-    for r in n.nat.iter_mut().map(|r| &mut r.list).chain(n.maps.values_mut().map(|m| &mut m.list)) {
+    for r in n.nat.iter_mut().map(|r| &mut r.list).chain(n.policies.values_mut().flatten().map(|m| &mut m.list)) {
         if let Some(x) = names.iter().find(|x| x.0 == *r) {
             *r = x.1.clone();
         }

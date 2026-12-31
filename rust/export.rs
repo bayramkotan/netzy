@@ -96,7 +96,7 @@ pub(crate) fn rename(d: &mut Device, names: &[String]) {
         for f in d.ifaces.iter_mut().filter(|f| matches!(f.kind, PortKind::Sub { parent } if parent == i)) {
             f.name = f.name.replacen(&old, new, 1);
         }
-        for o in d.routes.iter_mut().filter_map(|r| r.out.as_mut()).chain(d.routes6.iter_mut().filter_map(|r| r.out.as_mut())).chain(d.nat.iter_mut().map(|r| &mut r.out)).chain(d.maps.values_mut().map(|m| &mut m.out)) {
+        for o in d.routes.iter_mut().filter_map(|r| r.out.as_mut()).chain(d.routes6.iter_mut().filter_map(|r| r.out.as_mut())).chain(d.nat.iter_mut().map(|r| &mut r.out)).chain(d.policies.values_mut().flatten().map(|m| &mut m.out)) {
             if *o == old || o.starts_with(&format!("{old}.")) {
                 *o = o.replacen(&old, new, 1);
             }
@@ -847,6 +847,7 @@ fn aruba(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
     if !d.banner.is_empty() {
         t.extend(format!("banner motd ^\n{}\n^", d.banner).split('\n').map(String::from));
     }
+    t.extend(crate::meet::config(d));
     t.extend(crate::acl::ios_config(d));
     t.extend(crate::services::pools_config(d));
     if d.kind.switches() {
@@ -905,6 +906,7 @@ fn aruba(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
         if !f.desc.is_empty() {
             own.push(format!("description {}", f.desc));
         }
+        own.extend(crate::meet::iface_config(d, f));
         if f.kind != PortKind::Loopback {
             own.push(if f.shutdown { "shutdown" } else { "no shutdown" }.into());
         }
