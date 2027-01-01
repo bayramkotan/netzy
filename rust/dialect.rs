@@ -6,7 +6,11 @@ use crate::{export, host, ros, show, tree, vrp};
 /// Gives a device whose text is its configuration a new text, and works everything out from it.
 pub(crate) fn settle(d: &mut Device, text: Vec<String>) {
     let text = tidy_as(d.vendor, d.kind, text);
-    let (mut n, _) = if d.vendor == Vendor::Mikrotik { ros::settle(d, &text) } else { tree::settle(d, &text) };
+    let (mut n, _) = match d.vendor {
+        Vendor::Mikrotik => ros::settle(d, &text),
+        Vendor::Fortinet => (crate::forti::settle(d, &text).0, vec![]),
+        _ => tree::settle(d, &text),
+    };
     let same = n.ifaces.iter().map(|f| (&f.name, &f.ips)).eq(d.ifaces.iter().map(|f| (&f.name, &f.ips)));
     if !same {
         // What was learned points at interfaces by their position.
@@ -15,7 +19,7 @@ pub(crate) fn settle(d: &mut Device, text: Vec<String>) {
     n.sync_lags();
     n.leases.retain(|_, l| n.pools.contains_key(&l.1));
     n.text = text;
-    if n.vendor == Vendor::Mikrotik {
+    if matches!(n.vendor, Vendor::Mikrotik | Vendor::Fortinet) {
         // Every change is kept, nothing has to be saved.
         n.startup = Some(n.text.clone());
     }
@@ -23,7 +27,11 @@ pub(crate) fn settle(d: &mut Device, text: Vec<String>) {
 }
 
 pub(crate) fn tidy_as(v: Vendor, kind: Kind, text: Vec<String>) -> Vec<String> {
-    if v == Vendor::Mikrotik { ros::tidy(&text) } else { tree::tidy(v, kind, &text) }
+    match v {
+        Vendor::Mikrotik => ros::tidy(&text),
+        Vendor::Fortinet => crate::forti::tidy(&text),
+        _ => tree::tidy(v, kind, &text),
+    }
 }
 
 /// Statements in the form the device keeps them.
@@ -35,6 +43,7 @@ pub fn prompt(d: &Device, s: &Session) -> String {
     match (d.kind, d.vendor) {
         (Kind::Host, _) => format!("{}> ", d.name),
         (_, Vendor::Mikrotik) => ros::prompt(d, s),
+        (_, Vendor::Fortinet) => crate::forti::prompt(d, s),
         (_, v) if v.written() => tree::prompt(d, s),
         (_, v) if v.family() == Vendor::Cisco => ios::prompt(d, s),
         _ => vrp::prompt(d, s),
@@ -59,7 +68,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
 
 /// The command that leaves configuration mode, when the session is in it. Ctrl-Z sends it.
 pub fn leave(d: &Device, s: &Session) -> Option<&'static str> {
-    if d.kind == Kind::Host || d.vendor == Vendor::Mikrotik || matches!(s.at, At::User | At::Priv) {
+    if d.kind == Kind::Host || matches!(d.vendor, Vendor::Mikrotik | Vendor::Fortinet) || matches!(s.at, At::User | At::Priv) {
         return None;
     }
     if d.vendor.written() {
@@ -116,6 +125,7 @@ impl Lab {
         match (self.devices[d].kind, self.devices[d].vendor) {
             (Kind::Host, _) => self.host_exec(d, line),
             (_, Vendor::Mikrotik) => self.ros_exec(d, s, line),
+            (_, Vendor::Fortinet) => self.forti_exec(d, s, line),
             (_, v) if v.written() => self.tree_exec(d, s, line),
             (_, v) if v.family() == Vendor::Cisco => self.ios_exec(d, s, line),
             _ => self.vrp_exec(d, s, line),
@@ -126,6 +136,7 @@ impl Lab {
         match (self.devices[d].kind, self.devices[d].vendor) {
             (Kind::Host, _) => host::help(),
             (_, Vendor::Mikrotik) => self.ros_help(d, s, line),
+            (_, Vendor::Fortinet) => self.forti_help(d, s, line),
             (_, v) if v.written() => self.tree_help(d, s, line),
             (_, v) if v.family() == Vendor::Cisco => self.ios_help(d, s, line),
             _ => self.vrp_help(d, s, line),
@@ -136,6 +147,7 @@ impl Lab {
         match (self.devices[d].kind, self.devices[d].vendor) {
             (Kind::Host, _) => None,
             (_, Vendor::Mikrotik) => self.ros_complete(d, s, line),
+            (_, Vendor::Fortinet) => self.forti_complete(d, s, line),
             (_, v) if v.written() => self.tree_complete(d, s, line),
             (_, v) if v.family() == Vendor::Cisco => self.ios_complete(d, s, line),
             _ => self.vrp_complete(d, s, line),
@@ -155,6 +167,9 @@ impl Lab {
     /// Applies configuration text. `boot`: start empty, and an interface that is mentioned
     /// without `shutdown` comes up, as when a device starts. Returns the lines that did not work.
     pub fn load_config(&mut self, d: usize, text: &str, boot: bool) -> Vec<(usize, String, &'static str, String)> {
+        if self.devices[d].vendor == Vendor::Fortinet {
+            return self.forti_load(d, text, boot);
+        }
         if self.devices[d].vendor.written() && self.devices[d].kind != Kind::Host {
             if !boot {
                 let v = self.devices[d].vendor;

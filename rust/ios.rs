@@ -50,11 +50,13 @@ pub struct Session {
     pub(crate) banner: Option<(char, String)>,
     /// A configuration being typed or pasted, until Ctrl D: how it is taken, and its lines.
     pub(crate) paste: Option<(String, String)>,
+    /// Tables of FortiOS that are being changed, until `next` or `end`.
+    pub(crate) work: Option<Vec<crate::forti::Table>>,
 }
 
 impl Default for Session {
     fn default() -> Session {
-        Session { at: At::User, history: vec![], path: vec![], banner: None, paste: None }
+        Session { at: At::User, history: vec![], path: vec![], banner: None, paste: None, work: None }
     }
 }
 

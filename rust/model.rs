@@ -51,6 +51,7 @@ impl Kind {
             _ if vendor == Vendor::Aruba => format!("1/1/{}", i + 1),
             _ if vendor == Vendor::Juniper => format!("ge-0/0/{i}"),
             _ if vendor == Vendor::Mikrotik => format!("ether{}", i + 1),
+            _ if vendor == Vendor::Fortinet => format!("port{}", i + 1),
             _ if vendor == Vendor::Nokia => format!("ethernet-1/{}", i + 1),
             Kind::Switch if vendor == Vendor::Comware => format!("GigabitEthernet1/0/{}", i + 1),
             Kind::Router if vendor == Vendor::Huawei => format!("GigabitEthernet0/0/{i}"),
@@ -81,6 +82,8 @@ pub enum Vendor {
     Ruijie,
     Dell,
     Zte,
+    /// Fortinet FortiGate: a firewall, see forti.rs. Not in `ALL`, because it only comes as one kind of device.
+    Fortinet,
 }
 
 impl Vendor {
@@ -99,12 +102,13 @@ impl Vendor {
             "rgos" | "reyee" => Some(Vendor::Ruijie),
             "os10" | "dell-emc" | "smartfabric" => Some(Vendor::Dell),
             "zxr10" | "rosng" => Some(Vendor::Zte),
+            "fortios" | "fortigate" | "forti" | "fortinet" => Some(Vendor::Fortinet),
             s => Vendor::ALL.into_iter().find(|v| v.name() == s),
         }
     }
     /// For messages: cisco, huawei, ...
     pub fn names() -> String {
-        Vendor::ALL.map(Vendor::name).join(", ")
+        format!("{}, and fortinet for firewalls", Vendor::ALL.map(Vendor::name).join(", "))
     }
     pub fn read(s: &str) -> Result<Vendor, String> {
         Vendor::parse(s).ok_or_else(|| format!("unknown vendor {s}; there are {}", Vendor::names()))
@@ -118,7 +122,7 @@ impl Vendor {
     }
     /// The configuration itself is what the device keeps (`Device::text`), and everything else follows from it.
     pub fn written(self) -> bool {
-        matches!(self, Vendor::Juniper | Vendor::Mikrotik | Vendor::Nokia)
+        matches!(self, Vendor::Juniper | Vendor::Mikrotik | Vendor::Nokia | Vendor::Fortinet)
     }
     pub fn name(self) -> &'static str {
         match self {
@@ -133,6 +137,7 @@ impl Vendor {
             Vendor::Ruijie => "ruijie",
             Vendor::Dell => "dell",
             Vendor::Zte => "zte",
+            Vendor::Fortinet => "fortinet",
         }
     }
     pub fn language(self) -> &'static str {
@@ -148,6 +153,7 @@ impl Vendor {
             Vendor::Ruijie => "Ruijie RGOS",
             Vendor::Dell => "Dell SmartFabric OS10",
             Vendor::Zte => "ZTE ZXR10",
+            Vendor::Fortinet => "Fortinet FortiOS",
         }
     }
     /// How much a static route is trusted when nothing is said about it.
@@ -155,6 +161,7 @@ impl Vendor {
         match self {
             Vendor::Huawei | Vendor::Comware => 60,
             Vendor::Juniper | Vendor::Nokia => 5,
+            Vendor::Fortinet => 10,
             _ => 1,
         }
     }
@@ -177,7 +184,7 @@ impl Vendor {
             Vendor::Dell => "null0",
             Vendor::Zte => "null1",
             Vendor::Juniper => "discard",
-            Vendor::Mikrotik | Vendor::Nokia => "blackhole",
+            Vendor::Mikrotik | Vendor::Nokia | Vendor::Fortinet => "blackhole",
             _ => "Null0",
         }
     }
@@ -379,6 +386,8 @@ pub struct Device {
     pub lldp: Option<bool>,
     /// Users, clock, monitoring: kept word by word.
     pub kept: crate::kept::Kept,
+    /// A security device: its zones and policies. None: whatever is routed may pass.
+    pub wall: Option<crate::wall::Wall>,
     pub no_cdp: bool,
     pub nat_table: Vec<crate::services::Talk>,
     /// The configuration, statement by statement, where it is what the device keeps.
@@ -461,6 +470,7 @@ impl Device {
             communities: BTreeMap::new(),
             lldp: None,
             kept: vec![],
+            wall: None,
             no_cdp: false,
             text: vec![],
             draft: None,

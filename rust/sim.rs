@@ -408,6 +408,9 @@ impl Lab {
         let f = &self.devices[d].ifaces[i];
         let all = p.dst == Ip::BROADCAST || f.ips.iter().any(|n| n.len < 31 && n.broadcast() == p.dst);
         if all || self.owns(d, p.dst).is_some() {
+            if self.mute(d, i, &p) {
+                return self.log(d, Some(i), "drop", format!("{} does not answer a ping here: it is not in allowaccess", self.devices[d].ifaces[i].name), None);
+            }
             self.log(d, Some(i), "deliver", format!("{} for this device: {}", p.dst, p.info()), None);
             return self.deliver(d, i, p);
         }
@@ -470,7 +473,10 @@ impl Lab {
             Some(Route { net, code, sub, hop: Some((o, via)), .. }) => {
                 let next = via.map(|v| format!("next hop {v}")).unwrap_or("directly connected".into());
                 self.log(d, Some(o), "route", format!("{} matches {code}{}{sub} {net}, {next}", p.dst, if sub.is_empty() { "" } else { " " }), None);
-                if !self.close_door(d, i, o, &mut p) {
+                let Some(nat) = self.guard(d, i, o, &p) else { return };
+                if nat {
+                    self.masquerade(d, o, &mut p);
+                } else if !self.close_door(d, i, o, &mut p) {
                     self.hide(d, i, o, &mut p);
                 }
                 if !self.passes(d, o, false, &p) {

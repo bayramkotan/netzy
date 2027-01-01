@@ -30,7 +30,7 @@ impl Lab {
         for &d in &all {
             for i in self.devices[d].ordered() {
                 let f = &self.devices[d].ifaces[i];
-                let guarded = f.acl_in.is_some() || f.acl_out.is_some() || f.inspect_in.is_some() || f.inspect_out.is_some() || f.nat_side == Some(false) || self.devices[d].nat.iter().any(|n| n.out == f.name);
+                let guarded = self.devices[d].wall.is_some() || f.acl_in.is_some() || f.acl_out.is_some() || f.inspect_in.is_some() || f.inspect_out.is_some() || f.nat_side == Some(false) || self.devices[d].nat.iter().any(|n| n.out == f.name);
                 if let Some(n) = f.ips.first().filter(|_| guarded && f.six.nets.is_empty()) {
                     closed.insert(whole(n));
                     notes.push(("closed", format!("{}:{}", self.devices[d].name, Device::short(&f.name))));

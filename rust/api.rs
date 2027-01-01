@@ -25,6 +25,7 @@ pub const TEMPLATES: &[(&str, &str, &str)] = &[
     ("loop", "three switches in a ring; spanning tree closes one port and opens it when a cable fails", include_str!("templates/loop.json")),
     ("ospf", "four routers of two vendors find every network and the way around a broken cable by themselves", include_str!("templates/ospf.json")),
     ("company", "a small company with internet, firewall, server, printer, and phone and laptop on the Wi-Fi", include_str!("templates/company.json")),
+    ("zones", "a FortiGate between the internet, the office and a public web server: three zones, three policies", include_str!("templates/zones.json")),
     ("three-languages", "RIP, EIGRP and IS-IS in one network; two routers translate between them", include_str!("templates/three-languages.json")),
     ("two-gateways", "two routers stand in for each other in front of one network; OSPF behind them", include_str!("templates/two-gateways.json")),
     ("bundle", "two or three cables between the switches that work as one, and go on when one fails", include_str!("templates/bundle.json")),
@@ -75,7 +76,7 @@ impl Engine {
     /// Reads a saved lab. The second part lists configuration lines that did not work.
     pub fn load(v: &Value) -> Result<(Engine, Vec<Value>), String> {
         match v["netzy"].as_u64() {
-            Some(1..=18) => {}
+            Some(1..=19) => {}
             Some(_) => return Err("this lab was written by a newer netzy".into()),
             None => return Err("this is not a netzy lab".into()),
         }
@@ -218,6 +219,7 @@ impl Engine {
             marks || rules || logs || d.text.iter().chain(d.draft.iter().flatten()).any(|l| l.starts_with("annotate ") || l.contains(" ospf3 export ") || l.contains(" export-policy ospf3-"))
         };
         let version = if l.devices.iter().any(last) { 18 } else { version };
+        let version = if l.devices.iter().any(|d| d.wall.is_some()) { 19 } else { version };
         let mut v = json!({"netzy": version, "name": l.name, "devices": devices, "links": links});
         if !l.exam.is_empty() {
             v["exam"] = json!(l.exam);
@@ -378,6 +380,7 @@ impl Engine {
             },
             "can": {"pools": v.vendor.leases(), "nat": v.vendor.translates()},
             "nat": v.nat.iter().map(|r| json!({"list": r.list, "out": r.out, "map": r.map})).collect::<Vec<_>>(),
+            "wall": crate::forti::state(v),
             "doors": v.doors.iter().map(|x| json!({"protocol": x.proto.map(|p| p.name()), "outside": x.outside.map(|o| o.to_string()), "outside_port": x.oport, "inside": x.inside.to_string(), "inside_port": x.iport, "interface": v.door_iface(x).map(|i| v.ifaces[i].name.clone())})).collect::<Vec<_>>(),
             "translations": v.nat_table.iter().rev().take(100).map(|x| json!({"inside": x.inside.to_string(), "outside": x.outside.to_string(), "to": x.to.to_string(), "protocol": x.l4})).collect::<Vec<_>>(),
             "arp": v.arp.iter().map(|(ip, a)| json!({"address": ip.to_string(), "mac": a.mac.to_string(), "interface": l.shown(d, a.iface)})).collect::<Vec<_>>(),
@@ -564,7 +567,7 @@ impl Engine {
         let done = Ok(json!(null));
         match text(q, "op")? {
             "version" => Ok(json!(env!("CARGO_PKG_VERSION"))),
-            "vendors" => Ok(json!(Vendor::ALL.map(|t| json!({"name": t.name(), "language": t.language(), "simulated": true})))),
+            "vendors" => Ok(json!(Vendor::ALL.iter().chain(&[Vendor::Fortinet]).map(|t| json!({"name": t.name(), "language": t.language(), "simulated": true})).collect::<Vec<_>>())),
             "recipes" => Ok(recipe::list()),
             "recipe" => {
                 let to = Vendor::read(q["to"].as_str().unwrap_or("cisco"))?;
@@ -1075,6 +1078,9 @@ pub fn commands(kind: Kind, vendor: Vendor) -> Vec<Value> {
     }
     if vendor == Vendor::Mikrotik {
         return crate::ros::commands(kind).iter().map(|c| json!({"mode": "terminal", "command": c})).collect();
+    }
+    if vendor == Vendor::Fortinet {
+        return crate::forti::commands().iter().map(|(m, c)| json!({"mode": m, "command": c})).collect();
     }
     if vendor.written() {
         return crate::tree::commands(vendor, kind).iter().map(|(m, c)| json!({"mode": m, "command": c})).collect();

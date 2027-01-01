@@ -14,7 +14,7 @@ Prefer to see it? Netzy Lab is the graphical program around this engine, for the
 
 [![Netzy Lab: a small company at work, with an explanation of the packet on the cable](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/simulation.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md)
 
-**[Everything it can do, with pictures](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md)** · **[Download for Windows, macOS and Linux](https://github.com/bayramkotan/netzy/releases/tag/lab-v0.2.6)** · or `nz gui`
+**[Everything it can do, with pictures](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md)** · **[Download for Windows, macOS and Linux](https://github.com/bayramkotan/netzy/releases/tag/lab-v0.2.7)** · or `nz gui`
 
 | | |
 |:-:|:-:|
@@ -101,7 +101,7 @@ When a packet does not arrive, the trace names the reason: `VLAN 10 is not allow
 
 ## Contents
 
-[Eleven vendors](#eleven-vendors) · [Your own lab](#your-own-lab) · [Commands](#commands) · [Ready-made labs](#ready-made-labs) · [A network from answers](#a-network-from-answers) · [Templates for any vendor](#templates-for-any-vendor) · [Watching protocols](#watching-protocols) · [A real device](#a-real-device) · [The real network](#the-real-network) · [What is simulated](#what-is-simulated) · [What is not](#what-is-not) · [As a library](#as-a-library) · [For a user interface](#for-a-user-interface)
+[Eleven vendors](#eleven-vendors) · [Firewalls](#firewalls) · [Your own lab](#your-own-lab) · [Commands](#commands) · [Ready-made labs](#ready-made-labs) · [A network from answers](#a-network-from-answers) · [Templates for any vendor](#templates-for-any-vendor) · [Watching protocols](#watching-protocols) · [A real device](#a-real-device) · [The real network](#the-real-network) · [What is simulated](#what-is-simulated) · [What is not](#what-is-not) · [As a library](#as-a-library) · [For a user interface](#for-a-user-interface)
 
 ## Eleven vendors
 
@@ -132,6 +132,28 @@ Every device answers in its own language, and all of them work in one network. `
 | IPsec | ✓ | ✓ | – | ✓ | ✓ | ✓ | – | ✓ | ✓ | – | – |
 
 Some gaps are those of the device itself (SR Linux has no spanning tree), the others are still to come here. H3C and HPE share one system, Comware: `--vendor h3c` and `--vendor hpe` are the same. HSRP and CDP exist on Cisco. The texts of Ruijie, Dell and ZTE follow their manuals; none of them has been compared with a device yet.
+
+## Firewalls
+
+A FortiGate stands beside the eleven, with the language of FortiOS: tables, `edit`, `set`, `next`, `end`. Nothing passes from one zone to another unless a policy says so; the first policy that fits decides, and answers come back by themselves.
+
+```
+nz new zones
+nz trace PC1 8.8.8.8
+nz HOME "browse 203.0.113.2"
+nz set FGT1 "config firewall policy" "edit 1" "set action deny" "end"
+nz FGT1 "show firewall policy"
+```
+
+![The rules of a FortiGate in Netzy Lab: three that allow, and everything else is forbidden](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/firewall-rules.png)
+
+| | |
+|---|---|
+| Works | interfaces and VLANs, second addresses, `allowaccess`, zones, addresses and groups, services, policies with NAT, virtual IPs, DHCP server, static routes, OSPF, BGP sessions and networks, `get router info`, `execute ping` |
+| Kept word by word, without effect | every other table of a configuration, such as users, logging and security profiles |
+| Still to come | IPv6, VPN, route maps, high availability |
+
+`nz vendor R1 fortinet` turns a router into a FortiGate with its addresses, routes, NAT and port forwarding, and back. The texts follow the manual of FortiOS 7; they have not been compared with a device yet.
 
 ## Your own lab
 
@@ -209,6 +231,7 @@ The lab is one readable file, `lab.netzy.json`, that fits in Git. `nz load R1 ro
 | `backup-route` | a floating static route takes over when a cable fails |
 | `loop` | three switches in a ring; spanning tree closes one port and opens it when a cable fails |
 | `ospf` | four routers of two vendors find the way around a broken cable by themselves |
+| `zones` | a FortiGate between the internet, the office and a public web server |
 | `company` | internet, firewall, server, printer, and phone and laptop on the Wi-Fi |
 | `two-gateways` | two routers stand in for each other in front of one network |
 | `bundle` | cables between switches that work as one (LACP) |

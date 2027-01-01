@@ -97,7 +97,7 @@ pub(crate) const COMMANDS: &[(&str, &str, &str)] = &[
     ("whatif", "[DEVICE | DEVICE DEVICE]", "what stops working when this device fails or this cable breaks; without a name: every one of them"),
     ("templates", "", "ready-made labs"),
     ("show", "[DEVICE]", "devices, addresses and cables; or everything about one device"),
-    ("add", "KIND NAME... [--vendor V]", "add devices: router, switch, l3switch, host, server, laptop, phone, printer, firewall, ap or internet; cisco, huawei, juniper, nokia ..."),
+    ("add", "KIND NAME... [--vendor V]", "add devices: router, switch, l3switch, host, server, laptop, phone, printer, firewall, fortigate, ap or internet; cisco, huawei, juniper, nokia ..."),
     ("vendor", "DEVICE VENDOR", "exchange a device for one of another vendor, with its configuration"),
     ("convert", "FILE [--to V]", "translate a configuration to another vendor (- reads standard input)"),
     ("remove", "NAME...", "remove devices"),

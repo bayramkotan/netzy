@@ -209,7 +209,7 @@ impl Vendor {
             Vendor::Juniper => format!("gr-0/0/0.{n}"),
             Vendor::Mikrotik => format!("gre{n}"),
             Vendor::Zte => format!("gre_tunnel{n}"),
-            Vendor::Nokia => return None,
+            Vendor::Nokia | Vendor::Fortinet => return None,
         })
     }
     /// Can it encrypt a tunnel here?

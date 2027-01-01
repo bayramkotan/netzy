@@ -38,7 +38,7 @@ pub struct Talk {
 pub type Span = (Ip, Ip);
 
 /// The spans without what lies in `less`.
-fn without(spans: &[Span], less: &[Span]) -> Vec<Span> {
+pub(crate) fn without(spans: &[Span], less: &[Span]) -> Vec<Span> {
     let mut now: Vec<(u32, u32)> = spans.iter().map(|s| (s.0.into(), s.1.into())).collect();
     for l in less {
         let (a, b): (u32, u32) = (l.0.into(), l.1.into());
@@ -583,7 +583,7 @@ pub fn convert(n: &mut Device, old: &Device, notes: &mut Vec<String>) {
     }
     let outs: Vec<String> = n.nat.iter().map(|r| r.out.clone()).chain(old.doors.iter().filter_map(|x| old.door_iface(x)).map(|i| n.ifaces[i].name.clone())).collect();
     for f in &mut n.ifaces {
-        f.nat_side = match to.sides() {
+        f.nat_side = match to.sides() || to == Vendor::Fortinet {
             true if from.sides() => f.nat_side,
             true if !outs.is_empty() && !f.ips.is_empty() && f.kind != PortKind::Loopback => Some(!outs.contains(&f.name)),
             _ => None,

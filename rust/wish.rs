@@ -211,6 +211,9 @@ impl Lab {
         if dev.vendor.family() == Vendor::Huawei {
             return Ok(Wish { commands: crate::vrp::between(&dialect::config(&a, true), &dialect::config(&b, true)), refused, notes });
         }
+        if dev.vendor == Vendor::Fortinet {
+            return Ok(Wish { commands: crate::forti::wish(&dev.text, &a.text, &b.text, &mut notes), refused, notes });
+        }
         let (a, end) = (a.text, dialect::config(&convert(&b, Vendor::Arista).0, true));
         let b = b.text;
         if a == b {

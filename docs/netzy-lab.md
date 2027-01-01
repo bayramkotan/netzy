@@ -2,7 +2,7 @@
 <h1 align="center">Netzy Lab</h1>
 <p align="center"><b>Put routers on a bench, plug the cables in, and see what every packet does and why.</b></p>
 <p align="center">
-  <a href="https://github.com/bayramkotan/netzy/releases/tag/lab-v0.2.6"><b>Download for Windows, macOS and Linux</b></a>
+  <a href="https://github.com/bayramkotan/netzy/releases/tag/lab-v0.2.7"><b>Download for Windows, macOS and Linux</b></a>
 </p>
 
 ![A small company at work. A laptop on the Wi-Fi asks for an address; the firewall offers one, and the panel explains the packet on the cable](images/lab/simulation.png)
@@ -96,6 +96,16 @@ Codes are as of 1 January 2027; ask the maker before you book. Forty kinds of qu
 
 ![The templates for BGP, with the values on the left and the configuration on the right](images/lab/templates.png)
 
+## Firewalls
+
+A FortiGate with its zones and policies. Who may go where is a list to click, in the order in which it is asked, and below it stands what the device will be told:
+
+![The rules of a FortiGate: three that allow, and everything else is forbidden](images/lab/firewall-rules.png)
+
+A ready-made lab has the internet, an office and a public web server around one:
+
+![The internet, a FortiGate, an office with a switch and two computers, and a web server](images/lab/firewall-lab.png)
+
 ## Look things up
 
 Small examples of what is typed most often, in the words of two vendors side by side:
@@ -118,7 +128,7 @@ Load a configuration over the console cable or SSH. A backup is taken first, the
 
 ## Also in the box
 
-- Servers, firewalls, access points, laptops, phones, printers and the internet
+- Servers, firewalls (Cisco and FortiGate), access points, laptops, phones, printers and the internet
 - RIP, EIGRP, IS-IS, OSPF, BGP, VRRP, LACP, spanning tree, DHCP, NAT, access rules, GRE and IPsec; IPv4 and IPv6
 - Templates with values to fill in; notes and coloured areas; the network as a picture; undo for everything
 - Fifteen languages, light and dark, seven colours
@@ -145,7 +155,7 @@ The apps for Android and iOS are not among the packages here. They will be offer
 | Arch, CachyOS | `..._linux-x86_64.pkg.tar.zst` |
 | any Linux with GTK 3 | `..._linux-x86_64.AppImage` |
 
-**[All packages](https://github.com/bayramkotan/netzy/releases/tag/lab-v0.2.6)** have a tag that begins with `lab-v`. A system that is missing in a release could not be built for it.
+**[All packages](https://github.com/bayramkotan/netzy/releases/tag/lab-v0.2.7)** have a tag that begins with `lab-v`. A system that is missing in a release could not be built for it.
 
 On Windows and Linux it is one command when netzy is there already; it installs Netzy Lab, keeps it up to date and opens it with the lab of the folder:
 

@@ -26,14 +26,14 @@ pub fn read(word: &str) -> Option<(Kind, &'static str)> {
     let w = match w.as_str() {
         "access-point" | "accesspoint" | "wifi" => "ap",
         "cloud" | "isp" => "internet",
-        "fw" => "firewall",
+        "fw" | "fortigate" => "firewall",
         "notebook" => "laptop",
         w => w,
     };
     ROLES.iter().find(|r| r.0 == w).map(|r| (r.1, r.0))
 }
 
-pub const KINDS: &str = "router, switch, l3switch, host, server, laptop, phone, printer, firewall, ap or internet";
+pub const KINDS: &str = "router, switch, l3switch, host, server, laptop, phone, printer, firewall, fortigate, ap or internet";
 
 /// What a server offers. Everything is on until somebody switches it off.
 pub const SERVICES: &[&str] = &["dns", "http", "https", "smtp", "imap", "ftp", "tftp", "ntp", "ssh", "snmp", "syslog", "radius", "sip"];
@@ -41,6 +41,9 @@ pub const SERVICES: &[&str] = &["dns", "http", "https", "smtp", "imap", "ftp", "
 fn firewall() -> String {
     "ip inspect name GUARD tcp\nip inspect name GUARD udp\nip inspect name GUARD icmp\nip access-list extended OUTSIDE\n deny ip any any\ninterface GigabitEthernet0/0\n description outside\n ip access-group OUTSIDE in\n ip inspect GUARD out\n no shutdown\ninterface GigabitEthernet0/1\n description inside\n no shutdown\n".into()
 }
+
+/// Two zones and one policy: from inside to outside, and nothing the other way.
+const FORTIGATE: &str = "config system interface\n edit port1\n set alias outside\n next\n edit port2\n set alias inside\n set allowaccess ping\n next\nend\nconfig system zone\n edit OUTSIDE\n set interface port1\n next\n edit INSIDE\n set interface port2\n next\nend\nconfig firewall policy\n edit 1\n set name out\n set srcintf INSIDE\n set dstintf OUTSIDE\n set action accept\n set srcaddr all\n set dstaddr all\n set schedule always\n set service ALL\n set nat enable\n next\nend\n";
 
 fn internet(ports: usize) -> String {
     let mut t = "interface Loopback0\n ip address 8.8.8.8 255.255.255.255\ninterface Loopback1\n ip address 1.1.1.1 255.255.255.255\n".to_string();
@@ -59,12 +62,14 @@ impl Lab {
     /// Adds a device by the word for it, with what it comes with.
     pub fn add_gear(&mut self, name: &str, word: &str, vendor: Vendor, ports: Option<usize>) -> Result<usize, String> {
         let (kind, role) = read(word).ok_or(format!("the kind is {KINDS}"))?;
+        let vendor = if word.eq_ignore_ascii_case("fortigate") { Vendor::Fortinet } else { vendor };
         let own = ROLES.iter().find(|r| r.0 == role).map(|r| r.2);
         // These come configured, and only one language has the words for it.
-        let vendor = if role.is_empty() || kind == Kind::Host { vendor } else { Vendor::Cisco };
+        let vendor = if role.is_empty() || kind == Kind::Host || role == "firewall" && vendor == Vendor::Fortinet { vendor } else { Vendor::Cisco };
         let i = self.add_device(name, kind, vendor, ports.or(own))?;
         self.take_role(i, role);
         let config = match role {
+            "firewall" if vendor == Vendor::Fortinet => FORTIGATE.into(),
             "firewall" => firewall(),
             "internet" => internet(self.devices[i].ports),
             _ => return Ok(i),
@@ -136,13 +141,18 @@ impl Lab {
     }
 
     pub(crate) fn remember_flow(&mut self, d: usize, i: usize, inbound: bool, p: &Packet) {
-        let dev = &mut self.devices[d];
+        let dev = &self.devices[d];
         let f = &dev.ifaces[i];
         let Some(rule) = (if inbound { &f.inspect_in } else { &f.inspect_out }) else { return };
         let begins = matches!(&p.l4, L4::Echo { .. } | L4::Udp { .. }) || matches!(&p.l4, L4::App(a) if a.up);
         if !begins || !dev.inspect.get(rule).is_some_and(|l| l.contains(p.l4().name())) {
             return;
         }
+        self.keep_flow(d, i, p);
+    }
+
+    pub(crate) fn keep_flow(&mut self, d: usize, i: usize, p: &Packet) {
+        let dev = &mut self.devices[d];
         let k = (p.l4().name(), Self::flow(p));
         if !dev.flows.contains(&k) {
             dev.flows.push(k);
@@ -202,9 +212,17 @@ impl Lab {
     /// `open SRV1` on a computer: the page, or why there is none.
     pub(crate) fn browse(&mut self, d: usize, to: &str) -> Result<String, String> {
         let to = to.trim_start_matches("http://").trim_start_matches("https://").trim_end_matches('/');
-        let dst = self.named(to).ok_or(format!("nobody knows the name {to}"))?;
-        let b = (0..self.devices.len()).find(|&x| self.owns(x, dst).is_some()).ok_or(format!("nobody has the address {dst}"))?;
-        if self.converse("http", d, b, dst)? {
+        // 203.0.113.1:8080 asks at another door.
+        let (host, asked) = match to.rsplit_once(':').and_then(|(h, n)| Some((h, n.parse::<u16>().ok()?))) {
+            Some((h, n)) => (h, Some(n)),
+            None => (to, None),
+        };
+        let dst = self.named(host).ok_or(format!("nobody knows the name {host}"))?;
+        let b = self.behind_door(dst, asked.unwrap_or(80)).or_else(|| self.owner(dst)).ok_or(format!("nobody has the address {dst}"))?;
+        self.sim.door = asked;
+        let good = self.converse("http", d, b, dst);
+        self.sim.door = None;
+        if good? {
             return Ok(format!("HTTP/1.1 200 OK\n\n{}", apps::PAGE.trim()));
         }
         Err(if self.offers(b, "http") { format!("{to} does not answer") } else { format!("{to} refused the connection: no web server there") })

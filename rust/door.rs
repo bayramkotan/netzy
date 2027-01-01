@@ -213,7 +213,7 @@ pub fn convert(n: &mut Device, old: &Device, notes: &mut Vec<String>) {
         return;
     }
     let to = n.vendor;
-    if !matches!(to, Vendor::Cisco | Vendor::Arista | Vendor::Huawei | Vendor::Comware | Vendor::Mikrotik | Vendor::Ruijie | Vendor::Zte) {
+    if !matches!(to, Vendor::Cisco | Vendor::Arista | Vendor::Huawei | Vendor::Comware | Vendor::Mikrotik | Vendor::Ruijie | Vendor::Zte | Vendor::Fortinet) {
         notes.push(format!("port forwarding was left out: netzy does not write it for {} yet", to.language()));
         n.doors.clear();
         return;

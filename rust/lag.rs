@@ -50,6 +50,7 @@ impl Vendor {
             Vendor::Aruba | Vendor::Nokia => &["lag"],
             Vendor::Juniper => &["ae"],
             Vendor::Mikrotik => &["bond"],
+            Vendor::Fortinet => &["agg"],
         }
     }
     pub fn lag_name(self, n: u16, routed: bool) -> String {

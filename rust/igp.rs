@@ -153,8 +153,8 @@ impl Vendor {
     pub fn routes_with(self, p: P) -> bool {
         match p {
             P::Eigrp => self == Vendor::Cisco,
-            P::Rip => !matches!(self, Vendor::Nokia | Vendor::Dell),
-            P::Isis => !matches!(self, Vendor::Aruba | Vendor::Dell),
+            P::Rip => !matches!(self, Vendor::Nokia | Vendor::Dell | Vendor::Fortinet),
+            P::Isis => !matches!(self, Vendor::Aruba | Vendor::Dell | Vendor::Fortinet),
         }
     }
     /// RIP by networks, or by interface?

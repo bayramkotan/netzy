@@ -154,6 +154,25 @@ fn every_template_loads_into_every_simulated_vendor_over_the_cable() {
     }
 }
 
+/// A whole FortiGate over the cable, twice, and one line it does not know.
+#[test]
+fn a_fortigate_over_the_cable() {
+    let to = Vendor::read("fortinet").unwrap();
+    let text = "config system interface\n    edit \"port1\"\n        set ip 203.0.113.1 255.255.255.0\n        set allowaccess ping\n    next\n    edit \"port2\"\n        set ip 192.168.1.1 255.255.255.0\n        set frobnicate now\n    next\nend\nconfig firewall policy\n    edit 1\n        set name \"LAN to WAN\"\n        set srcintf \"port2\"\n        set dstintf \"port1\"\n        set action accept\n        set srcaddr \"all\"\n        set dstaddr \"all\"\n        set schedule \"always\"\n        set service \"ALL\"\n        set nat enable\n    next\nend\n";
+    let mut sim = Sim::new("fortinet", "router", true);
+    for _ in 0..2 {
+        let r = talk(&mut sim, to, |t| t.load(text)).unwrap();
+        assert_eq!(r.refused.len(), 1, "{:?}", r.refused);
+        let after = talk(&mut sim, to, |t| t.backup()).unwrap();
+        assert_eq!(whose(&after), Some(to), "{after}");
+        assert!(!after.contains("More"), "{after}");
+        let have = paths(&after);
+        let lost: Vec<String> = paths(text).into_iter().filter(|p| !have.contains(p)).collect();
+        assert!(lost.len() == 1 && lost[0].contains("frobnicate"), "{lost:?}\n{after}");
+        assert_eq!(ports(to, &after), ["port1", "port2"]);
+    }
+}
+
 /// The second template finds the first one on the device: what is in its way goes, what is there is changed.
 #[test]
 fn a_template_fits_on_a_device_that_is_not_empty() {
@@ -315,7 +334,7 @@ fn junos_and_sr_linux_take_all_or_nothing_and_go_back_unless_confirmed() {
 fn every_template_speaks_every_language_and_says_what_is_wrong_with_a_value() {
     let mut e = Engine::default();
     let all: Vec<String> = e.call(&json!({"op": "vendors"}))["result"].as_array().unwrap().iter().map(|v| v["name"].as_str().unwrap().into()).collect();
-    assert_eq!(all.len(), 11);
+    assert_eq!(all.len(), 12);
     for r in recipes() {
         for v in &all {
             assert!(recipe(r["name"].as_str().unwrap(), v, &[]).lines().count() > 3);

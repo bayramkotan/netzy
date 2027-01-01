@@ -78,6 +78,7 @@ pub(crate) fn write(n: &Device, compact: bool) -> (Vec<String>, Vec<String>) {
         .collect();
     let lines = match n.vendor {
         Vendor::Mikrotik => mikrotik(n, &list, &mut notes),
+        Vendor::Fortinet => crate::forti::write(n, &mut notes),
         Vendor::Juniper => juniper(n, &list, &mut notes),
         Vendor::Nokia => nokia(n, &list, &mut notes),
         _ => aruba(n, &list, &mut notes),

@@ -9,16 +9,25 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
     if d.vendor == to || d.kind == Kind::Host {
         return (d.clone(), notes);
     }
-    if !d.role.is_empty() {
+    if !d.role.is_empty() && (d.role != "firewall" || d.vendor != Vendor::Fortinet && to != Vendor::Fortinet) {
         return (d.clone(), vec![format!("{} speaks only the language of Cisco here and stays as it is", d.name)]);
     }
     if !d.inspect.is_empty() {
         notes.push("ip inspect was left out: only Cisco has it here; answers from outside need a rule of their own".into());
     }
+    if to == Vendor::Fortinet && d.kind != Kind::Router {
+        return (d.clone(), vec![format!("{} stays as it is: a FortiGate takes the place of a router, not of a switch", d.name)]);
+    }
+    let opened = crate::forti::opened(d, to, &mut notes);
+    let d = &opened;
     let from = d.vendor;
     let (cisco, huawei) = (to.family() == Vendor::Cisco, to.family() == Vendor::Huawei);
     let mut n = d.clone();
     n.vendor = to;
+    // Only these two make firewalls here; for the others it is a router from now on.
+    if n.role == "firewall" && !matches!(to, Vendor::Cisco | Vendor::Fortinet) {
+        n.role = "";
+    }
     n.names = if d.names.is_empty() { vec![] } else { port_names(d, to) };
     (n.text, n.draft, n.past) = (vec![], None, vec![]);
     // What is said to be left out has to be gone, or it would go on working without being seen.
@@ -160,6 +169,9 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
                 n.vlans.insert(v, vlan_name(v));
             }
         }
+    }
+    if to == Vendor::Fortinet {
+        crate::forti::trim(&mut n, &mut notes);
     }
     if to.written() {
         let (text, more) = crate::export::write(&n, true);
@@ -340,7 +352,9 @@ pub fn detect(text: &str) -> Vendor {
 /// Vendors whose lines look like nobody else's.
 pub(crate) fn own_shape(text: &str) -> Option<Vendor> {
     let line = |w: &[&str]| text.lines().any(|l| w.iter().any(|w| l.trim_start().starts_with(w)));
-    if text.contains("RouterOS") || line(&["/interface", "/ip address", "/ip/address", "/system identity"]) {
+    if text.contains("config-version=") || line(&["config system interface", "config firewall ", "config system global", "config router "]) {
+        Some(Vendor::Fortinet)
+    } else if text.contains("RouterOS") || line(&["/interface", "/ip address", "/ip/address", "/system identity"]) {
         Some(Vendor::Mikrotik)
     } else if line(&["set / ", "network-instance ", "admin-state "]) {
         Some(Vendor::Nokia)
@@ -363,6 +377,7 @@ fn detect_kind(text: &str) -> Kind {
     if let Some(v) = own_shape(text) {
         let has = |w: &[&str]| text.lines().any(|l| w.iter().any(|w| l.contains(w)));
         return match v {
+            Vendor::Fortinet => Kind::Router,
             Vendor::Mikrotik if !has(&["bridge port", "bridge vlan"]) => Kind::Router,
             Vendor::Juniper if !has(&["ethernet-switching", "irb"]) => Kind::Router,
             Vendor::Nokia if !has(&["bridged", "mac-vrf"]) => Kind::Router,

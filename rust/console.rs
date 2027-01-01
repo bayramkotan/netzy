@@ -59,6 +59,7 @@ fn speech(t: Vendor) -> Speech {
         Vendor::Comware => s("screen-length disable", "display current-configuration", "system-view", "return"),
         Vendor::Aruba => s("no page", "show running-config", "configure terminal", "end"),
         Vendor::Mikrotik => s("", "/export", "", ""),
+        Vendor::Fortinet => s("", "show", "", ""),
         Vendor::Juniper => s("set cli screen-length 0", "show configuration | display set | no-more", "configure", "exit"),
         Vendor::Nokia => s("environment cli-engine type basic", "info flat from running", "enter candidate", "quit"),
     }
@@ -135,6 +136,8 @@ fn is_prompt(l: &str) -> bool {
         Some(']') => l.starts_with('['),
         Some('>') => l.starts_with(['<', '[']) || !l.contains(char::is_whitespace),
         // Ruijie and its kin write the port with a space: SW1(config-if-GigabitEthernet 0/1)#
+        // FortiOS: FGT1 (port1) #
+        Some('#') if l.ends_with(") #") && l.split_once(" (").is_some_and(|x| !x.0.contains(char::is_whitespace)) => true,
         Some('#') => !l.starts_with('#') && !l.split_once('(').filter(|x| x.1.ends_with(")#")).map_or(l.trim_end_matches('#').trim_end(), |x| x.0).contains(char::is_whitespace) || l.starts_with('['),
         Some('%' | '$') => !l.contains(char::is_whitespace),
         _ => false,
@@ -162,7 +165,7 @@ fn complaint(t: &str) -> Option<String> {
             && !s.starts_with("%warning")
             && !["portfast", "%sys-", "%link", "%lineproto"].iter().any(|w| s.contains(w))
             && !(l.starts_with('%') && l.contains('-') && l.contains(": "))
-            || ["error:", "syntax error", "invalid input", "invalid parameter", "unknown command", "bad command name", "expected ", "failure:", "input does not match", "no such item", "unrecognized command", "incomplete command", "wrong parameter", "too many parameters", "ambiguous command", "parsing error"].iter().any(|w| s.starts_with(w))
+            || ["error:", "command parse error", "value parse error", "command fail. return code", "ambiguous command", "syntax error", "invalid input", "invalid parameter", "unknown command", "bad command name", "expected ", "failure:", "input does not match", "no such item", "unrecognized command", "incomplete command", "wrong parameter", "too many parameters", "ambiguous command", "parsing error"].iter().any(|w| s.starts_with(w))
     }).map(String::from)
 }
 
@@ -411,7 +414,7 @@ impl<'a> Talk<'a> {
         let cmds: &[&str] = match self.to {
             Vendor::Huawei => &["save"],
             Vendor::Comware => &["save force"],
-            Vendor::Mikrotik => &[],
+            Vendor::Mikrotik | Vendor::Fortinet => &[],
             Vendor::Juniper => &["configure", "commit", "exit"],
             Vendor::Nokia => &["tools system configuration confirmed-accept", "save startup"],
             _ => &["write memory"],
@@ -493,7 +496,7 @@ pub fn paths(text: &str) -> Vec<String> {
     let mut out = vec![];
     for l in text.lines() {
         let t = l.trim();
-        if t.is_empty() || matches!(t, "!" | "#" | "end" | "return" | "exit" | "exit-address-family") || t.starts_with(['!', '#']) || t.starts_with("Building configuration") || t.starts_with("Current configuration") {
+        if t.is_empty() || matches!(t, "!" | "#" | "end" | "next" | "return" | "exit" | "exit-address-family") || t.starts_with(['!', '#']) || t.starts_with("Building configuration") || t.starts_with("Current configuration") {
             continue;
         }
         let ind = l.len() - l.trim_start().len();
@@ -553,6 +556,9 @@ pub fn ports(to: Vendor, config: &str) -> Vec<String> {
 
 /// The ports a text of Juniper, Nokia or MikroTik mentions. The usual names are filled up to the highest one.
 pub(crate) fn mentioned(v: Vendor, kind: Kind, text: &str) -> Vec<String> {
+    if v == Vendor::Fortinet {
+        return crate::forti::ports(text);
+    }
     let usual = |i: usize| kind.port_name(v, i);
     let (mut top, mut more) = (None, vec![]);
     for w in text.split(|c: char| c.is_whitespace() || "=,\"[]{};%".contains(c)) {
@@ -578,6 +584,9 @@ pub fn whose(config: &str) -> Option<Vendor> {
 pub(crate) fn fit(to: Vendor, have: &str, want: &str) -> Vec<String> {
     if to == Vendor::Mikrotik {
         return crate::ros::fit(have, want);
+    }
+    if to == Vendor::Fortinet {
+        return want.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')).map(String::from).collect();
     }
     if !to.written() {
         return units(want);

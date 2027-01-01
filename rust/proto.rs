@@ -539,7 +539,7 @@ impl Lab {
             };
             let any = Net::new(Ip::UNSPECIFIED, 0);
             // Where OSPF is believed more than BGP, the one who hears of another's way out takes that and keeps quiet himself.
-            let shy = given.contains(&d) && !matches!(dev.vendor, Vendor::Cisco | Vendor::Aruba | Vendor::Ruijie | Vendor::Dell | Vendor::Zte | Vendor::Mikrotik);
+            let shy = given.contains(&d) && !matches!(dev.vendor, Vendor::Cisco | Vendor::Aruba | Vendor::Ruijie | Vendor::Dell | Vendor::Zte | Vendor::Mikrotik | Vendor::Fortinet);
             let told = || outside.iter().any(|x| x.1 == any && dist.iter().any(|(k, w)| k.1 == d && w.contains_key(&x.0)));
             if o.default == Some(true) || o.default == Some(false) && (given.contains(&d) && !(shy && told()) || dev.routes.iter().any(|r| r.net == any && works(r))) {
                 outside.push((d, any, 1));
@@ -632,7 +632,7 @@ impl Lab {
                 }
             };
             let (near, far) = match dev.vendor {
-                Vendor::Cisco | Vendor::Arista | Vendor::Aruba | Vendor::Ruijie | Vendor::Dell | Vendor::Zte | Vendor::Mikrotik => (110, 110),
+                Vendor::Cisco | Vendor::Arista | Vendor::Aruba | Vendor::Ruijie | Vendor::Dell | Vendor::Zte | Vendor::Mikrotik | Vendor::Fortinet => (110, 110),
                 _ => (10, 150),
             };
             for (k, w) in &inner {

@@ -28,6 +28,8 @@ pub mod bgp;
 pub mod igp;
 pub mod exam;
 pub mod kept;
+pub mod wall;
+mod forti;
 pub mod learn;
 mod quiz;
 mod cookbook;
