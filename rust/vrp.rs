@@ -1030,6 +1030,7 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
 
 pub fn config(d: &Device, compact: bool) -> Vec<String> {
     let mut t = vec!["#".to_string(), format!("sysname {}", d.hostname), "#".into()];
+    t.extend(crate::kept::config(d));
     let mut all = Vlans::none();
     d.vlans.keys().filter(|v| **v != 1).for_each(|v| all.set(*v, true));
     let hp = d.vendor == Vendor::Comware;
@@ -1174,6 +1175,9 @@ impl Lab {
                 s.at = At::Config;
             }
             return self.vrp_run(d, s, id, &args);
+        }
+        if let Some(r) = self.keep(d, s, line) {
+            return r;
         }
         let low = line.trim_start().to_lowercase();
         let known = low.strip_prefix("undo ").unwrap_or(&low).trim_start();

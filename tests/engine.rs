@@ -244,7 +244,7 @@ fn pasted_configuration_never_lands_in_the_wrong_place() {
     let text = "Building configuration...\n\nversion 15.1\nhostname R9\n!\ninterface GigabitEthernet0/0\n ip address 1.1.1.1 255.255.255.0\n!\ninterface Serial0/0/0\n ip address 2.2.2.2 255.0.0.0\n!\nrouter bgp 1\n network 1.1.1.0\n neighbor 1.1.1.2 remote-as 2\n!\nline con 0\n password x\n login\n!\nip route 0.0.0.0 0.0.0.0 1.1.1.2\nend\n";
     let r = call(&mut e, json!({"op": "configure", "device": "R1", "text": text, "replace": true}));
     let lines: Vec<u64> = r["problems"].as_array().unwrap().iter().map(|p| p["line"].as_u64().unwrap()).collect();
-    assert_eq!(lines, [9, 10, 16, 17, 18]);
+    assert_eq!(lines, [9, 10], "the lines about the console are kept");
     let c = call(&mut e, json!({"op": "config", "device": "R1", "compact": true}));
     let c = c.as_str().unwrap();
     assert!(c.contains("1.1.1.1") && !c.contains("2.2.2.2") && c.contains("ip route 0.0.0.0"), "{c}");

@@ -92,7 +92,7 @@ pub(crate) const COMMANDS: &[(&str, &str, &str)] = &[
     ("quiz", "[EXAM] [--vendor V] [--count N]", "questions about addresses, routes and commands, made anew each time"),
     ("examples", "", "what is typed most often, as small examples"),
     ("example", "NAME [--vendor V]", "such an example in the words of a vendor"),
-    ("plan", "[DEPT=PEOPLE...] [--branch NAME=PEOPLE] [--guests] [--two-lines] [--sturdy] [--vpn] [--six] [--vendor V]", "a whole network from a few answers, with the reasons; V can be mixed"),
+    ("plan", "[DEPT=PEOPLE...] [--branch NAME=PEOPLE] [--guests] [--two-lines] [--sturdy] [--bundle] [--gates] [--bgp] [--vpn] [--six] [--vendor V]", "a whole network from a few answers, with the reasons; V can be mixed"),
     ("check", "", "look for mistakes in this lab, and test whether everybody reaches whom they should"),
     ("whatif", "[DEVICE | DEVICE DEVICE]", "what stops working when this device fails or this cable breaks; without a name: every one of them"),
     ("templates", "", "ready-made labs"),
@@ -172,6 +172,9 @@ struct Args {
     guests: bool,
     two_lines: bool,
     sturdy: bool,
+    bundle: bool,
+    gates: bool,
+    bgp: bool,
     vpn: bool,
     at: Option<(f64, f64)>,
     area: Option<(f64, f64)>,
@@ -197,7 +200,7 @@ struct Args {
 }
 
 fn parse(list: &[String]) -> Result<Args, String> {
-    let mut a = Args { words: vec![], does: false, split: None, key: None, net: None, plain: false, remove: false, json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None, baud: 9600, save: false, yes: false, set: vec![], branch: vec![], guests: false, two_lines: false, sturdy: false, vpn: false, at: None, area: None, color: None, id: None, speed: None, step: false, udp: false, six: false, via: None, packets: false, packet: None, old: false, draw: false, community: None, snmp: 161 };
+    let mut a = Args { words: vec![], does: false, split: None, key: None, net: None, plain: false, remove: false, json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None, baud: 9600, save: false, yes: false, set: vec![], branch: vec![], guests: false, two_lines: false, sturdy: false, bundle: false, gates: false, bgp: false, vpn: false, at: None, area: None, color: None, id: None, speed: None, step: false, udp: false, six: false, via: None, packets: false, packet: None, old: false, draw: false, community: None, snmp: 161 };
     let mut i = 0;
     let mut plain = false;
     while i < list.len() {
@@ -239,6 +242,9 @@ fn parse(list: &[String]) -> Result<Args, String> {
             "--guests" => a.guests = true,
             "--two-lines" => a.two_lines = true,
             "--sturdy" => a.sturdy = true,
+            "--bundle" => a.bundle = true,
+            "--gates" => (a.sturdy, a.gates) = (true, true),
+            "--bgp" => a.bgp = true,
             "--vpn" => a.vpn = true,
             "--step" => a.step = true,
             "--udp" => a.udp = true,
@@ -495,7 +501,7 @@ impl App<'_> {
     /// The text for a device: a template, a file with values, or a configuration of any vendor.
     fn wanted(&mut self, what: &str, a: &Args, to: Vendor, ports: &[String]) -> Result<(String, Vec<String>), String> {
         let values = Value::Object(a.set.iter().map(|(k, v)| (k.clone(), json!(v))).collect());
-        if recipe::RECIPES.iter().any(|r| r.name == what) {
+        if recipe::all().any(|r| r.name == what) {
             let f = recipe::fill(what, &values, to, ports, None)?;
             return Ok((f.config.join("\n"), f.notes));
         }
@@ -676,7 +682,7 @@ impl App<'_> {
             ("recipes", _) => {
                 result = recipe::list();
                 if !a.json {
-                    for r in recipe::RECIPES {
+                    for r in recipe::all() {
                         let n = self.paint("1", &format!("{:<16}", r.name));
                         self.say(&format!("{n}{}", r.about));
                         for f in r.fields {
@@ -771,7 +777,7 @@ impl App<'_> {
                         .collect()
                 };
                 let answers = json!({"groups": list(w.to_vec())?, "branches": list(a.branch.iter().map(String::as_str).collect())?, "guests": a.guests,
-                    "lines": if a.two_lines { 2 } else { 1 }, "sturdy": a.sturdy, "six": a.six, "vpn": a.vpn, "keys": a.key.iter().collect::<Vec<_>>(), "vendor": a.vendor.as_deref().unwrap_or("cisco")});
+                    "lines": if a.two_lines { 2 } else { 1 }, "sturdy": a.sturdy, "bundle": a.bundle, "gates": a.gates, "bgp": a.bgp, "six": a.six, "vpn": a.vpn, "keys": a.key.iter().collect::<Vec<_>>(), "vendor": a.vendor.as_deref().unwrap_or("cisco")});
                 let mut e = Engine::default();
                 let mut r = e.call(&json!({"op": "plan", "answers": answers}));
                 if r["ok"] != true {

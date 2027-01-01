@@ -1775,6 +1775,21 @@ pub(crate) fn fit(have: &str, want: &str) -> Vec<String> {
             gone.push(format!("/{} remove [find {}]", x.path, key(x).iter().map(|(k, v)| format!("{k}={}", quote(v))).collect::<Vec<_>>().join(" ")));
         }
     }
+    // A neighbour of BGP that loses a setting, a filter for example, is written anew.
+    let have: Vec<String> = have
+        .into_iter()
+        .filter(|l| {
+            let one = items(std::slice::from_ref(l));
+            let loses = |x: &Item| x.path == "routing bgp connection" && want.iter().any(|w| w.path == x.path && key(w) == key(x) && x.kv.iter().any(|k| !w.kv.iter().any(|y| y.0 == k.0)));
+            match one.first().filter(|x| loses(x)) {
+                Some(x) => {
+                    gone.push(format!("/{} remove [find {}]", x.path, key(x).iter().map(|(k, v)| format!("{k}={}", quote(v))).collect::<Vec<_>>().join(" ")));
+                    false
+                }
+                None => true,
+            }
+        })
+        .collect();
     first.extend(gone);
     first.into_iter().chain(between(&have, &goal, &[])).chain(other).collect()
 }

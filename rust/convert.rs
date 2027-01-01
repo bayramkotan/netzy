@@ -26,6 +26,10 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
     for f in n.ifaces.iter_mut() {
         (f.inspect_in, f.inspect_out) = (None, None);
     }
+    if !d.kept.is_empty() {
+        notes.push("users, clock and monitoring of the device were left out: every vendor writes them in its own way".into());
+        n.kept.clear();
+    }
     let blank = n.bare();
     // Names first, because routes and subinterfaces refer to them.
     let mut names: Vec<(String, String)> = vec![];

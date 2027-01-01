@@ -119,6 +119,8 @@ static DELL: &[Cmd] = crate::commands! {
     "I" "sl" "no spanning-tree port type edge" "p-no-edge"
     "I" "rl" "ip ospf passive" "p-if-quiet"
     "I" "rl" "no ip ospf passive" "p-if-no-quiet"
+    "I" "rl" "ipv6 ospf passive" "v6i-ifquiet"
+    "I" "rl" "no ipv6 ospf passive" "v6i-no-ifquiet"
     "I" "rl" "mode gre-ipv4" "tn-gre"
     "I" "rl" "vrrp-group <1-255>" "vr-enter"
     "I" "rl" "no vrrp-group <1-255>" "vr-no-group"
@@ -729,7 +731,7 @@ pub(crate) fn out(d: &Device, lines: Vec<String>) -> Vec<String> {
             }
             (["ipv6", "router", "ospf", n], Vendor::Dell) => {
                 t.push(format!("router ospfv3 {n}"));
-                t.extend(own);
+                t.extend(own.into_iter().filter(|l| !l.contains("passive-interface")));
             }
             (["router", "bgp", _], Vendor::Dell) => {
                 t.push(head);

@@ -377,6 +377,8 @@ pub struct Device {
     pub communities: BTreeMap<String, Vec<crate::extra::Marked>>,
     /// LLDP, where somebody has said something about it; CDP only when it is switched off.
     pub lldp: Option<bool>,
+    /// Users, clock, monitoring: kept word by word.
+    pub kept: crate::kept::Kept,
     pub no_cdp: bool,
     pub nat_table: Vec<crate::services::Talk>,
     /// The configuration, statement by statement, where it is what the device keeps.
@@ -458,6 +460,7 @@ impl Device {
             prefixes: BTreeMap::new(),
             communities: BTreeMap::new(),
             lldp: None,
+            kept: vec![],
             no_cdp: false,
             text: vec![],
             draft: None,
@@ -510,6 +513,7 @@ impl Device {
         self.igp.clear();
         self.bgp = None;
         self.lldp = None;
+        self.kept.clear();
         self.no_cdp = false;
         self.vpn = Default::default();
         self.acls.clear();
@@ -669,6 +673,7 @@ impl Device {
         n.igp.clear();
         n.bgp = None;
         n.lldp = None;
+        n.kept.clear();
         n.no_cdp = false;
         n.vpn = Default::default();
         n
@@ -1163,15 +1168,20 @@ impl Lab {
 
     /// The routing table: the best working route for every prefix.
     pub fn table(&self, d: usize) -> Vec<Route> {
-        self.table_with(d, true)
+        self.table_with(d, 2)
     }
 
     /// What there is without BGP: its neighbours have to be reached before it can say anything.
     pub(crate) fn table_without(&self, d: usize) -> Vec<Route> {
-        self.table_with(d, false)
+        self.table_with(d, 1)
     }
 
-    fn table_with(&self, d: usize, bgp: bool) -> Vec<Route> {
+    /// Only what the device knows by itself: its own networks and static routes.
+    pub(crate) fn table_alone(&self, d: usize) -> Vec<Route> {
+        self.table_with(d, 0)
+    }
+
+    fn table_with(&self, d: usize, much: u8) -> Vec<Route> {
         let dev = &self.devices[d];
         let mut out: Vec<Route> = vec![];
         for i in 0..dev.ifaces.len() {
@@ -1193,14 +1203,14 @@ impl Lab {
             // A next hop may itself be reached through a static route, so repeat until nothing is added.
             let mut left: Vec<&Static> = dev.routes.iter().filter(|r| r.distance < 255).collect();
             left.sort_by_key(|r| r.distance);
-            if dev.ospf.is_some() {
+            if much > 0 && dev.ospf.is_some() {
                 out.extend(self.ospf().routes.get(&d).into_iter().flatten().cloned());
             }
-            if !dev.igp.is_empty() {
+            if much > 0 && !dev.igp.is_empty() {
                 let st = self.igp();
                 out.extend(crate::igp::P::ALL.iter().filter_map(|p| st.routes.get(&(*p, d))).flatten().cloned());
             }
-            if bgp && dev.bgp.is_some() {
+            if much > 1 && dev.bgp.is_some() {
                 out.extend(self.bgp().routes.get(&d).into_iter().flatten().cloned());
             }
             loop {

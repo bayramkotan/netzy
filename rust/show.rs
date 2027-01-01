@@ -11,6 +11,7 @@ fn ok(out: String) -> Reply {
 /// so the text rebuilds the device exactly. Otherwise the text is what the device would print.
 pub fn config(d: &Device, compact: bool) -> Vec<String> {
     let mut t = vec![format!("hostname {}", d.hostname), "!".to_string()];
+    t.extend(crate::kept::config(d));
     let arista = d.vendor == Vendor::Arista;
     let kin = d.vendor.is_kin();
     if !d.domain_lookup && !arista {

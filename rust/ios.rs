@@ -72,7 +72,7 @@ pub struct Reply {
     pub closed: bool,
 }
 
-fn ok(out: impl Into<String>) -> Reply {
+pub(crate) fn ok(out: impl Into<String>) -> Reply {
     Reply { out: out.into(), ..Default::default() }
 }
 fn err(kind: &'static str, out: impl Into<String>) -> Reply {
@@ -1424,6 +1424,9 @@ impl Lab {
                 s.at = At::Config;
             }
             return self.ios_run(d, s, id, &args);
+        }
+        if let Some(r) = self.keep(d, s, line) {
+            return r;
         }
         let bare = line.trim_start().to_lowercase();
         let known = bare.strip_prefix("no ").unwrap_or(&bare).trim_start();

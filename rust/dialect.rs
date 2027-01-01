@@ -46,7 +46,12 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
     match (d.kind, d.vendor) {
         (Kind::Host, _) => host::host_config(d),
         (_, v) if v.written() => d.text.clone(),
-        (_, Vendor::Aruba) => export::write(d, compact).0,
+        (_, Vendor::Aruba) => {
+            let mut t = export::write(d, compact).0;
+            let at = t.iter().position(|l| l.starts_with("hostname ")).map_or(0, |k| k + 1);
+            t.splice(at..at, crate::kept::config(d).into_iter().filter(|l| l != "!"));
+            t
+        }
         (_, v) if v.family() == Vendor::Cisco => show::config(d, compact),
         _ => vrp::config(d, compact),
     }

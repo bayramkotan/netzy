@@ -81,7 +81,7 @@ fn find(id: &str) -> Result<&'static Value, String> {
     examples().iter().find(|x| x["id"] == id).ok_or_else(|| format!("there is no example called {id}; there are {}", examples().iter().filter_map(|x| x["id"].as_str()).collect::<Vec<_>>().join(", ")))
 }
 
-fn able(x: &Value, v: Vendor) -> bool {
+pub(crate) fn able(x: &Value, v: Vendor) -> bool {
     use crate::igp::P;
     match x["id"].as_str().unwrap_or("") {
         "rip" => v.routes_with(P::Rip),
@@ -209,42 +209,42 @@ pub fn words(v: Vendor, command: &str) -> Value {
 }
 
 /// Numbers that look thrown, from a seed the caller gives.
-struct Dice(u64);
+pub(crate) struct Dice(u64);
 
 impl Dice {
-    fn next(&mut self) -> u64 {
+    pub(crate) fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
         z ^ (z >> 31)
     }
-    fn of(&mut self, n: u64) -> u64 {
+    pub(crate) fn of(&mut self, n: u64) -> u64 {
         self.next() % n.max(1)
     }
-    fn between(&mut self, a: u64, b: u64) -> u64 {
+    pub(crate) fn between(&mut self, a: u64, b: u64) -> u64 {
         a + self.of(b - a + 1)
     }
-    fn one<'a, T>(&mut self, l: &'a [T]) -> &'a T {
+    pub(crate) fn one<'a, T>(&mut self, l: &'a [T]) -> &'a T {
         &l[self.of(l.len() as u64) as usize]
     }
-    fn mix<T>(&mut self, l: &mut [T]) {
+    pub(crate) fn mix<T>(&mut self, l: &mut [T]) {
         for i in (1..l.len()).rev() {
             l.swap(i, self.of(i as u64 + 1) as usize);
         }
     }
 }
 
-fn mask(len: u8) -> u32 {
+pub(crate) fn mask(len: u8) -> u32 {
     if len == 0 { 0 } else { u32::MAX << (32 - len) }
 }
 
-fn ip(n: u32) -> String {
+pub(crate) fn ip(n: u32) -> String {
     Ip::from(n).to_string()
 }
 
 /// A computer in a private network, never the first or the last address.
-fn place(d: &mut Dice, len: u8) -> (u32, u32, u32) {
+pub(crate) fn place(d: &mut Dice, len: u8) -> (u32, u32, u32) {
     let base = match d.of(3) {
         0 => 10 << 24 | (d.of(1 << 24) as u32),
         1 => 172 << 24 | (d.between(16, 31) as u32) << 16 | d.of(1 << 16) as u32,
@@ -256,7 +256,7 @@ fn place(d: &mut Dice, len: u8) -> (u32, u32, u32) {
 }
 
 /// The right answer and three others, mixed.
-fn question(d: &mut Dice, key: &str, args: Value, right: String, others: Vec<String>, why: &str, because: Value) -> Option<Value> {
+pub(crate) fn question(d: &mut Dice, key: &str, args: Value, right: String, others: Vec<String>, why: &str, because: Value) -> Option<Value> {
     let mut l: Vec<String> = vec![right.clone()];
     for o in others {
         if l.len() < 4 && !l.contains(&o) {
@@ -272,7 +272,7 @@ fn question(d: &mut Dice, key: &str, args: Value, right: String, others: Vec<Str
 }
 
 /// The shortest way to write an address of IPv6.
-fn short6(w: [u16; 8]) -> String {
+pub(crate) fn short6(w: [u16; 8]) -> String {
     Ip6::from(w).to_string()
 }
 
@@ -373,7 +373,7 @@ fn make(d: &mut Dice, kind: &str, v: Vendor) -> Option<Value> {
             let others: Vec<String> = all[1..9].iter().filter_map(|x| text(x)).filter(|t| !holds(t)).collect();
             question(d, kind, json!({"example": first["id"], "vendor": v.name()}), right, others, "", json!({}))
         }
-        _ => None,
+        _ => crate::quiz::more(d, kind, v),
     }
 }
 
@@ -381,9 +381,11 @@ fn make(d: &mut Dice, kind: &str, v: Vendor) -> Option<Value> {
 pub fn quiz(seed: u64, n: usize, level: u64, v: Vendor) -> Value {
     let mut d = Dice(seed);
     let mut kinds: Vec<&str> = KINDS.to_vec();
+    kinds.extend(crate::quiz::MORE.iter().filter(|k| if level > 1 { k.1 } else { !k.2 }).map(|k| k.0));
+    kinds.extend(["what", "what"]);
     if level > 1 {
         kinds.retain(|k| !["net", "count", "mask"].contains(k));
-        kinds.extend(["what", "route", "root", "what"]);
+        kinds.extend(["bgp", "what"]);
     }
     let mut out: Vec<Value> = vec![];
     let mut bag: Vec<&str> = vec![];
@@ -422,7 +424,7 @@ pub fn say(q: &Value) -> String {
         "root" => "Which switch leads the spanning tree?".into(),
         "trust" => "A Cisco router learns the same network in four ways. Which one does it use?".into(),
         "what" => format!("Which of these does this: {}?", example_about(&a("example"))),
-        k => k.into(),
+        k => crate::quiz::say(k, a).unwrap_or_else(|| k.into()),
     }
 }
 
@@ -436,6 +438,6 @@ pub fn why(q: &Value) -> String {
         "six" => "zeros in front are left out, and :: stands once for the longest row of zeros".into(),
         "root" => "the lowest priority wins, and if it is the same the lowest MAC address".into(),
         "trust" => format!("the lowest distance wins: {}", b("t")),
-        _ => String::new(),
+        k => crate::quiz::why(k, b).unwrap_or_default(),
     }
 }

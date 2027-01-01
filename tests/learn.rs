@@ -54,6 +54,7 @@ fn num(s: &str) -> u32 {
 
 #[test]
 fn questions_have_one_right_answer() {
+    let mut seen = std::collections::BTreeSet::new();
     for v in ["cisco", "huawei", "juniper", "nokia", "mikrotik", "aruba", "zte", "dell", "arista", "comware", "ruijie"] {
         for seed in 0..(if v == "cisco" { 60 } else { 4 }) {
             let l = call(json!({"op": "quiz", "seed": seed, "count": 20, "vendor": v, "level": 1 + seed % 2}));
@@ -94,13 +95,32 @@ fn questions_have_one_right_answer() {
                             fit(x).is_some() && fit(x) == c.iter().filter_map(|y| fit(y)).max()
                         }
                         "six" => x == a["ip"].as_str().unwrap().parse::<std::net::Ipv6Addr>().unwrap().to_string(),
+                        "split" => x.parse::<u64>().unwrap() == 1 << (a["len"].as_u64().unwrap() - a["net"].as_str().unwrap().split_once('/').unwrap().1.parse::<u64>().unwrap()),
+                        "nth" => {
+                            let n = a["len"].as_u64().unwrap();
+                            let net = num(a["net"].as_str().unwrap().split_once('/').unwrap().0);
+                            num(x.split_once('/').unwrap().0) as u64 == net as u64 + (a["k"].as_u64().unwrap() - 1) * (1 << (32 - n))
+                        }
+                        "private" => x.parse::<std::net::Ipv4Addr>().unwrap().is_private(),
+                        "fit" => {
+                            let (i, w) = a["x"].as_str().unwrap().split_once(' ').unwrap();
+                            num(x) | num(w) == num(i) | num(w)
+                        }
+                        "hops" => a["a"].as_u64().unwrap() == a["b"].as_u64().unwrap() + x.parse::<u64>().unwrap(),
+                        "bin" => {
+                            let v = |s: &str| if s.contains(' ') { u32::from_str_radix(&s.replace(' ', ""), 2).unwrap() } else { s.parse().unwrap() };
+                            v(x) == v(a["x"].as_str().map(String::from).unwrap_or_else(|| a["x"].to_string()).as_str())
+                        }
                         _ => return x == c[right],
                     }
                 };
                 let g: Vec<usize> = (0..4).filter(|k| good(c[*k])).collect();
                 assert_eq!(g, [right], "{q}");
-                assert!(!netzy::learn::say(q).is_empty());
+                seen.insert(q["key"].as_str().unwrap().to_string());
+                assert!(netzy::learn::say(q) != q["key"].as_str().unwrap(), "{q}");
+                assert!(q["why"] == "" || !netzy::learn::why(q).is_empty(), "{q}");
             }
         }
     }
+    assert_eq!(seen.len(), 40, "{seen:?}");
 }

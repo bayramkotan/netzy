@@ -2,7 +2,7 @@
 <h1 align="center">Netzy Lab</h1>
 <p align="center"><b>Put routers on a bench, plug the cables in, and see what every packet does and why.</b></p>
 <p align="center">
-  <a href="https://github.com/bayramkotan/netzy/releases?q=lab-v&expanded=true"><b>Download for Windows, macOS and Linux</b></a>
+  <a href="https://github.com/bayramkotan/netzy/releases/tag/lab-v0.2.6"><b>Download for Windows, macOS and Linux</b></a>
 </p>
 
 ![A small company at work. A laptop on the Wi-Fi asks for an address; the firewall offers one, and the panel explains the packet on the cable](images/lab/simulation.png)
@@ -56,16 +56,20 @@ From ARP and Wi-Fi to TLS, QUIC, IS-IS, BGP and IPsec. Watch a conversation trav
 
 ## Prepare for an exam
 
-43 networks with tasks for the exams of seven makers, not of one alone. Work at leisure or against the clock, or take a mixed test of three labs. It also says what an exam asks that is not simulated here.
+43 networks with tasks for the exams of eleven makers, not of one alone. Work at leisure or against the clock, or take a mixed test of three labs. It also says what an exam asks that is not simulated here.
 
 | Maker | Exams |
 |---|---|
-| Cisco | CCNA (200-301), CCNP Enterprise (350-401 ENCOR, 300-410 ENARSI), CCNP Service Provider (350-501 SPCOR, 300-510 SPRI), CCIE Enterprise Infrastructure, CCIE Service Provider |
+| Cisco | CCNA (200-301), CCNP Enterprise (350-401 ENCOR, 300-410 ENARSI), CCNP Data Center (350-601 DCCOR), CCNP Security (350-701 SCOR), CCNP Service Provider (350-501 SPCOR, 300-510 SPRI), CCIE Enterprise Infrastructure, CCIE Data Center, CCIE Security, CCIE Service Provider |
 | Huawei | HCIA-Datacom (H12-811), HCIP-Datacom (H12-821, H12-831), HCIE-Datacom (H12-891) |
 | Juniper | JNCIA-Junos (JN0-106), JNCIS-ENT (JN0-352), JNCIP-ENT (JN0-650), JNCIE-ENT (JPR-946) |
 | Nokia | NRS I (4A0-100), NRS II (4A0-112, 4A0-113, 4A0-114, 4A0-103, 4A0-104) |
 | HPE Aruba | ACA Campus Access (HPE6-A85), ACA Switching (HPE6-A86), ACP Campus Access (HPE7-A01) |
+| Arista | ACE Associate (AN-FN-OP01), ACE Specialist Data Center (AN-DC-OP01, AN-DC-EN01) and Campus (AN-CA-OP01, AN-CA-EN01), ACE Expert (AN-EX-EX01) |
+| H3C | H3CNE-RS+ (GB0-192), H3CSE-RS+ (GB0-372, GB0-382, GB0-392), H3CIE-RS+ (GB0-802) |
 | MikroTik | MTCNA, MTCRE |
+| Ruijie | RCNA / RGSA (C8211), RCNP / RGSP (C8311), RCIE / RGSE (C8511) |
+| ZTE | ZCIA / ZCTA, ZCIP / ZCTP Network Product (32-201, 32-202) |
 | CompTIA | Network+ (N10-009) |
 
 ![The labs for Huawei: HCIA, HCIP and HCIE](images/lab/exams-huawei.png)
@@ -74,13 +78,23 @@ From ARP and Wi-Fi to TLS, QUIC, IS-IS, BGP and IPsec. Watch a conversation trav
 
 ![The labs for Cisco: CCNA, CCNP and CCIE](images/lab/exams.png)
 
+![The labs for H3C: H3CNE, H3CSE and H3CIE](images/lab/exams-h3c.png)
+
 What the network does decides whether a task is done, not how you typed it. A lab opens on the devices of any vendor that can do it, and every task can be explained or solved in the words of that vendor:
 
 ![OSPF in three areas on Juniper routers; the first task is explained in Junos](images/lab/lab-juniper.png)
 
 ![Two providers, one of them preferred, on Nokia routers](images/lab/lab-nokia.png)
 
-Codes are as of 1 January 2027; ask the maker before you book. Questions about addresses, routes, ports and configurations are made anew each time. Netzy has no ties to the makers of these exams, and none of this is a real exam question.
+Codes are as of 1 January 2027; ask the maker before you book. Forty kinds of questions are made anew each time: addresses, routes, ports, standards, protocol states, who wins an election, whose language a configuration is. Netzy has no ties to the makers of these exams, and none of this is a real exam question.
+
+![A question with its answer and the reason](images/lab/questions.png)
+
+## Templates for one device
+
+37 templates under headings, with a search: switches, offices, guests, servers, two gateways, every routing protocol, BGP, tunnels, IPv6. Fill in the values, choose a vendor, and copy the text, put the device on the bench, or load it into a real one.
+
+![The templates for BGP, with the values on the left and the configuration on the right](images/lab/templates.png)
 
 ## Look things up
 
@@ -131,7 +145,7 @@ The apps for Android and iOS are not among the packages here. They will be offer
 | Arch, CachyOS | `..._linux-x86_64.pkg.tar.zst` |
 | any Linux with GTK 3 | `..._linux-x86_64.AppImage` |
 
-**[All packages](https://github.com/bayramkotan/netzy/releases?q=lab-v&expanded=true)** have a tag that begins with `lab-v`. A system that is missing in a release could not be built for it.
+**[All packages](https://github.com/bayramkotan/netzy/releases/tag/lab-v0.2.6)** have a tag that begins with `lab-v`. A system that is missing in a release could not be built for it.
 
 On Windows and Linux it is one command when netzy is there already; it installs Netzy Lab, keeps it up to date and opens it with the lab of the folder:
 

@@ -520,6 +520,7 @@ impl Lab {
         }
         // Who brings in routes from outside, and what: network, cost, and whether it is the default.
         let mut outside: Vec<(usize, Net, u32)> = vec![];
+        let given = self.given_default();
         for &d in s.ids.keys() {
             let dev = &self.devices[d];
             let o = dev.ospf.as_ref().unwrap();
@@ -537,7 +538,10 @@ impl Lab {
                     }
             };
             let any = Net::new(Ip::UNSPECIFIED, 0);
-            if o.default == Some(true) || o.default == Some(false) && dev.routes.iter().any(|r| r.net == any && works(r)) {
+            // Where OSPF is believed more than BGP, the one who hears of another's way out takes that and keeps quiet himself.
+            let shy = given.contains(&d) && !matches!(dev.vendor, Vendor::Cisco | Vendor::Aruba | Vendor::Ruijie | Vendor::Dell | Vendor::Zte | Vendor::Mikrotik);
+            let told = || outside.iter().any(|x| x.1 == any && dist.iter().any(|(k, w)| k.1 == d && w.contains_key(&x.0)));
+            if o.default == Some(true) || o.default == Some(false) && (given.contains(&d) && !(shy && told()) || dev.routes.iter().any(|r| r.net == any && works(r))) {
                 outside.push((d, any, 1));
             }
             if o.statics {

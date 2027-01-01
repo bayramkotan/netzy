@@ -127,3 +127,55 @@ fn what_if_without_a_plan() {
     let fatal = risks.as_array().unwrap().iter().filter(|r| call(&mut e, json!({"op": "whatif", "risk": r}))["lost"] != json!([])).count();
     assert!(fatal > 0 && fatal < risks.as_array().unwrap().len(), "{fatal} of {risks}");
 }
+
+/// Every vendor with every wish: each design is accepted whole, and keeps what it promises.
+#[test]
+fn every_wish_in_every_language() {
+    let all = ["cisco", "huawei", "arista", "aruba", "comware", "juniper", "mikrotik", "nokia", "ruijie", "dell", "zte", "mixed"];
+    let mut bad = vec![];
+    for v in all {
+        for wish in [
+            json!({"six": true}),
+            json!({"six": true, "sturdy": true}),
+            json!({"bundle": true, "guests": true}),
+            json!({"bundle": true, "six": true, "lines": 2, "bgp": true, "branches": [{"name": "B", "people": 4}]}),
+            json!({"bgp": true}),
+            json!({"bgp": true, "sturdy": true, "lines": 2, "guests": true}),
+            json!({"gates": true, "sturdy": true, "guests": true}),
+            json!({"gates": true, "sturdy": true, "lines": 2, "bgp": true, "six": true, "branches": [{"name": "B", "people": 4}]}),
+        ] {
+            let mut a = wish.clone();
+            a["groups"] = json!([{"name": "Ofis", "people": 12}, {"name": "IT", "people": 14}]);
+            a["vendor"] = json!(v);
+            let mut e = Engine::new("x");
+            let r = e.call(&json!({"op": "plan", "answers": a}));
+            if r["ok"] != true {
+                if !(v == "nokia" && wish["gates"] == true) {
+                    bad.push(format!("{v} {wish}: {}", r["error"]));
+                }
+                continue;
+            }
+            let r = r["result"].clone();
+            if r["notes"] != json!([]) {
+                bad.push(format!("{v} {wish}: {}", r["notes"]));
+                continue;
+            }
+            for g in call(&mut e, json!({"op": "goals"})).as_array().unwrap() {
+                if g["good"] != true {
+                    bad.push(format!("{v} {wish}: {g}"));
+                }
+            }
+            let c = call(&mut e, json!({"op": "check"}));
+            if c != json!([]) {
+                bad.push(format!("{v} {wish}: check {c}"));
+            }
+            for t in r["plan"]["trials"].as_array().unwrap() {
+                let lost = call(&mut e, json!({"op": "whatif", "risk": t}))["lost"].clone();
+                if lost.as_array().unwrap().is_empty() != (t["holds"] == true) {
+                    bad.push(format!("{v} {wish}: {t}: {lost}"));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}\n{}", bad.len(), bad.join("\n"));
+}

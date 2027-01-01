@@ -134,7 +134,8 @@ fn is_prompt(l: &str) -> bool {
     l.len() > 1 && l.len() < 120 && !l.contains(": ") && match l.chars().last() {
         Some(']') => l.starts_with('['),
         Some('>') => l.starts_with(['<', '[']) || !l.contains(char::is_whitespace),
-        Some('#') => !l.starts_with('#') && !l.trim_end_matches('#').trim_end().contains(char::is_whitespace) || l.starts_with('['),
+        // Ruijie and its kin write the port with a space: SW1(config-if-GigabitEthernet 0/1)#
+        Some('#') => !l.starts_with('#') && !l.split_once('(').filter(|x| x.1.ends_with(")#")).map_or(l.trim_end_matches('#').trim_end(), |x| x.0).contains(char::is_whitespace) || l.starts_with('['),
         Some('%' | '$') => !l.contains(char::is_whitespace),
         _ => false,
     }
@@ -327,7 +328,11 @@ impl<'a> Talk<'a> {
         if !s.enter.is_empty() {
             self.exec(s.enter)?;
         }
-        let views = matches!(self.to, Vendor::Huawei | Vendor::Comware);
+        // Those who stay in a place until somebody leaves it, and the word for leaving.
+        let out_of = match self.to { Vendor::Huawei | Vendor::Comware => "quit", _ => "exit" };
+        let views = !self.to.written();
+        // At the others a line of the first level is understood anywhere.
+        let always = out_of == "quit" || matches!(self.to, Vendor::Zte | Vendor::Dell);
         // The prompt that belongs to every depth of the text.
         let mut depth: Vec<(usize, String)> = vec![(0, self.prompt.clone())];
         for unit in fit(self.to, &have, text) {
@@ -338,11 +343,11 @@ impl<'a> Talk<'a> {
                     depth.push((ind, self.prompt.clone()));
                 }
                 let home = depth.last().unwrap().1.clone();
-                for _ in 0..4 {
+                for _ in 0..if always || ind > 0 { 4 } else { 0 } {
                     if bare(&self.prompt) == bare(&home) {
                         break;
                     }
-                    self.exec("quit")?;
+                    self.exec(out_of)?;
                 }
             }
             let cmd = unit.trim_start();
@@ -351,7 +356,7 @@ impl<'a> Talk<'a> {
             if let Some(c) = complaint(&answer) {
                 out.refused.push((cmd.lines().next().unwrap_or("").into(), c));
             }
-            if views && cmd.starts_with("sysname ") {
+            if views && (cmd.starts_with("sysname ") || cmd.starts_with("hostname ")) {
                 depth[0].1 = self.prompt.clone();
             }
         }
@@ -589,7 +594,14 @@ pub(crate) fn fit(to: Vendor, have: &str, want: &str) -> Vec<String> {
         }
     };
     let starts = |l: &[String], w: &[&str]| l.len() >= w.len() && l.iter().zip(w).all(|(a, b)| a == b);
-    let moved = |a: &str, p: &str| crate::net::Net::parse(a).is_some_and(|a| new.iter().any(|n| n.get(1).is_some_and(|q| q != p) && n[0].starts_with("interface") && n.iter().position(|x| x == "address").and_then(|k| crate::net::Net::parse(n.get(k + 1)?)).is_some_and(|b| b.overlaps(a))));
+    let clash = |a: &str, b: &str| match (crate::net::Net::parse(a), crate::net::Net::parse(b), crate::six::Net6::parse(a), crate::six::Net6::parse(b)) {
+        (Some(a), Some(b), ..) => b.overlaps(a),
+        (_, _, Some(a), Some(b)) => b.overlaps(a),
+        _ => false,
+    };
+    let moved = |a: &str, p: &str| new.iter().any(|n| n.get(1).is_some_and(|q| q != p) && n[0].starts_with("interface") && n.iter().position(|x| x == "address").is_some_and(|k| n.get(k + 1).is_some_and(|b| clash(a, b))));
+    // An address goes with all that hangs on it, a shared gateway for example, unless it stays.
+    let whole = |l: &[String], n: usize| if l.len() > n && !new.iter().any(|x| x.len() >= n && x[..n] == l[..n]) { n } else { l.len() };
     for l in old.iter().filter(|l| !new.contains(l)) {
         let w: Vec<&str> = l.iter().map(String::as_str).collect();
         match (to, w.as_slice()) {
@@ -602,14 +614,14 @@ pub(crate) fn fit(to: Vendor, have: &str, want: &str) -> Vec<String> {
                 // The same network at another interface: it moves.
                 let moves = rest.first() == Some(&"address") && rest.get(1).is_some_and(|a| moved(a, p));
                 if moves {
-                    take(l);
+                    take(&l[..whole(l, 8)]);
                 } else if other && !same {
                     take(&l[..6]);
                 } else if more && here.is_empty() && !matches!(*p, "irb" | "lo0") {
                     take(&l[..4]);
                 } else if same && rest.first() == Some(&"address") {
                     if here.iter().any(|n| n.get(6).is_some_and(|x| x == "address")) {
-                        take(l);
+                        take(&l[..whole(l, 8)]);
                     }
                 } else if same && *fam == "ethernet-switching" && matches!(rest.first(), Some(&"vlan" | &"interface-mode" | &"port-mode")) {
                     take(&l[..if rest[0] == "vlan" { l.len().min(8) } else { 7 }]);
@@ -622,7 +634,7 @@ pub(crate) fn fit(to: Vendor, have: &str, want: &str) -> Vec<String> {
                     take(l);
                 }
             }
-            (Vendor::Nokia, ["interface", p, "subinterface", _, "ipv4", "address", a, ..]) if moved(a, p) => take(l),
+            (Vendor::Nokia, ["interface", p, "subinterface", _, "ipv4" | "ipv6", "address", a, ..]) if moved(a, p) => take(&l[..whole(l, 7)]),
             (Vendor::Nokia, ["interface", p, "subinterface", u, rest @ ..]) if !p.starts_with("irb") => {
                 let any = new.iter().any(|n| starts(n, &["interface", p, "subinterface"]));
                 let here: Vec<&Vec<String>> = new.iter().filter(|n| starts(n, &["interface", p, "subinterface", u])).collect();

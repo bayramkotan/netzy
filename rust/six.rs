@@ -1183,6 +1183,9 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
         if s.quiet && d.vendor == Vendor::Aruba {
             t.push("ipv6 ospfv3 passive".into());
         }
+        if s.quiet && d.vendor == Vendor::Dell {
+            t.push("ipv6 ospf passive".into());
+        }
     }
     if let Some(c) = s.cost {
         t.push(match d.vendor { Vendor::Huawei | Vendor::Comware => format!("ospfv3 cost {c}"), Vendor::Aruba => format!("ipv6 ospfv3 cost {c}"), _ => format!("ipv6 ospf cost {c}") });

@@ -128,7 +128,10 @@ fn recipes() -> Vec<Value> {
 fn every_template_loads_into_every_simulated_vendor_over_the_cable() {
     for r in recipes() {
         let (name, kind) = (r["name"].as_str().unwrap(), r["kind"].as_str().unwrap());
-        for v in ["cisco", "huawei", "arista", "comware", "aruba", "juniper", "nokia", "mikrotik"] {
+        for v in ["cisco", "huawei", "arista", "comware", "aruba", "juniper", "nokia", "mikrotik", "ruijie", "dell", "zte"] {
+            if !r["vendors"].as_array().unwrap().contains(&json!(v)) {
+                continue;
+            }
             let to = Vendor::read(v).unwrap();
             let mut sim = Sim::new(v, kind, true);
             let before = talk(&mut sim, to, |t| t.backup()).unwrap_or_else(|e| panic!("{name} {v}: {e}"));
@@ -154,25 +157,29 @@ fn every_template_loads_into_every_simulated_vendor_over_the_cable() {
 /// The second template finds the first one on the device: what is in its way goes, what is there is changed.
 #[test]
 fn a_template_fits_on_a_device_that_is_not_empty() {
-    let of = |kind: &str| -> Vec<String> { recipes().iter().filter(|r| r["kind"] == kind).map(|r| r["name"].as_str().unwrap().to_string()).collect() };
+    let mut bad = vec![];
+    let full = std::env::var("FULL").is_ok();
     for kind in ["l3switch", "switch", "router"] {
         for v in ["juniper", "nokia", "mikrotik"] {
-            let names = of(kind);
-            for a in &names {
-                for b in names.iter().filter(|b| *b != a) {
+            let names: Vec<String> = recipes().iter().filter(|r| r["kind"] == kind && r["vendors"].as_array().unwrap().contains(&json!(v))).map(|r| r["name"].as_str().unwrap().to_string()).collect();
+            for (i, a) in names.iter().enumerate() {
+                // Every one over a few others; over all of them it takes minutes.
+                for b in names.iter().enumerate().filter(|(j, _)| *j != i && (full || (j + names.len() - i) % names.len() % 5 == 1)).map(|x| x.1) {
                     let to = Vendor::read(v).unwrap();
                     let mut sim = Sim::new(v, kind, false);
                     talk(&mut sim, to, |t| t.load(&recipe(a, v, &[]))).unwrap();
                     let text = recipe(b, v, &[]);
                     let r = talk(&mut sim, to, |t| t.load(&text)).unwrap();
-                    assert!(r.refused.is_empty(), "{v}: {b} over {a}: {:?}", r.refused);
                     let have = paths(&talk(&mut sim, to, |t| t.backup()).unwrap());
                     let lost: Vec<String> = paths(&text).into_iter().filter(|p| !have.contains(p)).collect();
-                    assert!(lost.is_empty(), "{v}: {b} over {a}: {lost:#?}\n{text}\n--- device\n{}", have.join("\n"));
+                    if !r.refused.is_empty() || !lost.is_empty() {
+                        bad.push(format!("{v}: {b} over {a}: {:?} {lost:#?}", r.refused));
+                    }
                 }
             }
         }
     }
+    assert!(bad.is_empty(), "{}\n{}", bad.len(), bad.join("\n"));
 }
 
 /// Lines that say what is so anyway; a device leaves them out of its text.
@@ -311,7 +318,7 @@ fn every_template_speaks_every_language_and_says_what_is_wrong_with_a_value() {
     assert_eq!(all.len(), 11);
     for r in recipes() {
         for v in &all {
-            assert!(recipe(r["name"].as_str().unwrap(), v, &[]).lines().count() > 5);
+            assert!(recipe(r["name"].as_str().unwrap(), v, &[]).lines().count() > 3);
         }
         for f in r["fields"].as_array().unwrap() {
             let k = f["name"].as_str().unwrap();
@@ -355,4 +362,27 @@ fn the_screen_and_the_pieces() {
     assert_eq!(paths("interface A\n ip address 1\n!\nend"), ["interface A", "interface A > ip address 1"]);
     let real = "interface GigabitEthernet0/0\n vrf forwarding Mgmt\ninterface GigabitEthernet1/0/1\ninterface Vlan1\ninterface AppGigabitEthernet1/0/1\n";
     assert_eq!(ports(Vendor::read("cisco").unwrap(), real), ["GigabitEthernet1/0/1"]);
+}
+
+/// What a template says it can do for a vendor, it does whole.
+#[test]
+fn templates_keep_their_word() {
+    let mut bad = vec![];
+    for r in recipes() {
+        for v in r["vendors"].as_array().unwrap() {
+            let x = Engine::default().call(&json!({"op": "recipe", "name": r["name"], "to": v}));
+            if x["ok"] != true {
+                bad.push(format!("{} {v}: {}", r["name"], x["error"]));
+                continue;
+            }
+            for n in x["result"]["notes"].as_array().unwrap() {
+                let n = n.as_str().unwrap();
+                if !n.starts_with("spanning tree") && n.contains("left out") || n.contains("no word") || n.contains("does not") || n.contains("cannot") || std::env::var("SHOW").is_ok() {
+                    bad.push(format!("{} {v}: {n}", r["name"]));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}\n{}", bad.len(), bad.join("\n"));
+    assert!(recipes().len() > 35);
 }

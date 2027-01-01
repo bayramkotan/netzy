@@ -14,7 +14,7 @@ Prefer to see it? Netzy Lab is the graphical program around this engine, for the
 
 [![Netzy Lab: a small company at work, with an explanation of the packet on the cable](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/simulation.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md)
 
-**[Everything it can do, with pictures](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md)** · **[Download for Windows, macOS and Linux](https://github.com/bayramkotan/netzy/releases?q=lab-v&expanded=true)** · or `nz gui`
+**[Everything it can do, with pictures](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md)** · **[Download for Windows, macOS and Linux](https://github.com/bayramkotan/netzy/releases/tag/lab-v0.2.6)** · or `nz gui`
 
 | | |
 |:-:|:-:|
@@ -37,16 +37,20 @@ Prefer to see it? Netzy Lab is the graphical program around this engine, for the
 | [![Labs for CCNA, CCNP and CCIE](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/exams.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) | [![Seven colours, light and dark](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/dark.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) |
 | Labs for CCNA, CCNP and CCIE | Seven colours, light and dark |
 
-It also prepares for the exams of seven makers, 43 labs on the devices of whichever vendor you choose:
+It also prepares for the exams of eleven makers, 43 labs on the devices of whichever vendor you choose:
 
 | Maker | Exams |
 |---|---|
-| Cisco | CCNA (200-301), CCNP Enterprise (350-401 ENCOR, 300-410 ENARSI), CCNP Service Provider (350-501 SPCOR, 300-510 SPRI), CCIE Enterprise Infrastructure, CCIE Service Provider |
+| Cisco | CCNA (200-301), CCNP Enterprise (350-401 ENCOR, 300-410 ENARSI), CCNP Data Center (350-601 DCCOR), CCNP Security (350-701 SCOR), CCNP Service Provider (350-501 SPCOR, 300-510 SPRI), CCIE Enterprise Infrastructure, CCIE Data Center, CCIE Security, CCIE Service Provider |
 | Huawei | HCIA-Datacom (H12-811), HCIP-Datacom (H12-821, H12-831), HCIE-Datacom (H12-891) |
 | Juniper | JNCIA-Junos (JN0-106), JNCIS-ENT (JN0-352), JNCIP-ENT (JN0-650), JNCIE-ENT (JPR-946) |
 | Nokia | NRS I (4A0-100), NRS II (4A0-112, 4A0-113, 4A0-114, 4A0-103, 4A0-104) |
 | HPE Aruba | ACA Campus Access (HPE6-A85), ACA Switching (HPE6-A86), ACP Campus Access (HPE7-A01) |
+| Arista | ACE Associate (AN-FN-OP01), ACE Specialist Data Center (AN-DC-OP01, AN-DC-EN01) and Campus (AN-CA-OP01, AN-CA-EN01), ACE Expert (AN-EX-EX01) |
+| H3C | H3CNE-RS+ (GB0-192), H3CSE-RS+ (GB0-372, GB0-382, GB0-392), H3CIE-RS+ (GB0-802) |
 | MikroTik | MTCNA, MTCRE |
+| Ruijie | RCNA / RGSA (C8211), RCNP / RGSP (C8311), RCIE / RGSE (C8511) |
+| ZTE | ZCIA / ZCTA, ZCIP / ZCTP Network Product (32-201, 32-202) |
 | CompTIA | Network+ (N10-009) |
 
 On the phone:
@@ -171,12 +175,12 @@ The lab is one readable file, `lab.netzy.json`, that fits in Git. `nz load R1 ro
 
 | Learn | |
 |---|---|
-| `nz certs` | the exams of seven makers with their codes (as of 1 January 2027), and how many labs there are for each |
+| `nz certs` | the exams of eleven makers with their codes (as of 1 January 2027), and how many labs there are for each |
 | `nz exams` `nz exams ccna` | 43 labs in three levels, or those for one exam and what it asks that is not simulated here |
 | `nz exam ospf --vendor juniper` | open one on the devices of any vendor that can do it; `nz exam` shows its tasks and which are done |
 | `nz answer 2` | how a task is solved, in the words of that vendor; `--do` does it |
 | `nz calc 192.168.1.10/24 --split 26` | what an address of IPv4 or IPv6 says, and the smaller networks it makes |
-| `nz quiz ccna` | questions about addresses, routes, ports and configurations, made anew each time |
+| `nz quiz ccna` | 40 kinds of questions, made anew each time: addresses, routes, ports, standards, protocol states, who wins an election, whose language a configuration is |
 | `nz examples` `nz example vlan --vendor nokia` | 38 small configurations in the words of any vendor |
 | `nz commands router ospf cost` | the commands with these words, and what the words mean when only one is left |
 
@@ -226,6 +230,8 @@ $ nz plan Sales=30 IT=8 --branch Izmir=12 --guests --two-lines --sturdy --vendor
   SW1, SW2, CORE1, CORE2
 ...
 $ nz plan Sales=30 --branch Izmir=12 --vpn    the branch over the internet, in an encrypted tunnel
+$ nz plan Sales=30 --bundle --bgp             two cables to every floor that work as one (LACP), and BGP with the provider
+$ nz plan Sales=30 --gates                    two switches in the middle share every gateway (VRRP)
 $ nz check                  mistakes in this lab, and whether everybody reaches whom they should
 $ nz whatif                 breaks every device and every cable once, on a copy, and says what stops
 stops          SW1 fails: SALES-1 -x-> INTERNET, ...
@@ -246,7 +252,7 @@ set interfaces ge-0/0/0 unit 0 family inet address 10.7.0.1/24
 ...
 ```
 
-`nz recipes` lists them: floor switch, core switch, office router, two internet lines, router on a stick, OSPF router, OSPF with internet, OSPF switch. Your own file works too, with `{{name}}` or `{{name=example}}` where a value belongs.
+`nz recipes` lists all 37 of them: switches (floor, core, bundles, ring, locked), whole offices with DHCP and NAT, guests, servers behind rules, two gateways, RIP, EIGRP, IS-IS and OSPF, BGP with one or two providers or inside the company, tunnels with and without IPsec, and IPv6. Your own file works too, with `{{name}}` or `{{name=example}}` where a value belongs.
 
 The eleven: Cisco IOS, Huawei VRP, Juniper Junos, Nokia SR Linux, Arista EOS, Aruba AOS-CX, H3C and HPE Comware, MikroTik RouterOS 7, Ruijie RGOS, Dell SmartFabric OS10 and ZTE ZXR10. All of them can stand in a lab as well.
 
@@ -340,7 +346,7 @@ It asks who is there, which of ten usual ports are open, and, where a device ans
 
 ## What is not
 
-A command that exists on real devices but not here says so (`% netzy does not simulate this command yet.`) instead of pretending. Spanning tree and the routing protocols are always in the state they settle in, and convergence takes no time. Their messages can be watched and recorded: `nz talk ospf` tells the way from the first hello to the full neighbour, with real hello, database, request, update and acknowledge packets, and `nz talk stp` the election of the root. A loop of switches without spanning tree ends as a reported broadcast storm. So can those of RIP, EIGRP and IS-IS, LLDP and CDP. MPLS, VXLAN and quality of service are planned on the same engine. A device exchanged for one of a vendor that does not have something says what was left out.
+A command that exists on real devices but not here says so (`% netzy does not simulate this command yet.`) instead of pretending. What belongs to the device itself - users, passwords, `line vty`, `aaa`, NTP, SNMP, SSH - is kept in the configuration word by word, and changes nothing in the simulation. Spanning tree and the routing protocols are always in the state they settle in, and convergence takes no time. Their messages can be watched and recorded: `nz talk ospf` tells the way from the first hello to the full neighbour, with real hello, database, request, update and acknowledge packets, and `nz talk stp` the election of the root. A loop of switches without spanning tree ends as a reported broadcast storm. So can those of RIP, EIGRP and IS-IS, LLDP and CDP. MPLS, VXLAN and quality of service are planned on the same engine. A device exchanged for one of a vendor that does not have something says what was left out.
 
 ## As a library
 

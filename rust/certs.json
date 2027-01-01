@@ -40,7 +40,7 @@
   "id": "encor",
   "maker": "Cisco",
   "vendor": "cisco",
-  "name": "CCNP Enterprise \u00b7 ENCOR",
+  "name": "CCNP Enterprise · ENCOR",
   "level": 2,
   "codes": [
    "350-401 ENCOR"
@@ -75,7 +75,7 @@
   "id": "enarsi",
   "maker": "Cisco",
   "vendor": "cisco",
-  "name": "CCNP Enterprise \u00b7 ENARSI",
+  "name": "CCNP Enterprise · ENARSI",
   "level": 2,
   "codes": [
    "300-410 ENARSI"
@@ -212,6 +212,128 @@
    "Segment Routing",
    "EVPN",
    "Multicast"
+  ],
+  "url": "https://www.cisco.com/site/us/en/learn/training-certifications/exams/index.html"
+ },
+ {
+  "id": "dccor",
+  "maker": "Cisco",
+  "vendor": "cisco",
+  "name": "CCNP Data Center · DCCOR",
+  "level": 2,
+  "codes": [
+   "350-601 DCCOR"
+  ],
+  "labs": [
+   "bundle",
+   "root",
+   "two-gateways",
+   "ospf-areas",
+   "isis-levels",
+   "ibgp",
+   "reflector",
+   "repair-switches",
+   "repair-bgp",
+   "repair-campus"
+  ],
+  "later": [
+   "NX-OS",
+   "VXLAN EVPN",
+   "vPC",
+   "ACI",
+   "SAN"
+  ],
+  "url": "https://www.cisco.com/site/us/en/learn/training-certifications/exams/index.html"
+ },
+ {
+  "id": "ccie-dc",
+  "maker": "Cisco",
+  "vendor": "cisco",
+  "name": "CCIE Data Center",
+  "level": 3,
+  "codes": [
+   "350-601 DCCOR",
+   "Lab"
+  ],
+  "labs": [
+   "bundle",
+   "root",
+   "two-gateways",
+   "ospf-areas",
+   "isis-levels",
+   "ibgp",
+   "reflector",
+   "repair-switches",
+   "repair-bgp",
+   "repair-campus",
+   "marks",
+   "longer-path"
+  ],
+  "later": [
+   "NX-OS",
+   "VXLAN EVPN",
+   "vPC",
+   "ACI",
+   "SAN"
+  ],
+  "url": "https://www.cisco.com/site/us/en/learn/training-certifications/exams/index.html"
+ },
+ {
+  "id": "scor",
+  "maker": "Cisco",
+  "vendor": "cisco",
+  "name": "CCNP Security · SCOR",
+  "level": 2,
+  "codes": [
+   "350-701 SCOR"
+  ],
+  "labs": [
+   "who-may",
+   "one-host",
+   "home",
+   "gre",
+   "safe-tunnel",
+   "ipv6-tunnel",
+   "branch",
+   "repair-home",
+   "two-gateways",
+   "repair-campus"
+  ],
+  "later": [
+   "Firewall",
+   "ISE",
+   "802.1X",
+   "Cloud"
+  ],
+  "url": "https://www.cisco.com/site/us/en/learn/training-certifications/exams/index.html"
+ },
+ {
+  "id": "ccie-sec",
+  "maker": "Cisco",
+  "vendor": "cisco",
+  "name": "CCIE Security",
+  "level": 3,
+  "codes": [
+   "350-701 SCOR",
+   "Lab"
+  ],
+  "labs": [
+   "who-may",
+   "one-host",
+   "home",
+   "gre",
+   "safe-tunnel",
+   "ipv6-tunnel",
+   "branch",
+   "repair-home",
+   "two-gateways",
+   "repair-campus"
+  ],
+  "later": [
+   "Firewall",
+   "ISE",
+   "802.1X",
+   "IKEv2"
   ],
   "url": "https://www.cisco.com/site/us/en/learn/training-certifications/exams/index.html"
  },
@@ -581,6 +703,231 @@
   "url": "https://certification-learning.hpe.com/"
  },
  {
+  "id": "ace1",
+  "maker": "Arista",
+  "vendor": "arista",
+  "name": "ACE Associate · Foundations",
+  "level": 1,
+  "codes": [
+   "AN-FN-OP01"
+  ],
+  "labs": [
+   "subnets",
+   "first-router",
+   "vlans",
+   "between-vlans",
+   "one-port-router",
+   "static-routes",
+   "spare-route",
+   "home",
+   "far-dhcp",
+   "who-may",
+   "one-host",
+   "root",
+   "ipv6-first",
+   "repair-office",
+   "repair-home",
+   "repair-switches",
+   "ospf",
+   "bundle"
+  ],
+  "later": [
+   "CloudVision"
+  ],
+  "url": "https://www.training.arista.com/"
+ },
+ {
+  "id": "ace-dc",
+  "maker": "Arista",
+  "vendor": "arista",
+  "name": "ACE Specialist · Data Center",
+  "level": 2,
+  "codes": [
+   "AN-DC-OP01",
+   "AN-DC-EN01"
+  ],
+  "labs": [
+   "bundle",
+   "root",
+   "two-gateways",
+   "ospf-areas",
+   "isis-levels",
+   "ibgp",
+   "reflector",
+   "repair-switches",
+   "repair-bgp",
+   "repair-campus"
+  ],
+  "later": [
+   "MLAG",
+   "VXLAN EVPN",
+   "CloudVision"
+  ],
+  "url": "https://www.training.arista.com/"
+ },
+ {
+  "id": "ace-ca",
+  "maker": "Arista",
+  "vendor": "arista",
+  "name": "ACE Specialist · Campus",
+  "level": 2,
+  "codes": [
+   "AN-CA-OP01",
+   "AN-CA-EN01"
+  ],
+  "labs": [
+   "vlans",
+   "between-vlans",
+   "root",
+   "bundle",
+   "two-gateways",
+   "far-dhcp",
+   "ospf-areas",
+   "repair-switches",
+   "repair-campus"
+  ],
+  "later": [
+   "MLAG",
+   "802.1X",
+   "PoE",
+   "CloudVision"
+  ],
+  "url": "https://www.training.arista.com/"
+ },
+ {
+  "id": "ace7",
+  "maker": "Arista",
+  "vendor": "arista",
+  "name": "ACE Expert",
+  "level": 3,
+  "codes": [
+   "AN-EX-EX01"
+  ],
+  "labs": [
+   "marks",
+   "longer-path",
+   "no-transit",
+   "reflector",
+   "isis-levels",
+   "isis-ospf",
+   "ipv6-tunnel",
+   "branch",
+   "repair-providers",
+   "repair-campus",
+   "two-providers",
+   "bgp-summary",
+   "ipv6"
+  ],
+  "later": [
+   "VXLAN EVPN",
+   "MPLS",
+   "API"
+  ],
+  "url": "https://www.training.arista.com/"
+ },
+ {
+  "id": "h3cne",
+  "maker": "H3C",
+  "vendor": "comware",
+  "name": "H3CNE-RS+",
+  "level": 1,
+  "codes": [
+   "GB0-192"
+  ],
+  "labs": [
+   "subnets",
+   "first-router",
+   "vlans",
+   "between-vlans",
+   "one-port-router",
+   "static-routes",
+   "spare-route",
+   "home",
+   "far-dhcp",
+   "who-may",
+   "one-host",
+   "root",
+   "ipv6-first",
+   "repair-office",
+   "repair-home",
+   "repair-switches",
+   "ospf",
+   "bundle"
+  ],
+  "later": [
+   "Wi-Fi"
+  ],
+  "url": "https://www.h3c.com/en/Training_Certification/Technical_training___certification/Certification_Project/H3CNE-RS+"
+ },
+ {
+  "id": "h3cse",
+  "maker": "H3C",
+  "vendor": "comware",
+  "name": "H3CSE-RS+",
+  "level": 2,
+  "codes": [
+   "GB0-372",
+   "GB0-382",
+   "GB0-392"
+  ],
+  "labs": [
+   "root",
+   "bundle",
+   "two-gateways",
+   "ospf-areas",
+   "ospf-cost",
+   "ipv6",
+   "isis-levels",
+   "two-languages",
+   "two-providers",
+   "ibgp",
+   "bgp-summary",
+   "repair-ospf",
+   "repair-bgp",
+   "gre",
+   "safe-tunnel"
+  ],
+  "later": [
+   "MPLS",
+   "Multicast",
+   "IRF"
+  ],
+  "url": "https://www.h3c.com/en/Training_Certification/Technical_training___certification/Certification_Project/H3CSE-RS+"
+ },
+ {
+  "id": "h3cie",
+  "maker": "H3C",
+  "vendor": "comware",
+  "name": "H3CIE-RS+",
+  "level": 3,
+  "codes": [
+   "GB0-802",
+   "Lab"
+  ],
+  "labs": [
+   "marks",
+   "longer-path",
+   "no-transit",
+   "reflector",
+   "isis-levels",
+   "isis-ospf",
+   "ipv6-tunnel",
+   "branch",
+   "repair-providers",
+   "repair-campus",
+   "two-providers",
+   "bgp-summary",
+   "ipv6"
+  ],
+  "later": [
+   "MPLS",
+   "Multicast",
+   "QoS",
+   "IRF"
+  ],
+  "url": "https://www.h3c.com/en/Training_Certification/Technical_training___certification/Certification_Project/Expert/H3CIE_RS+"
+ },
+ {
   "id": "mtcna",
   "maker": "MikroTik",
   "vendor": "mikrotik",
@@ -624,6 +971,195 @@
    "Policy routing"
   ],
   "url": "https://mikrotik.com/training/"
+ },
+ {
+  "id": "rcna",
+  "maker": "Ruijie",
+  "vendor": "ruijie",
+  "name": "RCNA / RGSA · Routing & Switching",
+  "level": 1,
+  "codes": [
+   "C8211"
+  ],
+  "labs": [
+   "subnets",
+   "first-router",
+   "vlans",
+   "between-vlans",
+   "one-port-router",
+   "static-routes",
+   "spare-route",
+   "home",
+   "far-dhcp",
+   "who-may",
+   "one-host",
+   "root",
+   "ipv6-first",
+   "repair-office",
+   "repair-home",
+   "repair-switches",
+   "ospf",
+   "bundle"
+  ],
+  "later": [
+   "Wi-Fi"
+  ],
+  "url": "https://www.pearsonvue.com/cn/zh/ruijie.html"
+ },
+ {
+  "id": "rcnp",
+  "maker": "Ruijie",
+  "vendor": "ruijie",
+  "name": "RCNP / RGSP · Routing & Switching",
+  "level": 2,
+  "codes": [
+   "C8311"
+  ],
+  "labs": [
+   "root",
+   "bundle",
+   "two-gateways",
+   "ospf-areas",
+   "ospf-cost",
+   "ipv6",
+   "isis-levels",
+   "two-languages",
+   "two-providers",
+   "ibgp",
+   "bgp-summary",
+   "repair-ospf",
+   "repair-bgp",
+   "gre",
+   "safe-tunnel",
+   "vlans",
+   "between-vlans",
+   "who-may"
+  ],
+  "later": [
+   "MSTP",
+   "VSU",
+   "MPLS"
+  ],
+  "url": "https://www.pearsonvue.com/cn/zh/ruijie.html"
+ },
+ {
+  "id": "rcie",
+  "maker": "Ruijie",
+  "vendor": "ruijie",
+  "name": "RCIE / RGSE · Routing & Switching",
+  "level": 3,
+  "codes": [
+   "C8511",
+   "C8511-Lab"
+  ],
+  "labs": [
+   "marks",
+   "longer-path",
+   "no-transit",
+   "reflector",
+   "isis-levels",
+   "isis-ospf",
+   "ipv6-tunnel",
+   "branch",
+   "repair-providers",
+   "repair-campus",
+   "two-providers",
+   "bgp-summary",
+   "ipv6",
+   "root",
+   "bundle",
+   "two-gateways",
+   "ospf-areas",
+   "ospf-cost",
+   "two-languages",
+   "ibgp",
+   "repair-ospf",
+   "repair-bgp",
+   "gre",
+   "safe-tunnel"
+  ],
+  "later": [
+   "MPLS",
+   "Multicast",
+   "VSU"
+  ],
+  "url": "https://www.pearsonvue.com/cn/zh/ruijie.html"
+ },
+ {
+  "id": "zcia",
+  "maker": "ZTE",
+  "vendor": "zte",
+  "name": "ZCIA / ZCTA · Network",
+  "level": 1,
+  "codes": [],
+  "labs": [
+   "subnets",
+   "first-router",
+   "vlans",
+   "between-vlans",
+   "one-port-router",
+   "static-routes",
+   "spare-route",
+   "home",
+   "far-dhcp",
+   "who-may",
+   "one-host",
+   "root",
+   "ipv6-first",
+   "repair-office",
+   "repair-home",
+   "repair-switches",
+   "ospf",
+   "bundle"
+  ],
+  "later": [
+   "Wi-Fi"
+  ],
+  "url": "https://www.pearsonvue.com/us/en/zte.html"
+ },
+ {
+  "id": "zctp",
+  "maker": "ZTE",
+  "vendor": "zte",
+  "name": "ZCIP / ZCTP · Network Product",
+  "level": 2,
+  "codes": [
+   "32-201",
+   "32-202"
+  ],
+  "labs": [
+   "root",
+   "bundle",
+   "two-gateways",
+   "ospf-areas",
+   "ospf-cost",
+   "ipv6",
+   "isis-levels",
+   "two-languages",
+   "two-providers",
+   "ibgp",
+   "bgp-summary",
+   "repair-ospf",
+   "repair-bgp",
+   "gre",
+   "marks",
+   "longer-path",
+   "no-transit",
+   "reflector",
+   "isis-ospf",
+   "ipv6-tunnel",
+   "repair-providers",
+   "repair-campus",
+   "vlans",
+   "who-may",
+   "static-routes"
+  ],
+  "later": [
+   "Wi-Fi",
+   "POL",
+   "MPLS"
+  ],
+  "url": "https://www.pearsonvue.com/us/en/zte.html"
  },
  {
   "id": "network",

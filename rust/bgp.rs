@@ -133,7 +133,7 @@ impl Lab {
         if let Some(b) = &self.memo.lock().unwrap().bgp {
             return b.clone();
         }
-        let b = Arc::new(self.at_rest(|l| l.trade()));
+        let b = Arc::new(self.at_rest(|l| l.trade(false)));
         let mut m = self.memo.lock().unwrap();
         if m.keep > 0 {
             m.bgp = Some(b.clone());
@@ -141,10 +141,18 @@ impl Lab {
         b
     }
 
-    fn trade(&self) -> State {
+    /// Who has a default route from a provider, before OSPF and the others have said a word: they wait for this answer.
+    pub(crate) fn given_default(&self) -> std::collections::BTreeSet<usize> {
+        if !self.devices.iter().any(|d| d.bgp.is_some() && d.ospf.as_ref().is_some_and(|o| o.default == Some(false))) {
+            return Default::default();
+        }
+        self.trade(true).routes.into_iter().filter(|(_, l)| l.iter().any(|r| r.net.len == 0)).map(|x| x.0).collect()
+    }
+
+    fn trade(&self, early: bool) -> State {
         let mut s = State::default();
         let on: Vec<usize> = (0..self.devices.len()).filter(|&d| self.devices[d].on && self.devices[d].bgp.is_some() && self.devices[d].routes_packets()).collect();
-        let tables: BTreeMap<usize, Vec<Route>> = on.iter().map(|&d| (d, self.table_without(d))).collect();
+        let tables: BTreeMap<usize, Vec<Route>> = on.iter().map(|&d| (d, if early { self.table_alone(d) } else { self.table_without(d) })).collect();
         for &d in &on {
             let dev = &self.devices[d];
             let best = |loops: bool| (0..dev.ifaces.len()).filter(|&i| (dev.ifaces[i].kind == PortKind::Loopback) == loops && self.up(d, i)).flat_map(|i| dev.ifaces[i].ips.iter().map(|n| n.ip)).max();
@@ -158,7 +166,7 @@ impl Lab {
             s.talks.insert(d, l);
         }
         // What every router says of its own.
-        let own: BTreeMap<usize, Vec<Path>> = on.iter().map(|&d| (d, self.originate(d, &tables[&d]))).collect();
+        let own: BTreeMap<usize, Vec<Path>> = on.iter().map(|&d| (d, self.originate(d, &tables[&d], early))).collect();
         let mut rib: BTreeMap<usize, Vec<Path>> = own.clone();
         rib.iter_mut().for_each(|(d, l)| self.choose(*d, l, &tables[d]));
         // Everybody tells everybody until nothing new is heard. With strange weights that could go on for ever.
@@ -281,7 +289,7 @@ impl Lab {
         t
     }
 
-    fn originate(&self, d: usize, table: &[Route]) -> Vec<Path> {
+    fn originate(&self, d: usize, table: &[Route], early: bool) -> Vec<Path> {
         let b = self.devices[d].bgp.as_ref().unwrap();
         let mut out: Vec<Path> = vec![];
         let mut add = |r: &Route, origin: char| {
@@ -293,7 +301,7 @@ impl Lab {
             // Exactly this network has to be in the table.
             table.iter().filter(|r| r.net == *n && r.code != 'L').take(1).for_each(|r| add(r, 'i'));
         }
-        let taken: Vec<Net> = if b.share.is_empty() { vec![] } else { let st = self.igp(); b.share.iter().flat_map(|s| self.known_to(d, *s, Some(&st.routes), &self.ospf())).collect() };
+        let taken: Vec<Net> = if early || b.share.is_empty() { vec![] } else { let st = self.igp(); b.share.iter().flat_map(|s| self.known_to(d, *s, Some(&st.routes), &self.ospf())).collect() };
         for r in table.iter().filter(|r| r.net.len > 0 && r.code != 'L') {
             if r.code == 'C' && b.connected || r.code == 'S' && b.statics || r.code == 'O' && b.ospf || taken.contains(&r.net) {
                 add(r, '?');
