@@ -302,3 +302,44 @@ fn from_vendor_to_vendor() {
         assert_eq!(first, end(&text(&mut e, "D")), "{v}\n{t}");
     }
 }
+
+/// A network goes from RIP over EIGRP to IS-IS, and the answer finds its way back; OSPF in the middle carries it too.
+#[test]
+fn through_three_protocols() {
+    let mut e = Engine::template("three-languages").unwrap();
+    ping(&mut e, "PC1", "192.168.2.10");
+    assert!(ping(&mut e, "PC1", "192.168.2.10") >= 3, "{}", run(&mut e, "R1", &["enable", "show ip route"]));
+    assert!(routes(&mut e, "R4").contains(&("i".into(), "192.168.1.0/24".into())));
+    // OSPF instead of EIGRP in the middle.
+    wish(&mut e, "R2", "no router eigrp 100|router ospf 1|network 172.16.0.0 0.0.255.255 area 0|redistribute rip subnets|router rip|redistribute ospf 1 metric 2");
+    wish(&mut e, "R3", "no router eigrp 100|router ospf 1|network 172.16.0.0 0.0.255.255 area 0|redistribute isis subnets|router isis|redistribute ospf 1");
+    ping(&mut e, "PC1", "192.168.2.10");
+    assert!(ping(&mut e, "PC1", "192.168.2.10") >= 3, "{}", run(&mut e, "R1", &["enable", "show ip route"]));
+}
+
+/// Two lines to the same neighbour: BGP takes one, or both when told so.
+#[test]
+fn bgp_uses_two_ways_at_once() {
+    each(&["mikrotik", "arista"], |v| {
+        let mut e = Engine::new("x");
+        add(&mut e, "router", "A", "cisco");
+        add(&mut e, "router", "D", v);
+        cable(&mut e, "A", 1, "D", 1);
+        cable(&mut e, "A", 2, "D", 2);
+        let ifs = |k: u8| format!("interface %1|ip address 10.1.0.{k} 255.255.255.0|no shutdown|interface %2|ip address 10.2.0.{k} 255.255.255.0|no shutdown");
+        wish(&mut e, "A", &format!("{}|interface Loopback0|ip address 172.16.1.1 255.255.255.0|router bgp 1|bgp router-id 1.1.1.1|neighbor 10.1.0.2 remote-as 2|neighbor 10.2.0.2 remote-as 2|network 172.16.1.0 mask 255.255.255.0", ifs(1)));
+        wish(&mut e, "D", &format!("{}|router bgp 2|bgp router-id 2.2.2.2|neighbor 10.1.0.1 remote-as 1|neighbor 10.2.0.1 remote-as 1", ifs(2)));
+        let n = |e: &mut Engine| routes(e, "D").iter().filter(|r| r.1 == "172.16.1.0/24").count();
+        assert_eq!(n(&mut e), 1, "{v}");
+        wish(&mut e, "D", "router bgp 2|maximum-paths 2");
+        assert_eq!(n(&mut e), 2, "{v}: {}", text(&mut e, "D"));
+        wish(&mut e, "D", "router bgp 2|no maximum-paths");
+        assert_eq!(n(&mut e), 1, "{v}: {}", text(&mut e, "D"));
+        if v == "aruba" {
+            return;
+        }
+        // Inside the own network.
+        wish(&mut e, "D", "router bgp 2|maximum-paths ibgp 4");
+        wish(&mut e, "D", "router bgp 2|no maximum-paths ibgp");
+    });
+}

@@ -78,6 +78,7 @@ static RUIJIE: &[Cmd] = crate::commands! {
     "I" "rl" "no ipv6 nd suppress-ra" "v6i-speak"
 };
 static NOT_RUIJIE: &[&str] = &[
+    "show logging", "logging buffered",
     "cdp ", "show cdp", "lldp run", "lldp transmit", "lldp receive", "standby", "show standby", "encr ", "ip inspect", "show ip inspect", "switchport mode dynamic", "switchport nonegotiate", "switchport trunk encapsulation", "spanning-tree mode", "spanning-tree extend", "spanning-tree vlan",
     "channel-group", "show etherchannel", "ipv6 unicast-routing", "ipv6 nd ra", "show ip ospf neighbor", "show mac", "clear mac", "match interface",
 ];
@@ -191,6 +192,7 @@ static DELL: &[Cmd] = crate::commands! {
     "n" "rl" "no distribute-list WORD out" "bg-no-pout"
 };
 static NOT_DELL: &[&str] = &[
+    "show logging", "logging buffered",
     "name", "name WORD", "enable", "disable", "cdp ", "show cdp", "lldp run", "standby", "show standby", "crypto ", "show crypto", "tunnel protection", "tunnel mode", "encryption", "encr", "hash", "authentication", "group", "lifetime", "mode ", "set transform-set",
     "set pfs", "set security", "ip inspect", "show ip inspect", "switchport mode", "switchport nonegotiate", "switchport trunk", "switchport access", "spanning-tree extend", "spanning-tree portfast", "show etherchannel", "vlan VLANS",
     "ipv6 unicast-routing", "ipv6 nd ra", "ipv6 router", "match interface", "ip nat", "show ip nat", "clear ip nat", "ip dhcp", "service dhcp", "show ip dhcp pool", "show ip dhcp binding", "network", "lease", "domain-name",
@@ -381,6 +383,7 @@ static ZTE: &[Cmd] = crate::commands! {
     "P" "" "clear ip dhcp server user" "sv-clear-lease"
 };
 static NOT_ZTE: &[&str] = &[
+    "show logging", "logging buffered",
     "cdp ", "show cdp", "lldp run", "lldp transmit", "lldp receive", "show lldp neighbors", "standby", "show standby", "crypto ", "show crypto", "tunnel ", "encryption", "encr", "hash", "authentication", "group", "lifetime", "mode ", "set transform-set", "set pfs", "set security",
     "ip inspect", "show ip inspect", "switchport", "spanning-tree", "show spanning-tree", "show etherchannel", "channel-group", "vlan VLANS", "ipv6 unicast-routing", "ipv6 nd ra", "match interface", "match ip address WORD", "match ip address", "ip nat", "show ip nat", "clear ip nat", "ip dhcp",
     "service dhcp", "show ip dhcp", "clear ip dhcp", "default-router", "dns-server", "lease", "domain-name", "network A.B.C.D MASK", "ip helper-address", "ip default-gateway", "ip routing", "ip access", "access-list", "<1-2147483647>",
@@ -810,6 +813,7 @@ fn dell_bgp(own: &[String]) -> Vec<String> {
         let w: Vec<&str> = l.split(' ').collect();
         match &w[..] {
             ["bgp", "router-id", x] => top.push(format!(" router-id {x}")),
+            ["maximum-paths", ..] => top.push(format!(" {l}")),
             ["timers", "bgp", k, h] => top.push(format!(" timers {k} {h}")),
             ["network", a, "mask", m] => af.extend(net_of(a, m).map(|n| format!("  network {n}"))),
             ["aggregate-address", a, m, rest @ ..] => af.extend(net_of(a, m).map(|n| format!("  aggregate-address {n} {}", rest.join(" ")).trim_end().to_string())),
@@ -925,6 +929,8 @@ fn stem(l: &str) -> String {
     match &w[..] {
         ["version" | "net" | "is-type" | "area" | "system-id" | "variance", _] => first(1),
         ["isis", "metric", _] => first(2),
+        ["maximum-paths", _] => first(1),
+        ["maximum-paths", _, _] => first(2),
         ["redistribute", ..] if l.contains(" metric ") => l.split(" metric ").next().unwrap().into(),
         ["ip", "address", rest @ ..] if rest.last() != Some(&"secondary") => first(2),
         ["crypto", "ipsec", "transform-set", _, ..] | ["tunnel", "protection", ..] => first(4),

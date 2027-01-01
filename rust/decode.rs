@@ -35,6 +35,11 @@ pub const ABOUT: &[(&str, &str)] = &[
     ("wifi.mic", "Proof that the sender knows the key, without saying it."),
     ("vrrp.priority", "The highest number becomes the gateway."),
     ("vrrp.ip", "The address both share. Computers know only this one."),
+    ("far", "How far it is. In RIP the number of routers on the way: 16 means that it cannot be reached."),
+    ("system", "The name of a device in this protocol."),
+    ("near.name", "The name of the device at the other end of the cable."),
+    ("near.port", "The port the cable stands in."),
+    ("topic", "What the message is about. Whoever has asked for this subject gets it."),
     ("bgp.as", "The number of this network among all networks of the world."),
     ("bgp.path", "The networks on the way. A path with the own number in it is thrown away, so nothing goes in circles."),
     ("bgp.next", "The address to send to."),
@@ -122,13 +127,14 @@ impl Reader<'_> {
             self.f("length", "Length", at, 2, kind.to_string());
             return self.stp(body, (body + kind as usize).min(b.len()));
         }
-        let what = match kind { 0x806 => "ARP", 0x800 => "IPv4", 0x86dd => "IPv6", 0x8809 => "Slow Protocols", _ => "802.1X Authentication" };
+        let what = match kind { 0x806 => "ARP", 0x800 => "IPv4", 0x86dd => "IPv6", 0x8809 => "Slow Protocols", 0x88cc => "LLDP", _ => "802.1X Authentication" };
         self.f("type", "Type", at, 2, format!("0x{kind:04x} ({what})"));
         match kind {
             0x806 => self.arp(body),
             0x800 => self.ip(body),
             0x86dd => self.ipv6(body),
             0x8809 => self.lacp(body),
+            0x88cc => self.lldp(body),
             _ => self.wifi(body),
         }
     }
@@ -148,6 +154,12 @@ impl Reader<'_> {
         let head = if b[a] == 0xaa { 8 } else { 3 };
         self.layer("LLC", a, head);
         self.f("type", "DSAP, SSAP, Control", a, head, b[a..a + head].iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" "));
+        if b[a] == 0xfe {
+            return self.isis(a + head, end);
+        }
+        if head == 8 && b[a + 6] == 0x20 {
+            return self.cdp(a + head, end);
+        }
         let a = a + head;
         self.layer("STP", a, end - a);
         let id = |b: &[u8]| format!("{} / {}", n16(b), mac(&b[2..]));
@@ -167,7 +179,7 @@ impl Reader<'_> {
         self.f("length", "Total Length", a + 2, 2, format!("{total} bytes"));
         self.f("ip.id", "Identification, Flags", a + 4, 4, format!("0x{:04x}, 0x{:04x}", n16(&b[4..]), n16(&b[6..])));
         self.f("ip.ttl", "Time to Live", a + 8, 1, b[8].to_string());
-        self.f("ip.protocol", "Protocol", a + 9, 1, format!("{} ({})", b[9], match b[9] { 1 => "ICMP", 6 => "TCP", 17 => "UDP", 47 => "GRE", 50 => "ESP", 112 => "VRRP", _ => "OSPF" }));
+        self.f("ip.protocol", "Protocol", a + 9, 1, format!("{} ({})", b[9], match b[9] { 1 => "ICMP", 6 => "TCP", 17 => "UDP", 47 => "GRE", 50 => "ESP", 88 => "EIGRP", 112 => "VRRP", _ => "OSPF" }));
         self.f("checksum", "Header Checksum", a + 10, 2, format!("0x{:04x}", n16(&b[10..])));
         self.f("ip.src", "Source Address", a + 12, 4, ip(&b[12..]));
         self.f("ip.dst", "Destination Address", a + 16, 4, ip(&b[16..]));
@@ -183,6 +195,7 @@ impl Reader<'_> {
             }
             50 => self.esp(at, end),
             112 => self.vrrp(at, end),
+            88 => self.eigrp(at, end),
             _ => self.ospf(at, end),
         }
     }
@@ -220,6 +233,8 @@ impl Reader<'_> {
         }
         match (s, d) {
             (67 | 68, _) => self.dhcp(a, end),
+            (520, _) => self.rip(a, end),
+            (443, _) | (_, 443) => self.quic(a, end),
             (53, _) | (_, 53) => self.dns(a, end),
             (123, _) => self.ntp(a, end),
             (1812, _) | (_, 1812) => self.radius(a, end),
@@ -259,6 +274,8 @@ impl Reader<'_> {
             (21, _) => self.lines("FTP", a, end),
             (143, _) => self.lines("IMAP", a, end),
             (179, _) => self.bgp(a, end),
+            (1883, _) => self.mqtt(a, end),
+            (389, _) => self.ldap(a, end),
             (22, b'S') => self.lines("SSH", a, end),
             (22, _) => self.ssh(a, end),
             _ => {
@@ -333,6 +350,217 @@ impl Reader<'_> {
         let n = n16(&b[97..]) as usize;
         if n > 0 {
             self.f("data", "Key Data", a + 99, n, format!("{n} bytes"));
+        }
+    }
+
+    fn rip(&mut self, a: usize, end: usize) {
+        self.layer("RIP", a, end - a);
+        let b = &self.b[a..end];
+        self.f("step", "Command", a, 1, if b[0] == 1 { "1 (request)" } else { "2 (response)" });
+        self.f("ip.version", "Version", a + 1, 1, b[1].to_string());
+        for at in (4..b.len().saturating_sub(19)).step_by(20) {
+            if n16(&b[at..]) == 0 {
+                self.f("bgp.nets", "Everything", a + at, 16, "the whole table is asked for");
+            } else {
+                let len = n32(&b[at + 8..]).count_ones();
+                self.f("bgp.nets", "Network", a + at + 4, 8, if len > 0 || b[1] > 1 { format!("{}/{len}", ip(&b[at + 4..])) } else { ip(&b[at + 4..]) });
+            }
+            self.f("far", "Metric", a + at + 16, 4, n32(&b[at + 16..]).to_string());
+        }
+    }
+
+    fn eigrp(&mut self, a: usize, end: usize) {
+        self.layer("EIGRP", a, end - a);
+        let b = &self.b[a..end];
+        let ack = n32(&b[12..]);
+        self.f("step", "Version, Opcode", a, 2, format!("2, {} ({})", b[1], match b[1] { 1 => "Update", 5 if ack > 0 => "Acknowledgment", _ => "Hello" }));
+        self.f("checksum", "Checksum", a + 2, 2, format!("0x{:04x}", n16(&b[2..])));
+        self.f("id", "Sequence, Acknowledge", a + 8, 8, format!("{}, {ack}", n32(&b[8..])));
+        self.f("system", "Autonomous System", a + 18, 2, n16(&b[18..]).to_string());
+        let mut at = 20;
+        while at + 4 <= b.len() {
+            let (kind, len) = (n16(&b[at..]), (n16(&b[at + 2..]) as usize).max(4));
+            match kind {
+                1 => self.f("timers", "K1 to K5, Hold Time", a + at, len, format!("{}, {} s", b[at + 4..at + 9].iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" "), n16(&b[at + 10..]))),
+                0x102 => {
+                    let n = b[at + 24];
+                    let mut x = [0u8; 4];
+                    b[at + 25..at + len].iter().take(4).enumerate().for_each(|(k, v)| x[k] = *v);
+                    self.f("bgp.nets", "Network", a + at + 24, len - 24, format!("{}/{n}", ip(&x)));
+                    self.f("far", "Delay, Bandwidth, Hops", a + at + 8, 12, format!("{}, {}, {}", n32(&b[at + 8..]), n32(&b[at + 12..]), b[at + 19]));
+                }
+                _ => self.f("ip.version", "Software Version", a + at, len, format!("{}.{}", b[at + 4], b[at + 5])),
+            }
+            at += len;
+        }
+    }
+
+    fn isis(&mut self, a: usize, end: usize) {
+        self.layer("IS-IS", a, end - a);
+        let b = &self.b[a..end];
+        let hex = |x: &[u8]| x.chunks(2).map(|c| c.iter().map(|v| format!("{v:02x}")).collect::<String>()).collect::<Vec<_>>().join(".");
+        let kind = b[4] & 31;
+        self.f("step", "PDU Type", a + 4, 1, format!("{kind} ({})", match kind { 15 => "Level 1 Hello", 16 => "Level 2 Hello", 18 => "Level 1 Link State", 20 => "Level 2 Link State", 24 => "Level 1 Complete List", _ => "Level 2 Complete List" }));
+        match kind {
+            15 | 16 => {
+                self.f("system", "System ID", a + 9, 6, hex(&b[9..15]));
+                self.f("timers", "Holding Time", a + 15, 2, format!("{} s", n16(&b[15..])));
+                self.f("vrrp.priority", "Priority", a + 19, 1, b[19].to_string());
+            }
+            18 | 20 => {
+                self.f("timers", "Remaining Lifetime", a + 10, 2, format!("{} s", n16(&b[10..])));
+                self.f("system", "LSP ID", a + 12, 8, format!("{}.{:02x}-{:02x}", hex(&b[12..18]), b[18], b[19]));
+                self.f("id", "Sequence Number", a + 20, 4, format!("0x{:08x}", n32(&b[20..])));
+                self.f("checksum", "Checksum", a + 24, 2, format!("0x{:04x}", n16(&b[24..])));
+            }
+            _ => self.f("system", "System ID", a + 10, 6, hex(&b[10..16])),
+        }
+        let mut at = b[1] as usize;
+        while at + 2 <= b.len() {
+            let len = b[at + 1] as usize;
+            let (p, v) = (a + at + 2, &b[at + 2..(at + 2 + len).min(b.len())]);
+            match b[at] {
+                1 => self.f("ospf.area", "Area Address", p, len, format!("{:02x}.{}", v[1], hex(&v[2..]))),
+                6 => v.chunks(6).enumerate().for_each(|(k, m)| self.f("mac.src", "Neighbor", p + k * 6, 6, mac(m))),
+                137 => self.f("near.name", "Hostname", p, len, String::from_utf8_lossy(v)),
+                132 => self.f("ip.src", "IP Interface Address", p, 4, ip(v)),
+                2 => v[1..].chunks_exact(11).enumerate().for_each(|(k, x)| self.f("system", "Neighbor, Metric", p + 1 + k * 11, 11, format!("{}, {}", hex(&x[4..10]), x[0]))),
+                128 => v.chunks_exact(12).enumerate().for_each(|(k, x)| self.f("bgp.nets", "Network, Metric", p + k * 12, 12, format!("{}/{}, {}", ip(&x[4..]), n32(&x[8..]).count_ones(), x[0]))),
+                9 => v.chunks_exact(16).enumerate().for_each(|(k, x)| self.f("system", "Description, Sequence", p + k * 16, 16, format!("{}, 0x{:08x}", hex(&x[2..8]), n32(&x[10..])))),
+                _ => self.f("ip.protocol", "Protocols Supported", p, len, "IPv4"),
+            }
+            at += 2 + len;
+        }
+    }
+
+    fn lldp(&mut self, a: usize) {
+        let b = &self.b[a..];
+        let mut at = 0;
+        let mut l = vec![];
+        while at + 2 <= b.len() {
+            let h = n16(&b[at..]);
+            let len = (h & 511) as usize;
+            l.push((h >> 9, at + 2, len));
+            at += 2 + len;
+            if h >> 9 == 0 {
+                break;
+            }
+        }
+        self.layer("LLDP", a, at);
+        let text = |at: usize, len: usize| String::from_utf8_lossy(&b[at..at + len]).into_owned();
+        for (kind, at, len) in l {
+            let (key, name, v) = match kind {
+                1 => ("mac.src", "Chassis ID", mac(&b[at + 1..])),
+                2 => ("near.port", "Port ID", text(at + 1, len - 1)),
+                3 => ("timers", "Time to Live", format!("{} s", n16(&b[at..]))),
+                5 => ("near.name", "System Name", text(at, len)),
+                6 => ("system", "System Description", text(at, len)),
+                7 => ("step", "Capabilities", if b[at + 1] & 0x10 > 0 { "Router" } else { "Bridge" }.into()),
+                8 => ("ip.src", "Management Address", ip(&b[at + 2..])),
+                _ => continue,
+            };
+            self.f(key, name, a + at, len, v);
+        }
+    }
+
+    fn cdp(&mut self, a: usize, end: usize) {
+        self.layer("CDP", a, end - a);
+        let b = &self.b[a..end];
+        self.f("ip.version", "Version", a, 1, b[0].to_string());
+        self.f("timers", "Time to Live", a + 1, 1, format!("{} s", b[1]));
+        self.f("checksum", "Checksum", a + 2, 2, format!("0x{:04x}", n16(&b[2..])));
+        let mut at = 4;
+        while at + 4 <= b.len() {
+            let len = (n16(&b[at + 2..]) as usize).max(4);
+            let v = &b[at + 4..(at + len).min(b.len())];
+            let text = String::from_utf8_lossy(v).into_owned();
+            let (key, name, v) = match n16(&b[at..]) {
+                1 => ("near.name", "Device ID", text),
+                2 => ("ip.src", "Address", ip(&v[9..])),
+                3 => ("near.port", "Port ID", text),
+                4 => ("step", "Capabilities", if v[3] == 1 { "Router" } else { "Switch" }.into()),
+                _ => ("system", "Software Version", text),
+            };
+            self.f(key, name, a + at, len, v);
+            at += len;
+        }
+    }
+
+    fn quic(&mut self, a: usize, end: usize) {
+        self.layer("QUIC", a, end - a);
+        let b = &self.b[a..end];
+        let hex = |x: &[u8]| x.iter().map(|v| format!("{v:02x}")).collect::<String>();
+        if b[0] & 0x80 > 0 {
+            let first = b[0] >> 4 & 3 == 0;
+            self.f("step", "Header Form, Type", a, 1, if first { "long, Initial" } else { "long, Handshake" });
+            self.f("ip.version", "Version", a + 1, 4, n32(&b[1..]).to_string());
+            self.f("id", "Destination Connection ID", a + 6, 8, hex(&b[6..14]));
+            self.f("id", "Source Connection ID", a + 15, 8, hex(&b[15..23]));
+            let at = 23 + first as usize;
+            self.f("length", "Length", a + at, 2, format!("{} bytes", n16(&b[at..]) & 0x3fff));
+            self.f("secret", "Packet Number, Payload", a + at + 2, b.len() - at - 2, format!("{} bytes", b.len() - at - 2));
+        } else {
+            self.f("step", "Header Form", a, 1, "short, 1-RTT");
+            self.f("id", "Destination Connection ID", a + 1, 8, hex(&b[1..9]));
+            self.f("secret", "Packet Number, Payload", a + 9, b.len() - 9, format!("{} bytes", b.len() - 9));
+        }
+    }
+
+    fn mqtt(&mut self, a: usize, end: usize) {
+        self.layer("MQTT", a, end - a);
+        let b = &self.b[a..end];
+        let what = match b[0] >> 4 { 1 => "CONNECT", 2 => "CONNACK", 3 => "PUBLISH", 8 => "SUBSCRIBE", 9 => "SUBACK", _ => "DISCONNECT" };
+        self.f("step", "Message Type", a, 1, format!("{} ({what})", b[0] >> 4));
+        self.f("length", "Remaining Length", a + 1, 1, format!("{} bytes", b[1]));
+        let text = |at: usize| { let n = n16(&b[at..]) as usize; (n, String::from_utf8_lossy(&b[at + 2..at + 2 + n]).into_owned()) };
+        match b[0] >> 4 {
+            1 => {
+                self.f("ip.version", "Protocol, Version", a + 2, 7, "MQTT, 3.1.1");
+                self.f("timers", "Keep Alive", a + 10, 2, format!("{} s", n16(&b[10..])));
+                let (n, t) = text(12);
+                self.f("system", "Client ID", a + 12, n + 2, t);
+            }
+            3 => {
+                let (n, t) = text(2);
+                self.f("topic", "Topic", a + 2, n + 2, t);
+                self.f("line", "Message", a + 4 + n, b.len() - 4 - n, String::from_utf8_lossy(&b[4 + n..]));
+            }
+            8 => {
+                self.f("id", "Packet Identifier", a + 2, 2, n16(&b[2..]).to_string());
+                let (n, t) = text(4);
+                self.f("topic", "Topic", a + 4, n + 2, t);
+            }
+            _ => {}
+        }
+    }
+
+    fn ldap(&mut self, a: usize, end: usize) {
+        self.layer("LDAP", a, end - a);
+        let b = &self.b[a..end];
+        // Type, length, contents, one in the other.
+        let part = |at: usize| -> (u8, usize, usize) { if b[at + 1] == 0x81 { (b[at], at + 3, b[at + 2] as usize) } else { (b[at], at + 2, b[at + 1] as usize) } };
+        let (_, at, len) = part(0);
+        self.f("length", "LDAPMessage", a, at, format!("{len} bytes"));
+        self.f("id", "messageID", a + at, 3, b[at + 2].to_string());
+        let (op, mut at, len) = part(at + 3);
+        self.f("step", "protocolOp", a + at - 2, 2, match op { 0x60 => "bindRequest", 0x61 => "bindResponse", 0x63 => "searchRequest", 0x64 => "searchResEntry", 0x65 => "searchResDone", _ => "unbindRequest" });
+        let stop = at + len;
+        while at < stop {
+            let (tag, s, n) = part(at);
+            let t = String::from_utf8_lossy(&b[s..s + n]).into_owned();
+            match tag {
+                4 if n > 0 => self.f("system", "Name", a + at, s + n - at, t),
+                0x80 => self.f("line", "Password", a + at, s + n - at, t),
+                10 if op == 0x61 || op == 0x65 => self.f("answer", "resultCode", a + at, 3, if b[s] == 0 { "0 (success)" } else { "error" }),
+                0xa3 => {
+                    let (_, x, k) = part(s);
+                    let (_, y, m) = part(x + k);
+                    self.f("dns.name", "Filter", a + at, s + n - at, format!("{}={}", String::from_utf8_lossy(&b[x..x + k]), String::from_utf8_lossy(&b[y..y + m])));
+                }
+                0x30 if op == 0x64 => self.f("answer", "Attributes", a + at, s + n - at, t.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")),
+                _ => {}
+            }
+            at = s + n;
         }
     }
 

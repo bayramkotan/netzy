@@ -1,0 +1,152 @@
+{
+ "netzy": 15,
+ "name": "three-languages",
+ "devices": [
+  {
+   "name": "PC1",
+   "kind": "host",
+   "id": 1,
+   "x": 0,
+   "y": 180,
+   "config": [
+    "ip 192.168.1.10/24 192.168.1.1"
+   ]
+  },
+  {
+   "name": "R1",
+   "kind": "router",
+   "id": 2,
+   "x": 150,
+   "y": 180,
+   "config": [
+    "hostname R1",
+    "interface GigabitEthernet0/0",
+    " description LAN",
+    " ip address 192.168.1.1 255.255.255.0",
+    " no shutdown",
+    "interface GigabitEthernet0/1",
+    " description to R2, RIP",
+    " ip address 10.0.12.1 255.255.255.252",
+    " no shutdown",
+    "router rip",
+    " version 2",
+    " passive-interface GigabitEthernet0/0",
+    " network 10.0.0.0",
+    " network 192.168.1.0",
+    " no auto-summary"
+   ]
+  },
+  {
+   "name": "R2",
+   "kind": "router",
+   "id": 3,
+   "x": 320,
+   "y": 60,
+   "config": [
+    "hostname R2",
+    "interface GigabitEthernet0/0",
+    " description to R1, RIP",
+    " ip address 10.0.12.2 255.255.255.252",
+    " no shutdown",
+    "interface GigabitEthernet0/1",
+    " description to R3, EIGRP",
+    " ip address 172.16.23.1 255.255.255.252",
+    " no shutdown",
+    "router rip",
+    " version 2",
+    " redistribute eigrp 100 metric 2",
+    " network 10.0.0.0",
+    " no auto-summary",
+    "router eigrp 100",
+    " redistribute rip metric 100000 10 255 1 1500",
+    " network 172.16.0.0"
+   ]
+  },
+  {
+   "name": "R3",
+   "kind": "router",
+   "id": 4,
+   "x": 500,
+   "y": 60,
+   "config": [
+    "hostname R3",
+    "interface GigabitEthernet0/0",
+    " description to R2, EIGRP",
+    " ip address 172.16.23.2 255.255.255.252",
+    " no shutdown",
+    "interface GigabitEthernet0/1",
+    " description to R4, IS-IS",
+    " ip address 10.0.34.1 255.255.255.252",
+    " no shutdown",
+    " ip router isis",
+    "router eigrp 100",
+    " redistribute isis metric 100000 10 255 1 1500",
+    " network 172.16.0.0",
+    "router isis",
+    " net 49.0001.0000.0000.0003.00",
+    " is-type level-2-only",
+    " metric-style wide",
+    " redistribute eigrp 100"
+   ]
+  },
+  {
+   "name": "R4",
+   "kind": "router",
+   "id": 5,
+   "x": 670,
+   "y": 180,
+   "config": [
+    "sysname R4",
+    "#",
+    "isis 1",
+    " is-level level-2",
+    " cost-style wide",
+    " network-entity 49.0001.0000.0000.0004.00",
+    "#",
+    "interface GigabitEthernet0/0/0",
+    " description to R3, IS-IS",
+    " ip address 10.0.34.2 255.255.255.252",
+    " isis enable 1",
+    "#",
+    "interface GigabitEthernet0/0/1",
+    " description LAN",
+    " ip address 192.168.2.1 255.255.255.0",
+    " isis enable 1",
+    "#"
+   ],
+   "vendor": "huawei"
+  },
+  {
+   "name": "PC2",
+   "kind": "host",
+   "id": 6,
+   "x": 820,
+   "y": 180,
+   "config": [
+    "ip 192.168.2.10/24 192.168.2.1"
+   ]
+  }
+ ],
+ "links": [
+  {
+   "a": "PC1:eth0",
+   "b": "R1:GigabitEthernet0/0"
+  },
+  {
+   "a": "R1:GigabitEthernet0/1",
+   "b": "R2:GigabitEthernet0/0"
+  },
+  {
+   "a": "R2:GigabitEthernet0/1",
+   "b": "R3:GigabitEthernet0/0"
+  },
+  {
+   "a": "R3:GigabitEthernet0/1",
+   "b": "R4:GigabitEthernet0/0/0"
+  },
+  {
+   "a": "R4:GigabitEthernet0/0/1",
+   "b": "PC2:eth0"
+  }
+ ]
+}

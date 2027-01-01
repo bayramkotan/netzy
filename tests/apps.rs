@@ -72,7 +72,7 @@ fn a_page_goes_through_translation_and_stops_at_a_rule() {
 
 #[test]
 fn neighbours_talk_and_every_byte_is_explained() {
-    for (p, t) in [("ipv6", "ipv6"), ("wifi", "company"), ("lacp", "bundle"), ("vrrp", "two-gateways"), ("dhcp", "company")] {
+    for (p, t) in [("ipv6", "ipv6"), ("wifi", "company"), ("lacp", "bundle"), ("vrrp", "two-gateways"), ("dhcp", "company"), ("rip", "three-languages"), ("eigrp", "three-languages"), ("isis", "three-languages"), ("cdp", "three-languages"), ("lldp", "eight-vendors")] {
         assert_eq!(netzy::near::sample(p), t);
         let mut e = Engine::template(t).unwrap();
         let l = sent(&ask(&mut e, json!({"op": "talk", "protocol": p})));

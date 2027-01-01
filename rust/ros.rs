@@ -602,7 +602,7 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
             bad.push((k, "ports need protocol=tcp or protocol=udp".into()));
             continue;
         }
-        let rule = Rule { seq: 0, permit: matches!(x.get("action"), "" | "accept"), proto: ros_proto(x.get("protocol")).unwrap_or(Proto::Any), src: part(x.get("src-address")), dst: part(x.get("dst-address")), sport: ports(x.get("src-port")), dport: ports(x.get("dst-port")) };
+        let rule = Rule { seq: 0, permit: matches!(x.get("action"), "" | "accept"), proto: ros_proto(x.get("protocol")).unwrap_or(Proto::Any), src: part(x.get("src-address")), dst: part(x.get("dst-address")), sport: ports(x.get("src-port")), dport: ports(x.get("dst-port")), log: false };
         // Without an interface it counts for all of them.
         let on: Vec<&String> = names.iter().filter(|i| from.is_empty() && to.is_empty() || **i == from || **i == to).collect();
         if on.is_empty() {
@@ -693,7 +693,7 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
             continue;
         }
         let part = |s: &str| if s.is_empty() { ANY } else { Net::parse(s).map(|n| Net::new(n.network(), n.len)).or(s.parse().ok().map(|i| Net::new(i, 32))).unwrap_or(ANY) };
-        let rule = Rule { seq: 0, permit: x.get("action") == "masquerade", proto: ros_proto(x.get("protocol")).unwrap_or(Proto::Any), src: part(x.get("src-address")), dst: part(x.get("dst-address")), sport: ports(x.get("src-port")), dport: ports(x.get("dst-port")) };
+        let rule = Rule { seq: 0, permit: x.get("action") == "masquerade", proto: ros_proto(x.get("protocol")).unwrap_or(Proto::Any), src: part(x.get("src-address")), dst: part(x.get("dst-address")), sport: ports(x.get("src-port")), dport: ports(x.get("dst-port")), log: false };
         let label = x.get("comment");
         let good = !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
         // Rules of one interface that carry the same comment, or none, are one list.

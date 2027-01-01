@@ -111,6 +111,9 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "P" "" "terminal monitor" "nothing"
     "UP" "" "show version" "sh-ver"
     "UP" "" "show clock" "sh-clock"
+    "UP" "" "show logging" "sh-log"
+    "C" "" "logging buffered" "nothing"
+    "C" "" "logging buffered <4096-2147483647>" "nothing"
     "UP" "" "show history" "sh-hist"
     "UP" "" "show arp" "sh-arp"
     "UP" "" "show ip arp" "sh-arp"
@@ -1237,6 +1240,7 @@ static ARUBA: &[Cmd] = crate::commands! {
     "I" "rl" "ttl <1-255>" "nothing"
 };
 static NOT_ARUBA: &[&str] = &[
+    "show logging", "logging buffered",
     "ipv6 unicast-routing", "ipv6 router", "ipv6 ospf ", "ipv6 nd ra", "show ipv6 ospf ", "ipv6 enable", "passive-interface IFACE",
     "show ip bgp", "show bgp", "clear ip bgp", "vrrp", "standby", "address-family ipv4", "exit-address-family", "neighbor WORD", "neighbor A.B.C.D peer-group", "neighbor A.B.C.D activate", "neighbor A.B.C.D password", "neighbor A.B.C.D timers", "neighbor A.B.C.D soft-reconfiguration", "neighbor A.B.C.D route-reflector-client", "neighbor A.B.C.D route-map", "neighbor A.B.C.D prefix-list", "neighbor A.B.C.D send-community", "bgp default", "timers bgp", "auto-summary", "synchronization", "aggregate-address", "ip prefix-list", "show ip prefix-list", "show route-map", "lldp run", "show lldp", "cdp ", "show vrrp", "show standby",
     "ip access-list", "access-list <1-199>", "ip access-group", "show access-lists", "show ip access-lists", "clear access-list",

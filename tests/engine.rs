@@ -304,7 +304,7 @@ fn ios_commands(vendor: &str) {
 fn wrong_requests_are_answered() {
     let mut e = Engine::default();
     for q in [json!(null), json!({"op": "fly"}), json!({"op": "add", "kind": "toaster", "name": "T"}), json!({"op": "add", "kind": "host", "name": "a b"}),
-        json!({"op": "exec", "device": "R1", "command": "x"}), json!({"op": "load", "lab": {"netzy": 16}}), json!({"op": "load", "lab": 5}), json!({"op": "new", "template": "x"})] {
+        json!({"op": "exec", "device": "R1", "command": "x"}), json!({"op": "load", "lab": {"netzy": 17}}), json!({"op": "load", "lab": 5}), json!({"op": "new", "template": "x"})] {
         assert_eq!(e.call(&q)["ok"], false, "{q}");
     }
     assert!(e.call_text("{").contains("not JSON"));
@@ -352,6 +352,8 @@ fn a_network_works_with_devices_of_another_vendor() {
             // Shared gateways and BGP are simulated for four vendors; the others say what they leave out.
             // The rules of ANKARA stand on `ip inspect`, which only Cisco has here, and the tunnel is encrypted.
             .filter(|x| t.0 != "vpn" || x.0 != "ANKARA" && ["cisco", "comware", "mikrotik"].contains(&x.1.as_str()))
+            // EIGRP is only spoken by Cisco; R4 speaks IS-IS.
+            .filter(|x| t.0 != "three-languages" || x.0 == "R4" && !["aruba", "nokia"].contains(&x.1.as_str()))
             .filter(|x| !["two-gateways", "bgp", "bundle"].contains(&t.0) || !["juniper", "nokia", "mikrotik", "aruba"].contains(&x.1.as_str())) {
             call(&mut e, json!({"op": "vendor", "device": d, "to": was[d]}));
             let old = call(&mut e, json!({"op": "config", "device": d}));

@@ -379,8 +379,10 @@ pub fn sample(proto: &str) -> &'static str {
         "ospf" => "ospf",
         "vrrp" => "two-gateways",
         "bgp" => "bgp",
+        "rip" | "eigrp" | "isis" | "cdp" => "three-languages",
+        "lldp" => "eight-vendors",
         "ipv6" => "ipv6",
-        "dhcp" | "wifi" | "radius" | "sip" | "imap" | "smtp" | "ftp" | "http" | "https" | "dns" => "company",
+        "dhcp" | "wifi" | "radius" | "sip" | "imap" | "smtp" | "ftp" | "http" | "https" | "dns" | "quic" | "ldap" | "mqtt" => "company",
         _ => "two-routers",
     }
 }

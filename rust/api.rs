@@ -25,6 +25,7 @@ pub const TEMPLATES: &[(&str, &str, &str)] = &[
     ("loop", "three switches in a ring; spanning tree closes one port and opens it when a cable fails", include_str!("templates/loop.json")),
     ("ospf", "four routers of two vendors find every network and the way around a broken cable by themselves", include_str!("templates/ospf.json")),
     ("company", "a small company with internet, firewall, server, printer, and phone and laptop on the Wi-Fi", include_str!("templates/company.json")),
+    ("three-languages", "RIP, EIGRP and IS-IS in one network; two routers translate between them", include_str!("templates/three-languages.json")),
     ("two-gateways", "two routers stand in for each other in front of one network; OSPF behind them", include_str!("templates/two-gateways.json")),
     ("bundle", "two or three cables between the switches that work as one, and go on when one fails", include_str!("templates/bundle.json")),
     ("vpn", "two offices behind NAT and firewall, a Cisco and a Huawei, joined over the internet by an encrypted tunnel (GRE and IPsec)", include_str!("templates/vpn.json")),
@@ -74,7 +75,7 @@ impl Engine {
     /// Reads a saved lab. The second part lists configuration lines that did not work.
     pub fn load(v: &Value) -> Result<(Engine, Vec<Value>), String> {
         match v["netzy"].as_u64() {
-            Some(1..=15) => {}
+            Some(1..=16) => {}
             Some(_) => return Err("this lab was written by a newer netzy".into()),
             None => return Err("this is not a netzy lab".into()),
         }
@@ -204,6 +205,8 @@ impl Engine {
         };
         let version = if l.devices.iter().any(late) { 14 } else { version };
         let version = if l.devices.iter().any(|d| !d.igp.is_empty() || d.ifaces.iter().any(|f| f.bandwidth.is_some() || f.delay.is_some())) { 15 } else { version };
+        let newer = |d: &Device| d.bgp.as_ref().is_some_and(|b| b.multi != (0, 0)) || d.acls.values().any(|a| a.rules.iter().any(|r| r.log)) || d.text.iter().chain(d.draft.iter().flatten()).any(|l| l.starts_with("deactivate "));
+        let version = if l.devices.iter().any(newer) { 16 } else { version };
         let mut v = json!({"netzy": version, "name": l.name, "devices": devices, "links": links});
         if !l.plan.is_null() {
             v["plan"] = l.plan.clone();
@@ -919,6 +922,11 @@ impl Engine {
                     "vrrp" => self.lab.talk_vrrp(only),
                     "lacp" => self.lab.talk_lacp(only),
                     "wifi" => self.lab.talk_wifi(only),
+                    "rip" => self.lab.talk_igp(crate::igp::P::Rip, only, brief),
+                    "eigrp" => self.lab.talk_igp(crate::igp::P::Eigrp, only, brief),
+                    "isis" => self.lab.talk_igp(crate::igp::P::Isis, only, brief),
+                    "lldp" => self.lab.talk_near(false, only),
+                    "cdp" => self.lab.talk_near(true, only),
                     p => return Err(format!("there is no protocol {p} here; \"protocols\" lists them")),
                 }
                 Ok(json!({"events": self.events(since, KEEP_EVENTS), "since": since, "storm": self.lab.sim.storm}))

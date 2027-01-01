@@ -354,6 +354,8 @@ pub struct Device {
     pub acls: BTreeMap<String, crate::acl::Acl>,
     /// How many packets a rule decided about: list and number of the rule.
     pub hits: BTreeMap<(String, u32), u64>,
+    /// Messages of the device, the newest last. Gone with a restart.
+    pub journal: Vec<String>,
     pub dhcp_on: bool,
     pub pools: BTreeMap<String, crate::services::Pool>,
     /// Addresses no pool gives away.
@@ -435,6 +437,7 @@ impl Device {
             vpn: Default::default(),
             acls: BTreeMap::new(),
             hits: BTreeMap::new(),
+            journal: vec![],
             dhcp_on: false,
             pools: BTreeMap::new(),
             excluded: vec![],
@@ -566,6 +569,7 @@ impl Device {
         self.near6.clear();
         self.waiting6.clear();
         self.hits.clear();
+        self.journal.clear();
     }
 
     pub fn base_mac(&self) -> Mac {

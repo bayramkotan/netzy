@@ -661,8 +661,21 @@ pub fn frame(f: &Frame) -> Vec<u8> {
             b.extend(ip_header(s.src, s.dst, 255, 112, s.body.len()));
             b.extend(&s.body);
         }
-        Payload::Say(s) if matches!(s.proto, "ipv6" | "lacp" | "wifi") => {
+        Payload::Say(s) if matches!(s.proto, "rip" | "eigrp") => {
+            let body = if s.proto == "rip" { udp(s.src, s.dst, 520, 520, &s.body) } else { s.body.clone() };
+            b.extend([8, 0]);
+            b.extend(ip_header(s.src, s.dst, if s.proto == "rip" { 1 } else { 2 }, if s.proto == "rip" { 17 } else { 88 }, body.len()));
+            b.extend(&body);
+        }
+        Payload::Say(s) if matches!(s.proto, "isis" | "cdp") => {
+            let head: &[u8] = if s.proto == "cdp" { &[0xaa, 0xaa, 3, 0, 0, 0x0c, 0x20, 0] } else { &[0xfe, 0xfe, 3] };
+            b.extend(((head.len() + s.body.len()) as u16).to_be_bytes());
+            b.extend(head);
+            b.extend(&s.body);
+        }
+        Payload::Say(s) if matches!(s.proto, "ipv6" | "lacp" | "wifi" | "lldp") => {
             b.extend(match s.proto {
+                "lldp" => [0x88, 0xcc],
                 "ipv6" => [0x86, 0xdd],
                 "lacp" => [0x88, 0x09],
                 _ => [0x88, 0x8e],

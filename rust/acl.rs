@@ -39,6 +39,8 @@ pub struct Rule {
     /// Ports of TCP and UDP, from and to. None: whatever they are.
     pub sport: Option<Ports>,
     pub dport: Option<Ports>,
+    /// Writes a message when it decides about a packet.
+    pub log: bool,
 }
 pub type Ports = (u16, u16);
 
@@ -112,6 +114,10 @@ pub struct Acl {
 pub const ANY: Net = Net { ip: Ip::UNSPECIFIED, len: 0 };
 
 impl Vendor {
+    /// Rules with `log`.
+    pub fn acl_logs(self) -> bool {
+        matches!(self, Vendor::Cisco | Vendor::Arista)
+    }
     /// What happens to a packet that no rule mentions.
     pub fn acl_rest(self) -> bool {
         matches!(self, Vendor::Huawei | Vendor::Comware | Vendor::Mikrotik | Vendor::Nokia)
@@ -168,10 +174,14 @@ fn address(w: &[&str]) -> Option<(Net, usize)> {
 }
 
 /// The rest of a rule behind permit or deny.
-fn tail(basic: bool, text: &str) -> Result<Rule, &'static str> {
+fn tail(logs: bool, basic: bool, text: &str) -> Result<Rule, &'static str> {
     let low = text.to_lowercase();
     let mut w: Vec<&str> = low.split_whitespace().collect();
-    let mut r = Rule { seq: 0, permit: true, proto: Proto::Any, src: ANY, dst: ANY, sport: None, dport: None };
+    let mut r = Rule { seq: 0, permit: true, proto: Proto::Any, src: ANY, dst: ANY, sport: None, dport: None, log: false };
+    if matches!(w.last(), Some(&("log" | "log-input"))) && logs {
+        r.log = true;
+        w.pop();
+    }
     if basic {
         let (n, k) = address(&w).ok_or("invalid")?;
         r.src = n;
@@ -230,12 +240,13 @@ fn told(v: Vendor, n: Net) -> String {
 /// `permit ip any host 1.1.1.1`, without the number.
 fn ios_rule(v: Vendor, basic: bool, r: &Rule) -> String {
     let act = if r.permit { "permit" } else { "deny" };
+    let log = if r.log { " log" } else { "" };
     if basic {
-        return format!("{act} {}", told(v, r.src));
+        return format!("{act} {}{log}", told(v, r.src));
     }
     let proto = if v == Vendor::Aruba && r.proto == Proto::Any { "any" } else { r.proto.name() };
     let port = |p: Option<Ports>| p.map(|p| format!(" {}", compared(v, r.proto == Proto::Udp, p))).unwrap_or_default();
-    format!("{act} {proto} {}{} {}{}", told(v, r.src), port(r.sport), told(v, r.dst), port(r.dport))
+    format!("{act} {proto} {}{} {}{}{log}", told(v, r.src), port(r.sport), told(v, r.dst), port(r.dport))
 }
 
 /// The lists in the language of Cisco, Arista and Aruba.
@@ -355,8 +366,12 @@ pub fn new_name(to: Vendor, name: &str, basic: bool) -> String {
     }
 }
 
-pub fn convert(n: &mut Device, from: Vendor) {
+pub fn convert(n: &mut Device, from: Vendor, notes: &mut Vec<String>) {
     let to = n.vendor;
+    if !to.acl_logs() && n.acls.values().any(|a| a.rules.iter().any(|r| r.log)) {
+        notes.push(format!("Access lists: messages of single rules (log) were left out: netzy does not write it for {} yet", to.language()));
+        n.acls.values_mut().flat_map(|a| &mut a.rules).for_each(|r| r.log = false);
+    }
     let huawei = to.family() == Vendor::Huawei;
     let old = std::mem::take(&mut n.acls);
     n.hits.clear();
@@ -366,7 +381,7 @@ pub fn convert(n: &mut Device, from: Vendor) {
         // What translation does not find in its list it leaves alone, at every vendor.
         let for_nat = n.nat.iter().any(|r| r.list == k) && !n.ifaces.iter().any(|f| f.acl_in.as_ref() == Some(&k) || f.acl_out.as_ref() == Some(&k));
         if !for_nat && from.acl_rest() != to.acl_rest() && !a.rules.is_empty() && !a.rules.iter().any(Rule::all) {
-            a.add(None, Rule { seq: 0, permit: from.acl_rest(), proto: Proto::Any, src: ANY, dst: ANY, sport: None, dport: None }, if from.family() == Vendor::Huawei { 5 } else { 10 });
+            a.add(None, Rule { seq: 0, permit: from.acl_rest(), proto: Proto::Any, src: ANY, dst: ANY, sport: None, dport: None, log: false }, if from.family() == Vendor::Huawei { 5 } else { 10 });
         }
         // Only the Huawei family counts from 0.
         if !huawei && a.rules.first().is_some_and(|r| r.seq == 0) || a.rules.last().is_some_and(|r| r.seq > 65535) {
@@ -441,7 +456,7 @@ impl Lab {
             // access-list 101 permit ip any any
             "acl-line-permit" | "acl-line-deny" => {
                 let basic = a[0].parse::<u32>().is_ok_and(|n| n < 100);
-                match tail(basic, &a[1]) {
+                match tail(v.acl_logs(), basic, &a[1]) {
                     Ok(r) => {
                         let l = dev.acls.entry(a[0].clone()).or_default();
                         l.basic = basic;
@@ -488,7 +503,7 @@ impl Lab {
                     "remark" => return ok(),
                     _ => return wrong("invalid"),
                 };
-                match tail(list.basic, &text.1) {
+                match tail(v.acl_logs(), list.basic, &text.1) {
                     Ok(r) => {
                         let r = Rule { permit, ..r };
                         let same = |x: &Rule| Rule { seq: 0, ..x.clone() } == Rule { seq: 0, ..r.clone() };
@@ -514,7 +529,7 @@ impl Lab {
                     _ => return wrong("invalid"),
                 };
                 w.remove(0);
-                let mut r = Rule { seq: 0, permit, proto: Proto::Any, src: ANY, dst: ANY, sport: None, dport: None };
+                let mut r = Rule { seq: 0, permit, proto: Proto::Any, src: ANY, dst: ANY, sport: None, dport: None, log: false };
                 if !list.basic {
                     match w.first().map(|p| Proto::read(p)) {
                         None => return wrong("incomplete"),
@@ -601,6 +616,12 @@ impl Lab {
         let (good, what) = match dev.verdict(&name, proto, p.src, p.dst, p.ports()).cloned() {
             Some(r) => {
                 *self.devices[d].hits.entry((name.clone(), r.seq)).or_default() += 1;
+                if r.log {
+                    let (from, to) = p.ports().filter(|_| matches!(proto, Proto::Tcp | Proto::Udp)).map(|(a, b)| (format!("({a})"), format!("({b})"))).unwrap_or_default();
+                    let what = if matches!(proto, Proto::Icmp) { "DP" } else { "P" };
+                    let t = format!("%SEC-6-IPACCESSLOG{what}: list {name} {} {} {}{from} -> {}{to}, 1 packet", if r.permit { "permitted" } else { "denied" }, proto.name(), p.src, p.dst);
+                    self.note_down(d, t);
+                }
                 (r.permit, format!("rule {} of {name}", r.seq))
             }
             None => (dev.vendor.acl_rest(), format!("the end of {name}")),

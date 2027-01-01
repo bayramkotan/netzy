@@ -129,13 +129,13 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
     crate::lag::convert(&mut n, &mut notes);
     crate::proto_cli::convert(&mut n, from, &mut notes);
     crate::igp::convert(&mut n, from, &mut notes);
-    crate::acl::convert(&mut n, from);
+    crate::acl::convert(&mut n, from, &mut notes);
     crate::services::convert(&mut n, d, &mut notes);
     crate::door::convert(&mut n, d, &mut notes);
     crate::tunnel::convert(&mut n, from, &names, &mut notes);
     crate::gate::convert(&mut n, &mut notes);
     crate::six::convert(&mut n, from, &names, &mut notes);
-    crate::bgp::convert(&mut n, &names, &mut notes);
+    crate::bgp::convert(&mut n, from, &names, &mut notes);
     crate::meet::convert(&mut n, from);
     crate::kin::convert(&mut n, &mut notes);
     for s in n.policies.values_mut().flatten() {

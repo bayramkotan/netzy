@@ -97,8 +97,6 @@ pub struct Memo {
     pub(crate) keep: usize,
     trees: BTreeMap<u16, Arc<Tree>>,
     ospf: Option<Arc<OspfState>>,
-    /// OSPF without what it hears from RIP, EIGRP and IS-IS.
-    alone: Option<Arc<OspfState>>,
     pub(crate) igp: Option<Arc<crate::igp::State>>,
     pub(crate) lags: Option<Arc<crate::lag::Members>>,
     pub(crate) gates: Option<Arc<crate::gate::Stands>>,
@@ -403,7 +401,7 @@ impl Lab {
         if let Some(o) = &self.memo.lock().unwrap().ospf {
             return o.clone();
         }
-        let o = Arc::new(self.at_rest(|l| l.converge(true)));
+        let o = Arc::new(self.at_rest(|l| if l.devices.iter().any(|d| d.ospf.as_ref().is_some_and(|o| !o.share.is_empty())) { l.converge(Some(&l.igp())) } else { l.converge(None) }));
         let mut m = self.memo.lock().unwrap();
         if m.keep > 0 {
             m.ospf = Some(o.clone());
@@ -427,23 +425,7 @@ impl Lab {
         dev.ospf.as_ref()?.id.or_else(|| best(true)).or_else(|| best(false))
     }
 
-    /// What RIP, EIGRP and IS-IS get to hear, so that nobody waits for the other.
-    pub(crate) fn ospf_alone(&self) -> Arc<OspfState> {
-        if !self.devices.iter().any(|d| d.ospf.as_ref().is_some_and(|o| !o.share.is_empty())) {
-            return self.ospf();
-        }
-        if let Some(o) = &self.memo.lock().unwrap().alone {
-            return o.clone();
-        }
-        let o = Arc::new(self.at_rest(|l| l.converge(false)));
-        let mut m = self.memo.lock().unwrap();
-        if m.keep > 0 {
-            m.alone = Some(o.clone());
-        }
-        o
-    }
-
-    fn converge(&self, all: bool) -> OspfState {
+    pub(crate) fn converge(&self, all: Option<&crate::igp::State>) -> OspfState {
         let mut s = OspfState::default();
         for (d, dev) in self.devices.iter().enumerate() {
             if dev.on && dev.ospf.is_some() && dev.routes_packets() {
@@ -514,7 +496,7 @@ impl Lab {
         }
     }
 
-    fn find_ways(&self, s: &mut OspfState, all: bool) {
+    fn find_ways(&self, s: &mut OspfState, all: Option<&crate::igp::State>) {
         let none = BTreeSet::new();
         let areas = |d: usize| -> BTreeSet<u32> { s.active.iter().filter(|(k, _)| k.0 == d).map(|(_, a)| *a).collect() };
         let abr = |d: usize| areas(d).len() > 1 && areas(d).contains(&0);
@@ -561,10 +543,9 @@ impl Lab {
             if o.statics {
                 outside.extend(dev.routes.iter().filter(|r| r.net != any && works(r)).map(|r| (d, r.net, cost)));
             }
-            if all && !o.share.is_empty() {
-                let igp = self.igp();
+            if let Some(igp) = all.filter(|_| !o.share.is_empty()) {
                 for x in &o.share {
-                    let l = self.known_to(d, *x, Some(&igp.routes));
+                    let l = self.known_to(d, *x, Some(&igp.routes), &Default::default());
                     outside.extend(l.into_iter().filter(|n| !s.active.keys().any(|k| k.0 == d && dev.ifaces[k.1].ips.iter().any(|y| (y.network(), y.len) == (n.ip, n.len)))).map(|n| (d, n, cost)));
                 }
             }

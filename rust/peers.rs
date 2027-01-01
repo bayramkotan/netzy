@@ -258,6 +258,9 @@ pub(crate) fn junos(d: &Device, unit: &dyn Fn(&Iface) -> String, t: &mut Vec<Str
         let kind = format!("set protocols bgp group {g} type {}", if inner { "internal" } else { "external" });
         if !t.contains(&kind) {
             t.push(kind);
+            if (if inner { b.multi.1 } else { b.multi.0 }) > 1 {
+                t.push(format!("set protocols bgp group {g} multipath"));
+            }
             if x.client && inner {
                 t.push(format!("set protocols bgp group {g} cluster {}", crate::policy::cluster(d, b)));
             }
@@ -305,6 +308,7 @@ pub(crate) fn srl(d: &Device, unit: &dyn Fn(&Iface) -> String, t: &mut Vec<Strin
     t.push(format!("{main} autonomous-system {}", b.asn));
     t.extend(b.id.map(|i| format!("{main} router-id {i}")));
     t.push(format!("{main} afi-safi ipv4-unicast admin-state enable"));
+    t.extend([(b.multi.0, "ebgp"), (b.multi.1, "ibgp")].into_iter().filter(|x| x.0 > 0).map(|(n, w)| format!("{main} afi-safi ipv4-unicast multipath {w} maximum-paths {n}")));
     // Otherwise SR Linux takes nothing from other networks and tells them nothing.
     t.push(format!("{main} ebgp-default-policy import-reject-all false"));
     t.push(format!("{main} ebgp-default-policy export-reject-all false"));

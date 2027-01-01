@@ -267,7 +267,7 @@ impl Lab {
 
     pub(crate) fn emit(&mut self, d: usize, i: usize, mut frame: Frame) {
         // LACP is spoken on every cable of a bundle, everything else on one of them.
-        let i = if matches!(&frame.payload, Payload::Say(s) if s.proto == "lacp") { i } else { self.pick(d, i, &frame) };
+        let i = if matches!(&frame.payload, Payload::Say(s) if matches!(s.proto, "lacp" | "lldp" | "cdp")) { i } else { self.pick(d, i, &frame) };
         let peer = self.devices[d].ifaces[i].peer;
         let Some((pd, pi, us)) = peer.filter(|_| self.up(d, i)) else {
             return self.log(d, Some(i), "drop", "the port is down".into(), Some(&frame));
@@ -288,7 +288,7 @@ impl Lab {
         c.rx += 1;
         c.rx_bytes += frame.size();
         self.log(d, Some(i), "receive", frame.info(), Some(&frame));
-        if matches!(&frame.payload, Payload::Say(s) if matches!(s.proto, "stp" | "lacp" | "wifi")) {
+        if matches!(&frame.payload, Payload::Say(s) if matches!(s.proto, "stp" | "lacp" | "wifi" | "lldp" | "cdp")) {
             // Meant for the next device, never passed on.
             return;
         }

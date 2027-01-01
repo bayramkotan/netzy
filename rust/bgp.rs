@@ -57,13 +57,15 @@ pub struct Bgp {
     pub timers: Option<(u16, u16)>,
     /// Neighbours get no routes before they are activated.
     pub quiet: bool,
+    /// How many equally good ways carry packets at once: from other networks, from the own one. 0: nobody said it.
+    pub multi: (u8, u8),
 }
 
 impl Bgp {
     /// Does it use what labs before netzy 0.1.7 cannot read?
     pub fn newer(&self) -> bool {
         let plain = |p: &Peer| Peer { asn: p.asn, source: p.source.clone(), hops: p.hops, next_self: p.next_self, off: p.off, desc: p.desc.clone(), weight: p.weight, default: p.default, ..Default::default() } == *p;
-        !self.groups.is_empty() || !self.sums.is_empty() || self.timers.is_some() || self.quiet || !self.peers.values().all(plain)
+        !self.groups.is_empty() || !self.sums.is_empty() || self.timers.is_some() || self.quiet || self.multi != (0, 0) || !self.peers.values().all(plain)
     }
 
     fn active(&self, p: &Peer) -> bool {
@@ -104,6 +106,8 @@ pub struct Path {
     pub metric: u32,
     pub reach: bool,
     pub best: bool,
+    /// As good as the best one and used beside it.
+    pub beside: bool,
 }
 
 #[derive(Default)]
@@ -168,7 +172,7 @@ impl Lab {
                 self.choose(*d, l, &tables[d]);
                 let sums: Vec<Net> = self.devices[*d].bgp.as_ref().unwrap().sums.iter().map(|x| x.0).filter(|n| l.iter().any(|p| p.best && p.net.len > n.len && n.contains(p.net.ip))).collect();
                 if !sums.is_empty() {
-                    l.extend(sums.into_iter().map(|net| Path { net, next: Ip::UNSPECIFIED, path: vec![], weight: 32768, pref: 100, med: 0, origin: 'i', external: false, from: None, metric: 0, reach: true, best: false }));
+                    l.extend(sums.into_iter().map(|net| Path { net, next: Ip::UNSPECIFIED, path: vec![], weight: 32768, pref: 100, med: 0, origin: 'i', external: false, from: None, metric: 0, reach: true, best: false, beside: false }));
                     self.choose(*d, l, &tables[d]);
                 }
             }
@@ -181,7 +185,7 @@ impl Lab {
             let own = self.devices[*d].vendor;
             let list = l
                 .iter()
-                .filter(|p| p.best && p.from.is_some())
+                .filter(|p| (p.best || p.beside) && p.from.is_some())
                 .filter_map(|p| {
                     let (i, via) = way(&tables[d], p.next)?.hop?;
                     let distance = match (own.family(), own, p.external) {
@@ -280,14 +284,14 @@ impl Lab {
         let mut out: Vec<Path> = vec![];
         let mut add = |r: &Route, origin: char| {
             if !out.iter().any(|p| p.net == r.net) {
-                out.push(Path { net: r.net, next: Ip::UNSPECIFIED, path: vec![], weight: 32768, pref: 100, med: r.metric, origin, external: false, from: None, metric: 0, reach: true, best: false });
+                out.push(Path { net: r.net, next: Ip::UNSPECIFIED, path: vec![], weight: 32768, pref: 100, med: r.metric, origin, external: false, from: None, metric: 0, reach: true, best: false, beside: false });
             }
         };
         for n in &b.nets {
             // Exactly this network has to be in the table.
             table.iter().filter(|r| r.net == *n && r.code != 'L').take(1).for_each(|r| add(r, 'i'));
         }
-        let taken: Vec<Net> = if b.share.is_empty() { vec![] } else { let st = self.igp(); b.share.iter().flat_map(|s| self.known_to(d, *s, Some(&st.routes))).collect() };
+        let taken: Vec<Net> = if b.share.is_empty() { vec![] } else { let st = self.igp(); b.share.iter().flat_map(|s| self.known_to(d, *s, Some(&st.routes), &self.ospf())).collect() };
         for r in table.iter().filter(|r| r.net.len > 0 && r.code != 'L') {
             if r.code == 'C' && b.connected || r.code == 'S' && b.statics || r.code == 'O' && b.ospf || taken.contains(&r.net) {
                 add(r, '?');
@@ -306,7 +310,7 @@ impl Lab {
             return vec![];
         }
         let base = |net: Net, next: Ip, path: Vec<u32>, origin: char, med: u32, pref: u32| Path {
-            net, next, path, weight: me.peers[&t.peer].weight.unwrap_or(0), pref, med, origin, external: t.external, from: Some((t.peer, id)), metric: 0, reach: false, best: false,
+            net, next, path, weight: me.peers[&t.peer].weight.unwrap_or(0), pref, med, origin, external: t.external, from: Some((t.peer, id)), metric: 0, reach: false, best: false, beside: false,
         };
         let mut out: Vec<Path> = best
             .iter()
@@ -364,7 +368,7 @@ impl Lab {
     }
 
     fn choose(&self, d: usize, l: &mut Vec<Path>, table: &[Route]) {
-        let _ = d;
+        let b = self.devices[d].bgp.as_ref().unwrap();
         for p in l.iter_mut().filter(|p| p.from.is_some()) {
             let w = way(table, p.next).filter(|r| r.code != 'L');
             p.reach = w.is_some();
@@ -372,12 +376,20 @@ impl Lab {
         }
         let rank = |p: &Path| (p.weight, p.pref, p.from.is_none(), Reverse(p.path.len()), p.origin == 'i', p.external, Reverse(p.metric), Reverse(p.from.map(|f| f.1)), Reverse(p.from.map(|f| f.0)));
         l.sort_by(|a, b| (a.net, Reverse(rank(a))).cmp(&(b.net, Reverse(rank(b)))));
-        let mut done = None;
+        let mut done: Option<Path> = None;
+        let mut used = 1;
+        // Cisco and its kin look at the numbers on the way too, Arista only counts them.
+        let strict = self.devices[d].vendor != Vendor::Arista;
         for p in l.iter_mut() {
-            p.best = p.reach && done != Some(p.net);
+            let first = done.as_ref().filter(|x| x.net == p.net);
+            p.best = p.reach && first.is_none();
+            let same = |x: &Path| (p.weight, p.pref, p.path.len(), p.origin, p.med, p.external, p.metric) == (x.weight, x.pref, x.path.len(), x.origin, x.med, x.external, x.metric) && p.next != x.next && (!strict || p.path == x.path);
+            p.beside = p.reach && p.from.is_some() && first.is_some_and(|x| x.from.is_some() && same(x)) && used < if p.external { b.multi.0 } else { b.multi.1 };
             if p.best {
-                done = Some(p.net);
+                done = Some(p.clone());
+                used = 1;
             }
+            used += p.beside as u8;
         }
     }
 
@@ -453,6 +465,15 @@ impl Lab {
             "static" => b.statics = !off,
             "ospf" => b.ospf = !off,
             "quiet" => b.quiet = !off,
+            "multi" | "multi-e" | "multi-i" | "multi-all" => {
+                let n = if off { 0 } else { a.last().and_then(|x| x.parse().ok()).unwrap_or(1) };
+                if !id.ends_with("-i") {
+                    b.multi.0 = n;
+                }
+                if id.ends_with("-i") || id.ends_with("-all") {
+                    b.multi.1 = n;
+                }
+            }
             "timers" => {
                 b.timers = if off { None } else { pair() };
                 if b.timers.is_some_and(|t| t.1 != 0 && t.1 < 3) {
@@ -617,7 +638,7 @@ impl Lab {
                     let name = if last == Some(p.net) { String::new() } else { p.net.to_string() };
                     last = Some(p.net);
                     let inner = p.from.is_some() && !p.external;
-                    t.push(format!(" {}{}{} {name:<18}{:<16}{:>7}{:>7}{:>7} {}", if b.hidden(p.net, paths) { "s" } else if p.reach { "*" } else { " " }, if p.best { ">" } else { " " }, if inner { "i" } else { " " }, p.next.to_string(), if p.from.is_none() || inner { p.med.to_string() } else if p.med > 0 { p.med.to_string() } else { String::new() }, if inner { p.pref.to_string() } else { String::new() }, p.weight, [line(p), p.origin.to_string()].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" ")));
+                    t.push(format!(" {}{}{} {name:<18}{:<16}{:>7}{:>7}{:>7} {}", if b.hidden(p.net, paths) { "s" } else if p.reach { "*" } else { " " }, if p.best { ">" } else if p.beside { "m" } else { " " }, if inner { "i" } else { " " }, p.next.to_string(), if p.from.is_none() || inner { p.med.to_string() } else if p.med > 0 { p.med.to_string() } else { String::new() }, if inner { p.pref.to_string() } else { String::new() }, p.weight, [line(p), p.origin.to_string()].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" ")));
                 }
             }
             (_, true) => {
@@ -628,7 +649,7 @@ impl Lab {
                     let name = if last == Some(p.net) { String::new() } else { p.net.to_string() };
                     last = Some(p.net);
                     let inner = p.from.is_some() && !p.external;
-                    t.push(format!(" {}{}{}  {name:<20}{:<16}{:<11}{:<11}{:<8}{}{}", if b.hidden(p.net, paths) { "s" } else if p.reach { "*" } else { " " }, if p.best { ">" } else { " " }, if inner { "i" } else { " " }, p.next.to_string(), p.med, if inner { p.pref.to_string() } else { String::new() }, if p.from.is_none() { 0 } else { p.weight }, line(p), p.origin));
+                    t.push(format!(" {}{}{}  {name:<20}{:<16}{:<11}{:<11}{:<8}{}{}", if b.hidden(p.net, paths) { "s" } else if p.reach { "*" } else { " " }, if p.best || p.beside { ">" } else { " " }, if inner { "i" } else { " " }, p.next.to_string(), p.med, if inner { p.pref.to_string() } else { String::new() }, if p.from.is_none() { 0 } else { p.weight }, line(p), p.origin));
                 }
             }
         }
@@ -764,7 +785,7 @@ impl Lab {
         let (Some(e), None) = (x.dev, &x.why) else { return vec![] };
         let Some(back) = st.talks.get(&e).and_then(|l| l.iter().find(|y| y.dev == Some(d) && y.why.is_none() && Some(y.peer) == x.mine)) else { return vec![] };
         let mut l = self.heard(e, d, back, st.paths.get(&d).map(Vec::as_slice).unwrap_or(&[]), st.ids.get(&d).copied().unwrap_or(x.peer), false);
-        l.iter_mut().for_each(|p| (p.weight, p.best) = (0, true));
+        l.iter_mut().for_each(|p| (p.weight, p.best, p.beside) = (0, true, false));
         l
     }
 }
@@ -817,6 +838,22 @@ fn everybody(b: &Bgp, asn: &str, group: &str, vrp: bool) -> Vec<(String, Peer, V
     out
 }
 
+/// How many ways at once, in the words of each vendor.
+fn multi(v: Vendor, b: &Bgp) -> Vec<String> {
+    let (e, i) = b.multi;
+    let (one, two, both) = match v {
+        Vendor::Cisco | Vendor::Zte => ("maximum-paths", "maximum-paths ibgp", ""),
+        Vendor::Arista | Vendor::Aruba => ("maximum-paths", "maximum-paths", "maximum-paths"),
+        Vendor::Huawei => ("maximum load-balancing ebgp", "maximum load-balancing ibgp", "maximum load-balancing"),
+        Vendor::Comware => ("balance ebgp", "balance ibgp", "balance"),
+        _ => ("maximum-paths ebgp", "maximum-paths ibgp", ""),
+    };
+    if e == i && e > 0 && !both.is_empty() || matches!(v, Vendor::Arista | Vendor::Aruba) && e.max(i) > 0 {
+        return vec![format!("{both} {}", e.max(i))];
+    }
+    [(e, one), (i, two)].into_iter().filter(|x| x.0 > 0).map(|(n, w)| format!("{w} {n}")).collect()
+}
+
 pub fn config(d: &Device) -> Vec<String> {
     let Some(b) = &d.bgp else { return vec![] };
     let mut t = vec![];
@@ -835,6 +872,7 @@ pub fn config(d: &Device) -> Vec<String> {
             if let Some((k, h)) = b.timers {
                 p(format!("timers bgp {k} {h}"));
             }
+            multi(d.vendor, b).into_iter().for_each(&mut p);
             for (ip, x, first) in everybody(b, "remote-as", if arista { "peer group" } else { "peer-group" }, false) {
                 first.into_iter().for_each(|l| p(format!("neighbor {ip} {l}")));
                 for l in [
@@ -921,6 +959,7 @@ pub fn config(d: &Device) -> Vec<String> {
                     if hp && route { inner.push(l) } else { p(l) }
                 }
             }
+            inner.extend(multi(d.vendor, b));
             for (n, only) in &b.sums {
                 inner.push(format!("aggregate {} {}{}", n.ip, n.mask(), if *only { " detail-suppressed" } else { "" }));
             }
@@ -968,6 +1007,7 @@ pub fn config(d: &Device) -> Vec<String> {
                 }
             }
             t.extend(b.timers.map(|(k, h)| format!("    timers bgp {k} {h}")));
+            t.extend(multi(d.vendor, b).into_iter().map(|l| format!("    {l}")));
             inner.extend(b.sums.iter().map(|(n, only)| format!("aggregate-address {n}{}", if *only { " summary-only" } else { "" })));
             inner.extend(b.nets.iter().map(|n| format!("network {n}")));
             for (on, w) in [(b.connected, "connected"), (b.statics, "static"), (b.ospf, "ospf")] {
@@ -986,7 +1026,7 @@ pub fn config(d: &Device) -> Vec<String> {
 }
 
 /// `names`: old and new names of the interfaces.
-pub fn convert(n: &mut Device, names: &[(String, String)], notes: &mut Vec<String>) {
+pub fn convert(n: &mut Device, from: Vendor, names: &[(String, String)], notes: &mut Vec<String>) {
     let to = n.vendor;
     let Some(b) = &mut n.bgp else {
         if matches!(to, Vendor::Aruba | Vendor::Zte) || to.written() {
@@ -1007,6 +1047,21 @@ pub fn convert(n: &mut Device, names: &[(String, String)], notes: &mut Vec<Strin
         if to != Vendor::Mikrotik && b.peers.values().any(|p| p.default) && !n.routes.iter().any(|r| r.net.len == 0) {
             notes.push(format!("BGP: {} announces the default route only while the device has one itself", to.language()));
         }
+    }
+    if matches!(from, Vendor::Arista | Vendor::Aruba) && from != to && b.multi.0 > 0 {
+        // One word there for both kinds of neighbours: it is about those this router has.
+        b.multi = if b.peers.values().any(|p| p.asn != b.asn) { (b.multi.0, 0) } else { (0, b.multi.0) };
+    }
+    match to {
+        _ if b.multi == (0, 0) => {}
+        Vendor::Mikrotik => {
+            b.multi = (0, 0);
+            notes.push("BGP: several equally good ways at once were left out: netzy does not write it for RouterOS".into());
+        }
+        // One word for both, or only whether at all.
+        Vendor::Arista | Vendor::Aruba => b.multi = (b.multi.0.max(b.multi.1), b.multi.0.max(b.multi.1)),
+        Vendor::Juniper => b.multi = (if b.multi.0 > 1 { 16 } else { 0 }, if b.multi.1 > 1 { 16 } else { 0 }),
+        _ => {}
     }
     if matches!(to, Vendor::Aruba | Vendor::Zte) {
         if to == Vendor::Zte && b.quiet {

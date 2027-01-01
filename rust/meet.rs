@@ -126,7 +126,7 @@ impl Lab {
     }
 
     /// The same with CDP, which only Cisco and MikroTik speak.
-    fn cisco_near(&self, d: usize) -> Vec<(usize, usize, usize)> {
+    pub(crate) fn cisco_near(&self, d: usize) -> Vec<(usize, usize, usize)> {
         let speaks = |d: usize, i: usize| {
             let x = &self.devices[d];
             matches!(x.vendor, Vendor::Cisco | Vendor::Mikrotik) && !x.no_cdp && !x.ifaces[i].shy.cdp

@@ -54,16 +54,24 @@ pub const PROTOCOLS: &[Protocol] = &[
     p("vrrp", "Virtual Router Redundancy Protocol", "core", 3, "IP", "", "RFC 3768, RFC 9568"),
     p("bgp", "Border Gateway Protocol", "core", 7, "TCP", "179", "RFC 4271"),
     p("ospf", "Open Shortest Path First", "core", 3, "IP", "", "RFC 2328"),
+    p("rip", "Routing Information Protocol", "core", 7, "UDP", "520", "RFC 2453"),
+    p("eigrp", "Enhanced Interior Gateway Routing Protocol", "core", 3, "IP", "", "RFC 7868"),
+    p("isis", "Intermediate System to Intermediate System", "core", 2, "Ethernet", "", "ISO 10589, RFC 1195"),
+    p("lldp", "Link Layer Discovery Protocol", "core", 2, "Ethernet", "", "IEEE 802.1AB"),
+    p("cdp", "Cisco Discovery Protocol", "core", 2, "Ethernet", "", "Cisco"),
     p("dhcp", "Dynamic Host Configuration Protocol", "core", 7, "UDP", "67, 68", "RFC 2131"),
     p("dns", "Domain Name System", "app", 7, "UDP", "53", "RFC 1034, RFC 1035"),
     p("http", "Hypertext Transfer Protocol", "app", 7, "TCP", "80", "RFC 9110, RFC 9112"),
     p("https", "HTTP over TLS", "app", 7, "TCP, TLS 1.3", "443", "RFC 9110, RFC 8446"),
+    p("quic", "QUIC, the transport of HTTP/3", "app", 4, "UDP", "443", "RFC 9000, RFC 9114"),
+    p("mqtt", "MQTT, messages of the Internet of Things", "app", 7, "TCP", "1883", "OASIS MQTT 3.1.1"),
     p("smtp", "Simple Mail Transfer Protocol", "app", 7, "TCP", "25", "RFC 5321"),
     p("imap", "Internet Message Access Protocol", "app", 7, "TCP", "143", "RFC 9051"),
     p("ftp", "File Transfer Protocol", "app", 7, "TCP", "21", "RFC 959"),
     p("sip", "Session Initiation Protocol", "app", 7, "UDP", "5060", "RFC 3261, RFC 3550"),
     p("wifi", "Wi-Fi Protected Access 2", "secure", 2, "IEEE 802.11", "", "IEEE 802.11i"),
     p("radius", "Remote Authentication Dial-In User Service", "secure", 7, "UDP", "1812", "RFC 2865"),
+    p("ldap", "Lightweight Directory Access Protocol", "secure", 7, "TCP", "389", "RFC 4511"),
     p("ipsec", "Internet Protocol Security", "secure", 3, "IP", "500", "RFC 7296, RFC 4303"),
     p("wireguard", "WireGuard", "secure", 3, "UDP", "51820", "wireguard.com/protocol"),
     p("ssh", "Secure Shell", "manage", 7, "TCP", "22", "RFC 4253"),
@@ -75,7 +83,7 @@ pub const PROTOCOLS: &[Protocol] = &[
 
 /// Between two devices, from one who asks to one who plays the server.
 pub fn is_app(p: &str) -> bool {
-    ["tcp", "dns", "http", "https", "smtp", "ssh", "ntp", "snmp", "syslog", "tftp", "bgp", "imap", "ftp", "sip", "radius", "ipsec", "wireguard"].contains(&p)
+    ["tcp", "dns", "http", "https", "smtp", "ssh", "ntp", "snmp", "syslog", "tftp", "bgp", "imap", "ftp", "sip", "radius", "ipsec", "wireguard", "quic", "mqtt", "ldap"].contains(&p)
 }
 
 pub const SYN: u8 = 2;
@@ -571,6 +579,69 @@ impl Lab {
                     }
                 }
                 self.piece(c, true, ACK, "tcp", "", vec![])
+            }
+            "quic" => {
+                self.phase(a, "Agreeing on a secret and asking in the same breath (QUIC)");
+                let mut c = conn(a, b, src, dst, 50443, 443);
+                let (me, you) = (noise(101, 8), noise(102, 8));
+                // kind: 0 Initial, 2 Handshake; the rest is encrypted.
+                let long = |kind: u8, to: &[u8], from: &[u8], n: u32, size: usize| {
+                    let body = noise(103 + n, size);
+                    [&[0xc0 | kind << 4 | 1, 0, 0, 0, 1, 8][..], to, &[8], from, if kind == 0 { &[0][..] } else { &[] }, &(0x4000 | (size as u16 + 2)).to_be_bytes(), &(n as u16).to_be_bytes(), &body].concat()
+                };
+                let short = |to: &[u8], n: u32, size: usize| [&[0x41][..], to, &(n as u16).to_be_bytes(), &noise(120 + n, size)].concat();
+                if !(self.message(&mut c, true, "quic", "Initial: ciphers, key and the name of the site".into(), long(0, &you, &me, 0, 1170), None)
+                    && self.message(&mut c, false, "quic", "Initial: agreed".into(), long(0, &me, &you, 1, 1170), None)
+                    && self.message(&mut c, false, "quic", "Handshake: certificate (encrypted)".into(), long(2, &me, &you, 2, 900), None)
+                    && self.message(&mut c, true, "quic", "Handshake: finished (encrypted)".into(), long(2, &you, &me, 3, 60), None))
+                {
+                    return false;
+                }
+                self.phase(a, "From here on everything travels encrypted");
+                self.message(&mut c, true, "quic", "GET / (encrypted)".into(), short(&you, 4, 90), None) && self.message(&mut c, false, "quic", "200 OK and the page (encrypted)".into(), short(&me, 5, 300), None) && self.message(&mut c, true, "quic", "received (encrypted)".into(), short(&you, 6, 24), None)
+            }
+            "mqtt" => {
+                let mut c = conn(a, b, src, dst, 49883, 1883);
+                let c = &mut c;
+                let msg = |kind: u8, b: &[u8]| [&[kind, b.len() as u8][..], b].concat();
+                let (topic, who) = (sized(b"home/temperature"), sized(b"netzy"));
+                if !self.open(c) {
+                    return false;
+                }
+                self.phase(a, "Saying hello to the broker and what is of interest");
+                if !(self.piece(c, true, PSH, "mqtt", "CONNECT as netzy", msg(0x10, &[&[0, 4][..], b"MQTT", &[4, 2, 0, 60], &who].concat()))
+                    && self.piece(c, false, PSH, "mqtt", "CONNACK: welcome", msg(0x20, &[0, 0]))
+                    && self.piece(c, true, PSH, "mqtt", "SUBSCRIBE home/temperature", msg(0x82, &[&[0, 1][..], &topic, &[0]].concat()))
+                    && self.piece(c, false, PSH, "mqtt", "SUBACK: noted", msg(0x90, &[0, 1, 0])))
+                {
+                    return false;
+                }
+                self.phase(a, "The broker tells everybody who asked for it");
+                for t in ["21.5", "21.7"] {
+                    if !self.piece(c, false, PSH, "mqtt", &format!("PUBLISH home/temperature: {t}"), msg(0x30, &[&topic[..], t.as_bytes()].concat())) {
+                        return false;
+                    }
+                }
+                self.piece(c, true, PSH, "mqtt", "DISCONNECT", vec![0xe0, 0]) && self.close(c)
+            }
+            "ldap" => {
+                let mut c = conn(a, b, src, dst, 49389, 389);
+                let c = &mut c;
+                let wrap = |id: u8, op: Vec<u8>| ber(0x30, &[ber(2, &[id]), op].concat());
+                let text = |s: &str| ber(4, s.as_bytes());
+                let (base, name) = ("ou=people,dc=netzy,dc=test", "uid=ada,ou=people,dc=netzy,dc=test");
+                let done = |tag: u8| ber(tag, &[ber(10, &[0]), text(""), text("")].concat());
+                if !self.open(c) {
+                    return false;
+                }
+                self.phase(a, "Signing in to the directory");
+                if !(self.piece(c, true, PSH, "ldap", "bindRequest cn=reader", wrap(1, ber(0x60, &[ber(2, &[3]), text("cn=reader,dc=netzy,dc=test"), ber(0x80, b"secret")].concat()))) && self.piece(c, false, PSH, "ldap", "bindResponse: success", wrap(1, done(0x61)))) {
+                    return false;
+                }
+                self.phase(a, "Looking somebody up");
+                let ask = ber(0x63, &[text(base), ber(10, &[2]), ber(10, &[0]), ber(2, &[0]), ber(2, &[0]), ber(1, &[0]), ber(0xa3, &[text("uid"), text("ada")].concat()), ber(0x30, &[])].concat());
+                let found = ber(0x64, &[text(name), ber(0x30, &ber(0x30, &[text("cn"), ber(0x31, &text("Ada Lovelace"))].concat()))].concat());
+                self.piece(c, true, PSH, "ldap", "searchRequest (uid=ada)", wrap(2, ask)) && self.piece(c, false, PSH, "ldap", "searchResEntry: Ada Lovelace", wrap(2, found)) && self.piece(c, false, PSH, "ldap", "searchResDone: success", wrap(2, done(0x65))) && self.piece(c, true, PSH, "ldap", "unbindRequest", wrap(3, vec![0x42, 0])) && self.close(c)
             }
             "radius" => {
                 self.phase(a, "Asking whether this person may come in");

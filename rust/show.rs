@@ -205,6 +205,16 @@ fn mask_name(v: u16) -> String {
 }
 
 impl Lab {
+    /// A message of the device, with the time it has.
+    pub(crate) fn note_down(&mut self, d: usize, t: String) {
+        let at = format!("*{}.{:03}: {t}", span(self.now), self.now / 1000 % 1000);
+        let j = &mut self.devices[d].journal;
+        j.push(at);
+        if j.len() > 200 {
+            j.remove(0);
+        }
+    }
+
     /// "up", "down" or "administratively down".
     pub fn status(&self, d: usize, i: usize) -> &'static str {
         if self.devices[d].ifaces[i].shutdown {
@@ -251,6 +261,10 @@ impl Lab {
                 t.push(format!("Base ethernet MAC address: {}", dev.base_mac()));
             }
             "sh-clock" => t.push(format!("*{}.{:03} UTC, simulated time since the lab started", span(self.now), self.now / 1000 % 1000)),
+            "sh-log" => {
+                t.push(format!("Syslog logging: enabled (0 messages dropped, 0 flushes, 0 overruns)\n    Buffer logging: level debugging, {} messages logged\n\nLog Buffer (8192 bytes):", dev.journal.len()));
+                t.extend(dev.journal.iter().cloned());
+            }
             "sh-arp" => {
                 t.push("Protocol  Address          Age (min)  Hardware Addr   Type   Interface".into());
                 let mut rows = vec![];
@@ -589,6 +603,8 @@ static HELP: &[(&str, &str)] = &[
     ("vrrp", "Several routers share one gateway address"), ("standby", "Several routers share one gateway address (HSRP)"), ("<0-255>", "A number"), ("vrrp <1-255> priority", "The highest priority becomes the gateway"), ("priority-level", "The highest priority becomes the gateway"),
     ("standby priority", "The highest priority becomes the gateway"), ("preempt", "Take the place back after a failure"), ("vrrp <1-255> ip", "The address the computers know"), ("standby ip", "The address the computers know"), ("ipv4", "The address the computers know"), ("standby version", "Version of the messages"), ("<1-2>", "1 or 2"), ("<1-254>", "The highest wins"),
     ("rip", "RIP: routers tell their neighbours how many hops away a network is"), ("eigrp", "EIGRP: Cisco's protocol, it looks at the slowest line and all delays"), ("isis", "IS-IS: every router knows the whole map, like OSPF"), ("bandwidth", "Speed that EIGRP and OSPF count with, in kilobits a second"), ("delay", "Delay that EIGRP counts with, in tens of microseconds"), ("<1-10000000>", "Kilobits a second"), ("<1-16777215>", "A number"), ("<1-16777214>", "Cost"), ("<0-16777214>", "Metric the others get"), ("<1-63>", "Process number"), ("all-ip", "All addresses of this interface"), ("send", "What goes out here"), ("clns", "Neighbours in IS-IS"), ("topology", "All ways that EIGRP knows"), ("variance", "How much worse a way may be and still carry packets"), ("is-type", "On which levels this router works"), ("level-1", "Inside its own area"), ("level-2", "Between the areas"), ("level-2-only", "Between the areas"), ("level-1-2", "Both"), ("metric-style", "How large a metric may be"), ("wide", "Large metrics"), ("narrow", "Metrics up to 63"), ("net", "Address of this router: area, system ID and 00, like 49.0001.0000.0000.0001.00"), ("isis interface", "Interfaces that take part"), ("isis database", "The descriptions of all routers"), ("rip database", "All networks RIP knows"), ("iso", "Speak the language IS-IS uses"), ("level", "Level 1 inside an area, level 2 between areas"), ("level-capability", "On which levels this router works"), ("adjacency", "Neighbours"), ("wide-metrics-only", "Large metrics"), ("isis metric", "What the way through this interface costs"),
+    ("show logging", "Messages of the device"), ("logging", "Messages of the device"), ("buffered", "Keep messages in the memory"), ("<4096-2147483647>", "How many bytes are kept"),
+    ("maximum-paths", "Use several equally good ways at once"), ("maximum-paths ebgp", "To other networks"), ("maximum-paths ibgp", "Inside the own network"), ("<1-64>", "How many at most"),
     ("spanning-tree", "Spanning tree: no loops between switches"), ("mode pvst", "One tree per VLAN"), ("rapid-pvst", "One tree per VLAN, faster"),
     ("mst", "Several VLANs share a tree"), ("spanning-tree mode", "Which spanning tree protocol"), ("extend", "The VLAN number is part of the bridge ID"),
     ("system-id", "The VLAN number is part of the bridge ID"), ("spanning-tree vlan", "The tree of a VLAN"), ("priority", "The lowest priority wins"),
@@ -756,6 +772,11 @@ static HELP: &[(&str, &str)] = &[
     ("run", "A command of operational mode"),
     ("load", "Read a configuration"),
     ("rename", "Give something another name"),
+    ("copy", "The same once more, under another name"),
+    ("insert", "Another place among its brothers"),
+    ("replace", "One text in place of another"),
+    ("pattern", "The text to look for"),
+    ("activate", "Switch on again what was switched off"),
     ("deactivate", "Keep it, but switch it off"),
     ("annotate", "A note in the configuration"),
     ("enter", "Change the mode"),

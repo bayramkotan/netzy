@@ -2,6 +2,7 @@
 use crate::ios::{At, Reply, Session};
 use crate::model::*;
 use crate::net::*;
+use crate::proto::OspfState;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -250,6 +251,13 @@ fn line(s: (u32, u32)) -> (u32, u32) {
 /// A route from another protocol: network and its metric, if one was said.
 type Told = Vec<(Net, Option<(u32, u32)>, Src)>;
 
+impl State {
+    /// The routes, short, to see whether something has changed.
+    fn print(&self) -> Vec<((P, usize), Net, u32, Option<Ip>, &'static str)> {
+        self.routes.iter().flat_map(|(k, l)| l.iter().map(|r| (*k, r.net, r.metric, r.via, r.sub))).collect()
+    }
+}
+
 impl Lab {
     pub fn igp(&self) -> Arc<State> {
         if !self.devices.iter().any(|d| !d.igp.is_empty()) {
@@ -259,19 +267,18 @@ impl Lab {
             return s.clone();
         }
         let s = Arc::new(self.at_rest(|l| {
-            let mut s = State::default();
-            for p in P::ALL {
-                l.meet_igp(p, &mut s);
+            let both = l.devices.iter().any(|d| d.ospf.as_ref().is_some_and(|o| !o.share.is_empty()));
+            if !both {
+                return l.igp_with(&l.ospf());
             }
-            // First everybody for himself, then with what the others have to tell.
-            for round in 0..2 {
-                let before = std::mem::take(&mut s.routes);
-                for p in P::ALL {
-                    let told: BTreeMap<usize, Told> = l.runs(p).into_iter().map(|d| (d, l.igp_told(d, p, (round > 0).then_some(&before)))).collect();
-                    match p {
-                        P::Isis => l.isis_ways(&told, &mut s),
-                        _ => l.vector_ways(p, &told, &mut s),
-                    }
+            // OSPF may carry what these know, and hand it on to them elsewhere: in turns, until nobody hears anything new.
+            let mut s = l.igp_with(&l.converge(None));
+            for _ in 0..6 {
+                let next = l.igp_with(&l.converge(Some(&s)));
+                let same = next.print() == s.print();
+                s = next;
+                if same {
+                    break;
                 }
             }
             s
@@ -279,6 +286,29 @@ impl Lab {
         let mut m = self.memo.lock().unwrap();
         if m.keep > 0 {
             m.igp = Some(s.clone());
+        }
+        s
+    }
+
+    fn igp_with(&self, ospf: &OspfState) -> State {
+        let mut s = State::default();
+        for p in P::ALL {
+            self.meet_igp(p, &mut s);
+        }
+        // First everybody for himself, then with what the others have to tell, as far as it goes.
+        for round in 0..self.devices.len().min(16) + 2 {
+            let was = s.print();
+            let before = std::mem::take(&mut s.routes);
+            for p in P::ALL {
+                let told: BTreeMap<usize, Told> = self.runs(p).into_iter().map(|d| (d, self.igp_told(d, p, (round > 0).then_some(&before), ospf))).collect();
+                match p {
+                    P::Isis => self.isis_ways(&told, &mut s),
+                    _ => self.vector_ways(p, &told, &mut s),
+                }
+            }
+            if round > 0 && s.print() == was {
+                break;
+            }
         }
         s
     }
@@ -291,14 +321,13 @@ impl Lab {
     }
 
     /// Networks a source knows here, for somebody else to tell.
-    pub(crate) fn known_to(&self, d: usize, src: Src, routes: Option<&BTreeMap<(P, usize), Vec<Route>>>) -> Vec<Net> {
+    pub(crate) fn known_to(&self, d: usize, src: Src, routes: Option<&BTreeMap<(P, usize), Vec<Route>>>, o: &OspfState) -> Vec<Net> {
         let dev = &self.devices[d];
         let own = |l: Vec<usize>| -> Vec<Net> { l.into_iter().flat_map(|i| dev.ifaces[i].ips.iter().map(|n| Net::new(n.network(), n.len)).collect::<Vec<_>>()).collect() };
         let mut l = match src {
             Src::Connected => own((0..dev.ifaces.len()).filter(|&i| self.up(d, i)).collect()),
             Src::Static => dev.routes.iter().filter(|r| r.distance < 255 && r.net.len > 0 && self.static_works(d, r)).map(|r| r.net).collect(),
             Src::Ospf if dev.ospf.is_some() => {
-                let o = self.ospf_alone();
                 let mut l = own(o.active.keys().filter(|k| k.0 == d).map(|k| k.1).collect());
                 l.extend(o.routes.get(&d).into_iter().flatten().map(|r| r.net));
                 l
@@ -315,6 +344,17 @@ impl Lab {
             }
         };
         l.retain(|n| n.len > 0);
+        if !matches!(src, Src::Connected | Src::Static) {
+            // Only what stands in the table is told on, not what another protocol knows better.
+            let mine = |n: &Net| dev.vendor.distance_of(src.protocol().unwrap_or(P::Rip), if src == Src::Eigrp && routes.and_then(|r| r.get(&(P::Eigrp, d))).into_iter().flatten().any(|r| r.net == *n && r.sub == "EX") { "EX" } else { "" });
+            let ours = |n: &Net| if src == Src::Ospf { o.routes.get(&d).into_iter().flatten().find(|r| r.net == *n).map(|r| r.distance).unwrap_or(0) } else { mine(n) };
+            l.retain(|n| {
+                let here = dev.ifaces.iter().enumerate().any(|(i, f)| self.up(d, i) && f.ips.iter().any(|x| (x.network(), x.len) == (n.ip, n.len)));
+                let better = |r: &Route| r.net == *n && r.distance < ours(n);
+                let other = routes.into_iter().flatten().filter(|x| x.0 .1 == d && Some(x.0 .0) != src.protocol()).flat_map(|x| x.1).any(better) || src != Src::Ospf && dev.ospf.is_some() && o.routes.get(&d).into_iter().flatten().any(better);
+                here || !other
+            });
+        }
         l.sort();
         l.dedup();
         l
@@ -335,7 +375,7 @@ impl Lab {
         }
     }
 
-    fn igp_told(&self, d: usize, p: P, routes: Option<&BTreeMap<(P, usize), Vec<Route>>>) -> Told {
+    pub(crate) fn igp_told(&self, d: usize, p: P, routes: Option<&BTreeMap<(P, usize), Vec<Route>>>, ospf: &OspfState) -> Told {
         let dev = &self.devices[d];
         let o = &dev.igp[&p];
         let mut t: Told = vec![];
@@ -345,7 +385,7 @@ impl Lab {
             if needs && seed.is_none() || *src == p.src() {
                 continue;
             }
-            t.extend(self.known_to(d, *src, routes).into_iter().map(|n| (n, *seed, *src)));
+            t.extend(self.known_to(d, *src, routes, ospf).into_iter().map(|n| (n, *seed, *src)));
         }
         t
     }
@@ -660,7 +700,12 @@ impl Lab {
             if self.devices[d].igp.remove(&p).is_none() {
                 return no(format!("{} does not run here", p.plain()));
             }
-            self.devices[d].ifaces.iter_mut().for_each(|f| drop(f.igp.remove(&p)));
+            let dev = &mut self.devices[d];
+            dev.ifaces.iter_mut().for_each(|f| drop(f.igp.remove(&p)));
+            // Nobody can tell on what is not there any more.
+            dev.igp.values_mut().for_each(|o| { o.share.remove(&p.src()); });
+            dev.ospf.iter_mut().for_each(|o| { o.share.remove(&p.src()); });
+            dev.bgp.iter_mut().for_each(|b| { b.share.remove(&p.src()); });
             s.at = At::Config;
             return ok;
         }
@@ -1411,6 +1456,17 @@ fn ios_words(v: Vendor) -> Vec<crate::grammar::Cmd> {
         w.see("UP", "show ip eigrp topology", "gs-topo-eigrp");
         w.see("UP", "show ip eigrp interfaces", "gs-if-eigrp");
     }
+    // How many equally good ways BGP uses at once.
+    let words: &[(&str, &str)] = match v {
+        Vendor::Cisco | Vendor::Zte => &[("maximum-paths", "multi"), ("maximum-paths ibgp", "multi-i")],
+        Vendor::Arista | Vendor::Aruba => &[("maximum-paths", "multi-all")],
+        _ => &[("maximum-paths ebgp", "multi-e"), ("maximum-paths ibgp", "multi-i")],
+    };
+    for (x, id) in words {
+        w.see("B", &format!("{x} <1-64>"), &format!("bg-{id}"));
+        w.see("B", &format!("no {x}"), &format!("bg-no-{id}"));
+        w.see("B", &format!("no {x} <1-64>"), &format!("bg-no-{id}"));
+    }
     w.0
 }
 
@@ -1464,6 +1520,11 @@ fn vrp_words(v: Vendor) -> Vec<crate::grammar::Cmd> {
     w.one("8", "default-route-advertise always", "def");
     w.one("8", "default-route-advertise", "def");
     w.one("8", "undo default-route-advertise", "no-def");
+    let x = if hp { "balance" } else { "maximum load-balancing" };
+    for (k, id) in [("", "multi-all"), (" ebgp", "multi-e"), (" ibgp", "multi-i")] {
+        w.see("B", &format!("{x}{k} <1-64>"), &format!("bg-{id}"));
+        w.see("B", &format!("undo {x}{k}"), &format!("bg-no-{id}"));
+    }
     if hp {
         w.one("8", "address-family ipv4", "af");
         w.one("8", "address-family ipv4 unicast", "af");
@@ -1726,6 +1787,20 @@ fn taken(rows: &[Row], name: &str, bad: &mut Vec<(usize, String)>, line: usize) 
         }
     }
     (from, default, own)
+}
+
+/// How many ways BGP uses at once, from the text of Junos or SR Linux.
+pub(crate) fn settle_multi(n: &mut Device, rows: &[Row]) {
+    if let Some(b) = &mut n.bgp {
+        for (_, id, a) in rows.iter().filter(|r| r.1.starts_with("bgm-")) {
+            match *id {
+                "bgm-group" if rows.iter().any(|r| r.1 == "bg-inner" && r.2[0] == a[0]) => b.multi.1 = 16,
+                "bgm-group" => b.multi.0 = 16,
+                "bgm-e" => b.multi.0 = a[1].parse().unwrap_or(1),
+                _ => b.multi.1 = a[1].parse().unwrap_or(1),
+            }
+        }
+    }
 }
 
 /// The device from the text of Junos or SR Linux.

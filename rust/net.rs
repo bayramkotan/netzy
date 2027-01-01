@@ -204,8 +204,10 @@ impl Frame {
             Payload::Arp(_) => 28,
             Payload::Ip(p) => p.size as u64,
             Payload::Say(s) => s.body.len() as u64 + match s.proto {
-                "ospf" | "vrrp" => 20,
-                "stp" => 3,
+                "ospf" | "vrrp" | "eigrp" => 20,
+                "rip" => 28,
+                "stp" | "isis" => 3,
+                "cdp" => 8,
                 _ => 0,
             },
         };

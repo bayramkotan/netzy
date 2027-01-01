@@ -1190,17 +1190,19 @@ impl App<'_> {
                         "vrrp" => "No two routers have an address in the same network here; nz new two-gateways has.",
                         "lacp" => "No two switches have a cable between them here; nz new bundle has.",
                         "wifi" => "Nobody uses the Wi-Fi of an access point here; nz new company has one.",
+                        "rip" | "eigrp" | "isis" => "No two routers are neighbours in this protocol here; nz new three-languages has all three.",
+                        "lldp" | "cdp" => "No two devices tell each other who they are here.",
                         "ipv6" => "No computer has a gateway here.",
                         "dhcp" => "No computer asks for its address here (ip dhcp).",
                         _ => "Nothing was sent.",
                     });
                     return Ok(1);
                 } else {
-                    self.events(&result, a.all || matches!(*p, "stp" | "lacp" | "wifi"));
+                    self.events(&result, a.all || matches!(*p, "stp" | "lacp" | "wifi" | "lldp" | "cdp"));
                 }
             }
             ("capture", [file, what @ ..]) if (1..=3).contains(&what.len()) => {
-                let talks = ["ospf", "stp", "dhcp", "ipv6", "vrrp", "lacp", "wifi"].contains(&what[0]) || crate::apps::is_app(what[0]);
+                let talks = ["ospf", "stp", "dhcp", "ipv6", "vrrp", "lacp", "wifi", "rip", "eigrp", "isis", "lldp", "cdp"].contains(&what[0]) || crate::apps::is_app(what[0]);
                 let r = if talks { self.call(json!({"op": "talk", "protocol": what[0], "device": what.get(1), "to": what.get(2)}))? } else {
                     let [x, y] = what else { return Err("say from where to where: nz capture ping.pcap PC1 PC2".into()) };
                     self.call(json!({"op": "ping", "from": x, "to": y, "count": a.count.unwrap_or(5), "trace": true}))?
@@ -1969,6 +1971,11 @@ fn why(p: &str) -> &'static str {
         "vrrp" => "VRRP: two routers share one address. If one fails, the other is the gateway a few seconds later.",
         "lacp" => "LACP: several cables between two switches become one, faster and with a spare.",
         "wifi" => "WPA2: phone and access point prove to each other that they know the password.",
+        "rip" => "RIP: every 30 seconds routers tell their neighbours what they reach and how many routers lie on the way.",
+        "eigrp" => "EIGRP: routers tell only what has changed, and every message is confirmed.",
+        "isis" => "IS-IS: every router describes itself, all pass it on, and each works out its own map.",
+        "lldp" => "LLDP: a device tells the other end of the cable its name and its port.",
+        "cdp" => "CDP: the same as LLDP, invented by Cisco.",
         "tcp" => "TCP: a connection that numbers every byte and sends again what got lost.",
         "dns" => "DNS: finds the address that belongs to a name.",
         "udp" => "UDP: a small packet that finds out which routers are on the way.",
