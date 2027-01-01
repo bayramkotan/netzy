@@ -21,7 +21,7 @@ Prefer to see it? Netzy Lab is the graphical program around this engine: a bench
 
 **[Everything it can do, with pictures](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md)** · **[Download for Windows, macOS and Linux](https://github.com/bayramkotan/netzy/releases?q=lab-v&expanded=true)** · or `nz gui`
 
-It is closed source and free of charge on computers; this engine stays open source.
+The apps for Android and iOS will be offered on [kotan.tech](https://kotan.tech). It is closed source and free of charge on computers; this engine stays open source.
 
 ## What it is good for
 

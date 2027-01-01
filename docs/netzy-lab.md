@@ -78,6 +78,14 @@ Load a configuration over the console cable or SSH. A backup is taken first, the
 
 ![The same ring of eight vendors, in dark violet](images/lab/dark.png)
 
+## On the phone and the tablet
+
+The same program and the same engine, laid out for a finger: networks, simulation, labs for exams, examples, terminals, and real devices over SSH.
+
+![Netzy Lab on a phone: the first screen, a running simulation with one line below it, the exams, and the calculator](images/lab/phone.png)
+
+The apps for Android and iOS are not among the packages here. They will be offered on [kotan.tech](https://kotan.tech).
+
 ## Get it
 
 | System | Package |
