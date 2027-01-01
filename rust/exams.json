@@ -2926,5 +2926,4057 @@
     }
    }
   ]
+ },
+ {
+  "id": "subnets",
+  "level": 1,
+  "topics": [
+   "ip"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 0,
+    "config": [
+     "ip 192.168.1.10/26 192.168.1.1"
+    ]
+   },
+   {
+    "name": "PC2",
+    "kind": "host",
+    "x": 0,
+    "y": 300,
+    "config": [
+     "ip 192.168.1.70/26 192.168.1.65"
+    ]
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 300,
+    "y": 150,
+    "config": [],
+    "ports": 4
+   },
+   {
+    "name": "PC3",
+    "kind": "host",
+    "x": 640,
+    "y": 0,
+    "config": [
+     "ip 192.168.1.130/27 192.168.1.129"
+    ]
+   },
+   {
+    "name": "PC4",
+    "kind": "host",
+    "x": 640,
+    "y": 300,
+    "config": [
+     "ip 192.168.1.170/28 192.168.1.161"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "R1:1"
+   },
+   {
+    "a": "PC2:1",
+    "b": "R1:2"
+   },
+   {
+    "a": "PC3:1",
+    "b": "R1:3"
+   },
+   {
+    "a": "PC4:1",
+    "b": "R1:4"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "address",
+    "args": {
+     "a": "R1",
+     "port": 1,
+     "ip": "192.168.1.1/26"
+    },
+    "solve": {
+     "R1": [
+      "interface %1",
+      "ip address 192.168.1.1 255.255.255.192",
+      "no shutdown"
+     ]
+    }
+   },
+   {
+    "key": "address",
+    "args": {
+     "a": "R1",
+     "port": 2,
+     "ip": "192.168.1.65/26"
+    },
+    "solve": {
+     "R1": [
+      "interface %2",
+      "ip address 192.168.1.65 255.255.255.192",
+      "no shutdown"
+     ]
+    }
+   },
+   {
+    "key": "address",
+    "args": {
+     "a": "R1",
+     "port": 3,
+     "ip": "192.168.1.129/27"
+    },
+    "solve": {
+     "R1": [
+      "interface %3",
+      "ip address 192.168.1.129 255.255.255.224",
+      "no shutdown"
+     ]
+    }
+   },
+   {
+    "key": "address",
+    "args": {
+     "a": "R1",
+     "port": 4,
+     "ip": "192.168.1.161/28"
+    },
+    "solve": {
+     "R1": [
+      "interface %4",
+      "ip address 192.168.1.161 255.255.255.240",
+      "no shutdown"
+     ]
+    }
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC1",
+     "b": "PC4"
+    },
+    "solve": {}
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC2",
+     "b": "PC3"
+    },
+    "solve": {}
+   }
+  ]
+ },
+ {
+  "id": "one-port-router",
+  "level": 1,
+  "topics": [
+   "vlan",
+   "trunk",
+   "routing"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 0,
+    "config": [
+     "ip 192.168.10.11/24 192.168.10.1"
+    ]
+   },
+   {
+    "name": "PC2",
+    "kind": "host",
+    "x": 0,
+    "y": 300,
+    "config": [
+     "ip 192.168.20.12/24 192.168.20.1"
+    ]
+   },
+   {
+    "name": "SW1",
+    "kind": "switch",
+    "x": 260,
+    "y": 150,
+    "config": [
+     "vlan 10",
+     "vlan 20",
+     "interface %1",
+     " switchport mode access",
+     " switchport access vlan 10",
+     "interface %2",
+     " switchport mode access",
+     " switchport access vlan 20"
+    ],
+    "ports": 8
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 560,
+    "y": 150,
+    "config": [],
+    "ports": 4
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "SW1:1"
+   },
+   {
+    "a": "PC2:1",
+    "b": "SW1:2"
+   },
+   {
+    "a": "SW1:8",
+    "b": "R1:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "trunk",
+    "args": {
+     "a": "SW1",
+     "b": "R1"
+    },
+    "solve": {
+     "SW1": [
+      "interface %8",
+      "switchport mode trunk"
+     ],
+     "R1": [
+      "interface %1",
+      "no shutdown"
+     ]
+    }
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC1",
+     "b": "PC2"
+    },
+    "solve": {
+     "R1": [
+      "interface %1.10",
+      "encapsulation dot1Q 10",
+      "ip address 192.168.10.1 255.255.255.0",
+      "exit",
+      "interface %1.20",
+      "encapsulation dot1Q 20",
+      "ip address 192.168.20.1 255.255.255.0"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "spare-route",
+  "level": 1,
+  "topics": [
+   "routing"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 160,
+    "config": [
+     "ip 192.168.1.10/24 192.168.1.1"
+    ]
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 230,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 192.168.1.1 255.255.255.0",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.12.1 255.255.255.252",
+     " no shutdown",
+     "interface %3",
+     " ip address 10.0.13.1 255.255.255.252",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R2",
+    "kind": "router",
+    "x": 520,
+    "y": 0,
+    "config": [
+     "interface %1",
+     " ip address 10.0.12.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.24.1 255.255.255.252",
+     " no shutdown",
+     "ip route 192.168.1.0 255.255.255.0 10.0.12.1",
+     "ip route 192.168.4.0 255.255.255.0 10.0.24.2"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R3",
+    "kind": "router",
+    "x": 520,
+    "y": 320,
+    "config": [
+     "interface %1",
+     " ip address 10.0.13.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.34.1 255.255.255.252",
+     " no shutdown",
+     "ip route 192.168.1.0 255.255.255.0 10.0.13.1",
+     "ip route 192.168.4.0 255.255.255.0 10.0.34.2"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R4",
+    "kind": "router",
+    "x": 810,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.0.24.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.34.2 255.255.255.252",
+     " no shutdown",
+     "interface %3",
+     " ip address 192.168.4.1 255.255.255.0",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "PC2",
+    "kind": "host",
+    "x": 1040,
+    "y": 160,
+    "config": [
+     "ip 192.168.4.10/24 192.168.4.1"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "R1:1"
+   },
+   {
+    "a": "R1:2",
+    "b": "R2:1"
+   },
+   {
+    "a": "R1:3",
+    "b": "R3:1"
+   },
+   {
+    "a": "R2:2",
+    "b": "R4:1"
+   },
+   {
+    "a": "R3:2",
+    "b": "R4:2"
+   },
+   {
+    "a": "R4:3",
+    "b": "PC2:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC1",
+     "b": "PC2"
+    },
+    "solve": {
+     "R1": [
+      "ip route 192.168.4.0 255.255.255.0 10.0.12.2"
+     ],
+     "R4": [
+      "ip route 192.168.1.0 255.255.255.0 10.0.24.1"
+     ]
+    }
+   },
+   {
+    "key": "path",
+    "args": {
+     "a": "PC1",
+     "b": "PC2",
+     "c": "R2"
+    },
+    "solve": {}
+   },
+   {
+    "key": "still",
+    "args": {
+     "a": "PC1",
+     "b": "PC2",
+     "c": "R2"
+    },
+    "solve": {
+     "R1": [
+      "ip route 192.168.4.0 255.255.255.0 10.0.13.2 200"
+     ],
+     "R4": [
+      "ip route 192.168.1.0 255.255.255.0 10.0.34.1 200"
+     ]
+    }
+   }
+  ],
+  "never": [
+   "nokia"
+  ]
+ },
+ {
+  "id": "far-dhcp",
+  "level": 1,
+  "topics": [
+   "dhcp"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 0,
+    "config": [
+     "dhcp"
+    ]
+   },
+   {
+    "name": "PC2",
+    "kind": "host",
+    "x": 0,
+    "y": 300,
+    "config": [
+     "dhcp"
+    ]
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 300,
+    "y": 150,
+    "config": [
+     "interface %1",
+     " ip address 192.168.10.1 255.255.255.0",
+     " no shutdown",
+     "interface %2",
+     " ip address 192.168.20.1 255.255.255.0",
+     " no shutdown",
+     "interface %3",
+     " ip address 10.0.0.1 255.255.255.252",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "DHCP",
+    "kind": "router",
+    "x": 640,
+    "y": 150,
+    "config": [
+     "interface %1",
+     " ip address 10.0.0.2 255.255.255.252",
+     " no shutdown",
+     "ip route 192.168.0.0 255.255.0.0 10.0.0.1"
+    ],
+    "ports": 4
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "R1:1"
+   },
+   {
+    "a": "PC2:1",
+    "b": "R1:2"
+   },
+   {
+    "a": "R1:3",
+    "b": "DHCP:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "auto",
+    "args": {
+     "a": "PC1"
+    },
+    "solve": {
+     "DHCP": [
+      "ip dhcp excluded-address 192.168.10.1",
+      "ip dhcp pool SALES",
+      "network 192.168.10.0 255.255.255.0",
+      "default-router 192.168.10.1"
+     ],
+     "R1": [
+      "interface %1",
+      "ip helper-address 10.0.0.2"
+     ]
+    }
+   },
+   {
+    "key": "auto",
+    "args": {
+     "a": "PC2"
+    },
+    "solve": {
+     "DHCP": [
+      "ip dhcp excluded-address 192.168.20.1",
+      "ip dhcp pool OFFICE",
+      "network 192.168.20.0 255.255.255.0",
+      "default-router 192.168.20.1"
+     ],
+     "R1": [
+      "interface %2",
+      "ip helper-address 10.0.0.2"
+     ]
+    }
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC1",
+     "b": "PC2"
+    },
+    "solve": {}
+   }
+  ],
+  "never": [
+   "nokia"
+  ]
+ },
+ {
+  "id": "ipv6-first",
+  "level": 1,
+  "topics": [
+   "ipv6",
+   "routing"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 160,
+    "config": [
+     "ip 192.168.1.10/24 192.168.1.1",
+     "ipv6 2001:db8:1::10/64 2001:db8:1::1"
+    ]
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 250,
+    "y": 160,
+    "config": [],
+    "ports": 4
+   },
+   {
+    "name": "R2",
+    "kind": "router",
+    "x": 560,
+    "y": 160,
+    "config": [],
+    "ports": 4
+   },
+   {
+    "name": "PC2",
+    "kind": "host",
+    "x": 820,
+    "y": 160,
+    "config": [
+     "ip 192.168.2.10/24 192.168.2.1",
+     "ipv6 2001:db8:2::10/64 2001:db8:2::1"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "R1:1"
+   },
+   {
+    "a": "R1:2",
+    "b": "R2:1"
+   },
+   {
+    "a": "R2:2",
+    "b": "PC2:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "reach6",
+    "args": {
+     "a": "PC1",
+     "b": "R1"
+    },
+    "solve": {
+     "R1": [
+      "ipv6 unicast-routing",
+      "interface %1",
+      "no shutdown",
+      "ipv6 address 2001:db8:1::1/64"
+     ]
+    }
+   },
+   {
+    "key": "reach6",
+    "args": {
+     "a": "PC2",
+     "b": "R2"
+    },
+    "solve": {
+     "R2": [
+      "ipv6 unicast-routing",
+      "interface %2",
+      "no shutdown",
+      "ipv6 address 2001:db8:2::1/64"
+     ]
+    }
+   },
+   {
+    "key": "reach6",
+    "args": {
+     "a": "PC1",
+     "b": "PC2"
+    },
+    "solve": {
+     "R1": [
+      "interface %2",
+      "no shutdown",
+      "ipv6 address 2001:db8:12::1/64",
+      "exit",
+      "ipv6 route 2001:db8:2::/64 2001:db8:12::2"
+     ],
+     "R2": [
+      "interface %1",
+      "no shutdown",
+      "ipv6 address 2001:db8:12::2/64",
+      "exit",
+      "ipv6 route 2001:db8:1::/64 2001:db8:12::1"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "one-host",
+  "level": 1,
+  "topics": [
+   "acl"
+  ],
+  "devices": [
+   {
+    "name": "ADMIN",
+    "kind": "host",
+    "x": 0,
+    "y": 0,
+    "config": [
+     "ip 192.168.1.10/24 192.168.1.1"
+    ]
+   },
+   {
+    "name": "USER",
+    "kind": "host",
+    "x": 0,
+    "y": 300,
+    "config": [
+     "ip 192.168.1.20/24 192.168.1.1"
+    ]
+   },
+   {
+    "name": "SW1",
+    "kind": "switch",
+    "x": 230,
+    "y": 150,
+    "config": [],
+    "ports": 8
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 520,
+    "y": 150,
+    "config": [
+     "interface %1",
+     " ip address 192.168.1.1 255.255.255.0",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.0.1 255.255.255.0",
+     " no shutdown",
+     "interface %3",
+     " ip address 10.0.9.1 255.255.255.0",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "SRV1",
+    "kind": "host",
+    "x": 820,
+    "y": 0,
+    "config": [
+     "ip 10.0.0.10/24 10.0.0.1"
+    ]
+   },
+   {
+    "name": "WEB",
+    "kind": "host",
+    "x": 820,
+    "y": 300,
+    "config": [
+     "ip 10.0.9.10/24 10.0.9.1"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "ADMIN:1",
+    "b": "SW1:1"
+   },
+   {
+    "a": "USER:1",
+    "b": "SW1:2"
+   },
+   {
+    "a": "SW1:8",
+    "b": "R1:1"
+   },
+   {
+    "a": "R1:2",
+    "b": "SRV1:1"
+   },
+   {
+    "a": "R1:3",
+    "b": "WEB:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "apart",
+    "args": {
+     "a": "USER",
+     "b": "SRV1"
+    },
+    "solve": {
+     "R1": [
+      "ip access-list extended SERVER",
+      "permit ip host 192.168.1.10 any",
+      "deny ip any any",
+      "exit",
+      "interface %2",
+      "ip access-group SERVER out"
+     ]
+    }
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "ADMIN",
+     "b": "SRV1"
+    },
+    "solve": {}
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "USER",
+     "b": "WEB"
+    },
+    "solve": {}
+   }
+  ]
+ },
+ {
+  "id": "repair-home",
+  "level": 1,
+  "topics": [
+   "repair",
+   "routing",
+   "nat"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 160,
+    "config": [
+     "ip 192.168.10.30/24 192.168.10.254"
+    ]
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 300,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 192.168.10.1 255.255.255.0",
+     " no shutdown",
+     "interface %2",
+     " ip address 203.0.113.2 255.255.255.252",
+     " no shutdown",
+     "ip route 0.0.0.0 0.0.0.0 203.0.113.9",
+     "ip access-list standard INSIDE",
+     " permit 192.168.10.0 0.0.0.255",
+     "interface %1",
+     " ip nat inside",
+     "interface %2",
+     " ip nat outside",
+     "ip nat inside source list INSIDE interface %2 overload",
+     "interface %2",
+     " shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "ISP",
+    "kind": "router",
+    "x": 620,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 203.0.113.1 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 198.51.100.1 255.255.255.0",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "WEB",
+    "kind": "host",
+    "x": 880,
+    "y": 160,
+    "config": [
+     "ip 198.51.100.10/24 198.51.100.1"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "R1:1"
+   },
+   {
+    "a": "R1:2",
+    "b": "ISP:1"
+   },
+   {
+    "a": "ISP:2",
+    "b": "WEB:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "address",
+    "args": {
+     "a": "R1",
+     "port": 2,
+     "ip": "203.0.113.2/30"
+    },
+    "solve": {
+     "R1": [
+      "interface %2",
+      "no shutdown"
+     ]
+    }
+   },
+   {
+    "key": "default",
+    "args": {
+     "a": "R1"
+    },
+    "solve": {
+     "R1": [
+      "no ip route 0.0.0.0 0.0.0.0 203.0.113.9",
+      "ip route 0.0.0.0 0.0.0.0 203.0.113.1"
+     ]
+    }
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC1",
+     "b": "WEB"
+    },
+    "solve": {
+     "PC1": [
+      "ip 192.168.10.30/24 192.168.10.1"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "repair-switches",
+  "level": 1,
+  "topics": [
+   "repair",
+   "vlan",
+   "trunk"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 0,
+    "config": [
+     "ip 192.168.10.11/24"
+    ]
+   },
+   {
+    "name": "PC2",
+    "kind": "host",
+    "x": 0,
+    "y": 300,
+    "config": [
+     "ip 192.168.20.12/24"
+    ]
+   },
+   {
+    "name": "SW1",
+    "kind": "switch",
+    "x": 240,
+    "y": 150,
+    "config": [
+     "vlan 10",
+     "vlan 20",
+     "interface %1",
+     " switchport mode access",
+     " switchport access vlan 10",
+     "interface %2",
+     " switchport mode access",
+     " switchport access vlan 20",
+     "interface %8",
+     " switchport mode trunk",
+     " switchport trunk allowed vlan 1,20"
+    ],
+    "ports": 8
+   },
+   {
+    "name": "SW2",
+    "kind": "switch",
+    "x": 560,
+    "y": 150,
+    "config": [
+     "vlan 10",
+     "vlan 20",
+     "interface %1",
+     " switchport mode access",
+     " switchport access vlan 20",
+     "interface %2",
+     " switchport mode access",
+     " switchport access vlan 20",
+     " shutdown",
+     "interface %8",
+     " switchport mode trunk"
+    ],
+    "ports": 8
+   },
+   {
+    "name": "PC3",
+    "kind": "host",
+    "x": 840,
+    "y": 0,
+    "config": [
+     "ip 192.168.10.13/24"
+    ]
+   },
+   {
+    "name": "PC4",
+    "kind": "host",
+    "x": 840,
+    "y": 300,
+    "config": [
+     "ip 192.168.20.14/24"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "SW1:1"
+   },
+   {
+    "a": "PC2:1",
+    "b": "SW1:2"
+   },
+   {
+    "a": "SW1:8",
+    "b": "SW2:8"
+   },
+   {
+    "a": "PC3:1",
+    "b": "SW2:1"
+   },
+   {
+    "a": "PC4:1",
+    "b": "SW2:2"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "vlan",
+    "args": {
+     "a": "SW2",
+     "port": 1,
+     "n": 10
+    },
+    "solve": {
+     "SW2": [
+      "interface %1",
+      "switchport mode access",
+      "switchport access vlan 10"
+     ]
+    }
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC1",
+     "b": "PC3"
+    },
+    "solve": {
+     "SW1": [
+      "interface %8",
+      "switchport trunk allowed vlan 1,10,20"
+     ]
+    }
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC2",
+     "b": "PC4"
+    },
+    "solve": {
+     "SW2": [
+      "interface %2",
+      "no shutdown"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "ospf-cost",
+  "level": 2,
+  "topics": [
+   "ospf"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 160,
+    "config": [
+     "ip 192.168.1.10/24 192.168.1.1"
+    ]
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 230,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 192.168.1.1 255.255.255.0",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.12.1 255.255.255.252",
+     " no shutdown",
+     "interface %3",
+     " ip address 10.0.13.1 255.255.255.252",
+     " no shutdown",
+     "router ospf 1",
+     " network 0.0.0.0 255.255.255.255 area 0"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R2",
+    "kind": "router",
+    "x": 520,
+    "y": 0,
+    "config": [
+     "interface %1",
+     " ip address 10.0.12.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.24.1 255.255.255.252",
+     " no shutdown",
+     "router ospf 1",
+     " network 0.0.0.0 255.255.255.255 area 0"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R3",
+    "kind": "router",
+    "x": 520,
+    "y": 320,
+    "config": [
+     "interface %1",
+     " ip address 10.0.13.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.34.1 255.255.255.252",
+     " no shutdown",
+     "router ospf 1",
+     " network 0.0.0.0 255.255.255.255 area 0"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R4",
+    "kind": "router",
+    "x": 810,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.0.24.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.34.2 255.255.255.252",
+     " no shutdown",
+     "interface %3",
+     " ip address 192.168.4.1 255.255.255.0",
+     " no shutdown",
+     "router ospf 1",
+     " network 0.0.0.0 255.255.255.255 area 0"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "PC2",
+    "kind": "host",
+    "x": 1040,
+    "y": 160,
+    "config": [
+     "ip 192.168.4.10/24 192.168.4.1"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "R1:1"
+   },
+   {
+    "a": "R1:2",
+    "b": "R2:1"
+   },
+   {
+    "a": "R1:3",
+    "b": "R3:1"
+   },
+   {
+    "a": "R2:2",
+    "b": "R4:1"
+   },
+   {
+    "a": "R3:2",
+    "b": "R4:2"
+   },
+   {
+    "a": "R4:3",
+    "b": "PC2:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "path",
+    "args": {
+     "a": "PC1",
+     "b": "PC2",
+     "c": "R3"
+    },
+    "solve": {
+     "R1": [
+      "interface %2",
+      "ip ospf cost 500"
+     ],
+     "R4": [
+      "interface %1",
+      "ip ospf cost 500"
+     ]
+    }
+   },
+   {
+    "key": "still",
+    "args": {
+     "a": "PC1",
+     "b": "PC2",
+     "c": "R3"
+    },
+    "solve": {}
+   },
+   {
+    "key": "default",
+    "args": {
+     "a": "R1"
+    },
+    "solve": {
+     "R4": [
+      "ip route 0.0.0.0 0.0.0.0 Null0",
+      "router ospf 1",
+      "default-information originate"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "rip",
+  "level": 2,
+  "topics": [
+   "rip"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 160,
+    "config": [
+     "ip 192.168.1.10/24 192.168.1.1"
+    ]
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 200,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 192.168.1.1 255.255.255.0",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.12.1 255.255.255.252",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R2",
+    "kind": "router",
+    "x": 450,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.0.12.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.23.1 255.255.255.252",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R3",
+    "kind": "router",
+    "x": 700,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.0.23.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 192.168.3.1 255.255.255.0",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "PC2",
+    "kind": "host",
+    "x": 960,
+    "y": 160,
+    "config": [
+     "ip 192.168.3.10/24 192.168.3.1"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "R1:1"
+   },
+   {
+    "a": "R1:2",
+    "b": "R2:1"
+   },
+   {
+    "a": "R2:2",
+    "b": "R3:1"
+   },
+   {
+    "a": "R3:2",
+    "b": "PC2:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "near",
+    "args": {
+     "a": "R1",
+     "b": "R2",
+     "p": "RIP"
+    },
+    "solve": {
+     "R1": [
+      "router rip",
+      "version 2",
+      "no auto-summary",
+      "network 10.0.0.0"
+     ],
+     "R2": [
+      "router rip",
+      "version 2",
+      "no auto-summary",
+      "network 10.0.0.0"
+     ]
+    }
+   },
+   {
+    "key": "near",
+    "args": {
+     "a": "R2",
+     "b": "R3",
+     "p": "RIP"
+    },
+    "solve": {
+     "R3": [
+      "router rip",
+      "version 2",
+      "no auto-summary",
+      "network 10.0.0.0"
+     ]
+    }
+   },
+   {
+    "key": "knows",
+    "args": {
+     "a": "R3",
+     "net": "192.168.1.0/24"
+    },
+    "solve": {
+     "R1": [
+      "router rip",
+      "network 192.168.1.0"
+     ]
+    }
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC1",
+     "b": "PC2"
+    },
+    "solve": {
+     "R3": [
+      "router rip",
+      "network 192.168.3.0"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "eigrp",
+  "level": 2,
+  "topics": [
+   "eigrp"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 160,
+    "config": [
+     "ip 192.168.1.10/24 192.168.1.1"
+    ]
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 230,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 192.168.1.1 255.255.255.0",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.12.1 255.255.255.252",
+     " no shutdown",
+     "interface %3",
+     " ip address 10.0.13.1 255.255.255.252",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R2",
+    "kind": "router",
+    "x": 520,
+    "y": 0,
+    "config": [
+     "interface %1",
+     " ip address 10.0.12.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.24.1 255.255.255.252",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R3",
+    "kind": "router",
+    "x": 520,
+    "y": 320,
+    "config": [
+     "interface %1",
+     " ip address 10.0.13.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.34.1 255.255.255.252",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R4",
+    "kind": "router",
+    "x": 810,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.0.24.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.34.2 255.255.255.252",
+     " no shutdown",
+     "interface %3",
+     " ip address 192.168.4.1 255.255.255.0",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "PC2",
+    "kind": "host",
+    "x": 1040,
+    "y": 160,
+    "config": [
+     "ip 192.168.4.10/24 192.168.4.1"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "R1:1"
+   },
+   {
+    "a": "R1:2",
+    "b": "R2:1"
+   },
+   {
+    "a": "R1:3",
+    "b": "R3:1"
+   },
+   {
+    "a": "R2:2",
+    "b": "R4:1"
+   },
+   {
+    "a": "R3:2",
+    "b": "R4:2"
+   },
+   {
+    "a": "R4:3",
+    "b": "PC2:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "near",
+    "args": {
+     "a": "R1",
+     "b": "R2",
+     "p": "EIGRP"
+    },
+    "solve": {
+     "R1": [
+      "router eigrp 100",
+      "network 10.0.0.0",
+      "network 192.168.1.0",
+      "no auto-summary"
+     ],
+     "R2": [
+      "router eigrp 100",
+      "network 10.0.0.0",
+      "no auto-summary"
+     ]
+    }
+   },
+   {
+    "key": "near",
+    "args": {
+     "a": "R1",
+     "b": "R3",
+     "p": "EIGRP"
+    },
+    "solve": {
+     "R3": [
+      "router eigrp 100",
+      "network 10.0.0.0",
+      "no auto-summary"
+     ]
+    }
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC1",
+     "b": "PC2"
+    },
+    "solve": {
+     "R4": [
+      "router eigrp 100",
+      "network 10.0.0.0",
+      "network 192.168.4.0",
+      "no auto-summary"
+     ]
+    }
+   },
+   {
+    "key": "still",
+    "args": {
+     "a": "PC1",
+     "b": "PC2",
+     "c": "R2"
+    },
+    "solve": {}
+   },
+   {
+    "key": "still",
+    "args": {
+     "a": "PC1",
+     "b": "PC2",
+     "c": "R3"
+    },
+    "solve": {}
+   }
+  ]
+ },
+ {
+  "id": "ibgp",
+  "level": 2,
+  "topics": [
+   "bgp",
+   "ospf"
+  ],
+  "devices": [
+   {
+    "name": "ISP",
+    "kind": "router",
+    "x": 0,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.9.0.1 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 203.0.113.1 255.255.255.0",
+     " no shutdown",
+     "router bgp 65010",
+     " neighbor 10.9.0.2 remote-as 65001",
+     " network 203.0.113.0 mask 255.255.255.0"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "WEB",
+    "kind": "host",
+    "x": 0,
+    "y": 0,
+    "config": [
+     "ip 203.0.113.10/24 203.0.113.1"
+    ]
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 280,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.9.0.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.12.1 255.255.255.252",
+     " no shutdown",
+     "interface Loopback0",
+     " ip address 1.1.1.1 255.255.255.255",
+     "router ospf 1",
+     " network 10.0.0.0 0.0.255.255 area 0",
+     " network 1.1.1.1 0.0.0.0 area 0"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R2",
+    "kind": "router",
+    "x": 560,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.0.12.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 198.51.100.1 255.255.255.0",
+     " no shutdown",
+     "interface Loopback0",
+     " ip address 2.2.2.2 255.255.255.255",
+     "router ospf 1",
+     " network 10.0.0.0 0.0.255.255 area 0",
+     " network 2.2.2.2 0.0.0.0 area 0"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 820,
+    "y": 160,
+    "config": [
+     "ip 198.51.100.10/24 198.51.100.1"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "ISP:1",
+    "b": "R1:1"
+   },
+   {
+    "a": "WEB:1",
+    "b": "ISP:2"
+   },
+   {
+    "a": "R1:2",
+    "b": "R2:1"
+   },
+   {
+    "a": "R2:2",
+    "b": "PC1:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "near",
+    "args": {
+     "a": "ISP",
+     "b": "R1",
+     "p": "BGP"
+    },
+    "solve": {
+     "R1": [
+      "router bgp 65001",
+      "neighbor 10.9.0.1 remote-as 65010"
+     ]
+    }
+   },
+   {
+    "key": "near",
+    "args": {
+     "a": "R1",
+     "b": "R2",
+     "p": "BGP"
+    },
+    "solve": {
+     "R1": [
+      "router bgp 65001",
+      "neighbor 2.2.2.2 remote-as 65001",
+      "neighbor 2.2.2.2 update-source Loopback0"
+     ],
+     "R2": [
+      "router bgp 65001",
+      "neighbor 1.1.1.1 remote-as 65001",
+      "neighbor 1.1.1.1 update-source Loopback0"
+     ]
+    }
+   },
+   {
+    "key": "knows",
+    "args": {
+     "a": "R2",
+     "net": "203.0.113.0/24"
+    },
+    "solve": {
+     "R1": [
+      "router bgp 65001",
+      "neighbor 2.2.2.2 next-hop-self"
+     ]
+    }
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC1",
+     "b": "WEB"
+    },
+    "solve": {
+     "R2": [
+      "router bgp 65001",
+      "network 198.51.100.0 mask 255.255.255.0"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "gre",
+  "level": 2,
+  "topics": [
+   "vpn",
+   "ospf"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 160,
+    "config": [
+     "ip 192.168.1.10/24 192.168.1.1"
+    ]
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 230,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 192.168.1.1 255.255.255.0",
+     " no shutdown",
+     "interface %2",
+     " ip address 203.0.113.2 255.255.255.252",
+     " no shutdown",
+     "ip route 0.0.0.0 0.0.0.0 203.0.113.1"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "NET",
+    "kind": "router",
+    "x": 520,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 203.0.113.1 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 203.0.113.5 255.255.255.252",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R2",
+    "kind": "router",
+    "x": 810,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 203.0.113.6 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 192.168.2.1 255.255.255.0",
+     " no shutdown",
+     "ip route 0.0.0.0 0.0.0.0 203.0.113.5"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "PC2",
+    "kind": "host",
+    "x": 1040,
+    "y": 160,
+    "config": [
+     "ip 192.168.2.10/24 192.168.2.1"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "R1:1"
+   },
+   {
+    "a": "R1:2",
+    "b": "NET:1"
+   },
+   {
+    "a": "NET:2",
+    "b": "R2:1"
+   },
+   {
+    "a": "R2:2",
+    "b": "PC2:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "tunnel",
+    "args": {
+     "a": "R1",
+     "b": "R2"
+    },
+    "solve": {
+     "R1": [
+      "interface Tunnel1",
+      "ip address 10.255.0.1 255.255.255.252",
+      "tunnel source 203.0.113.2",
+      "tunnel destination 203.0.113.6"
+     ],
+     "R2": [
+      "interface Tunnel1",
+      "ip address 10.255.0.2 255.255.255.252",
+      "tunnel source 203.0.113.6",
+      "tunnel destination 203.0.113.2"
+     ]
+    }
+   },
+   {
+    "key": "near",
+    "args": {
+     "a": "R1",
+     "b": "R2",
+     "p": "OSPF"
+    },
+    "solve": {
+     "R1": [
+      "router ospf 1",
+      "network 10.255.0.0 0.0.0.3 area 0",
+      "network 192.168.1.0 0.0.0.255 area 0"
+     ],
+     "R2": [
+      "router ospf 1",
+      "network 10.255.0.0 0.0.0.3 area 0",
+      "network 192.168.2.0 0.0.0.255 area 0"
+     ]
+    }
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC1",
+     "b": "PC2"
+    },
+    "solve": {}
+   }
+  ],
+  "never": [
+   "nokia"
+  ]
+ },
+ {
+  "id": "safe-tunnel",
+  "level": 2,
+  "topics": [
+   "vpn",
+   "crypto"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 160,
+    "config": [
+     "ip 192.168.1.10/24 192.168.1.1"
+    ]
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 230,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 192.168.1.1 255.255.255.0",
+     " no shutdown",
+     "interface %2",
+     " ip address 203.0.113.2 255.255.255.252",
+     " no shutdown",
+     "ip route 0.0.0.0 0.0.0.0 203.0.113.1"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "NET",
+    "kind": "router",
+    "x": 520,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 203.0.113.1 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 203.0.113.5 255.255.255.252",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R2",
+    "kind": "router",
+    "x": 810,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 203.0.113.6 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 192.168.2.1 255.255.255.0",
+     " no shutdown",
+     "ip route 0.0.0.0 0.0.0.0 203.0.113.5"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "PC2",
+    "kind": "host",
+    "x": 1040,
+    "y": 160,
+    "config": [
+     "ip 192.168.2.10/24 192.168.2.1"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "R1:1"
+   },
+   {
+    "a": "R1:2",
+    "b": "NET:1"
+   },
+   {
+    "a": "NET:2",
+    "b": "R2:1"
+   },
+   {
+    "a": "R2:2",
+    "b": "PC2:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "safe",
+    "args": {
+     "a": "R1",
+     "b": "R2"
+    },
+    "solve": {
+     "R1": [
+      "crypto isakmp policy 10",
+      "encryption aes 256",
+      "hash sha256",
+      "authentication pre-share",
+      "group 14",
+      "exit",
+      "crypto isakmp key Str0ngKey2027 address 203.0.113.6",
+      "crypto ipsec transform-set VPN esp-aes 256 esp-sha256-hmac",
+      "mode transport",
+      "exit",
+      "crypto ipsec profile VPN",
+      "set transform-set VPN",
+      "exit",
+      "interface Tunnel1",
+      "ip address 10.255.0.1 255.255.255.252",
+      "tunnel source 203.0.113.2",
+      "tunnel destination 203.0.113.6",
+      "tunnel protection ipsec profile VPN"
+     ],
+     "R2": [
+      "crypto isakmp policy 10",
+      "encryption aes 256",
+      "hash sha256",
+      "authentication pre-share",
+      "group 14",
+      "exit",
+      "crypto isakmp key Str0ngKey2027 address 203.0.113.2",
+      "crypto ipsec transform-set VPN esp-aes 256 esp-sha256-hmac",
+      "mode transport",
+      "exit",
+      "crypto ipsec profile VPN",
+      "set transform-set VPN",
+      "exit",
+      "interface Tunnel1",
+      "ip address 10.255.0.2 255.255.255.252",
+      "tunnel source 203.0.113.6",
+      "tunnel destination 203.0.113.2",
+      "tunnel protection ipsec profile VPN"
+     ]
+    }
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC1",
+     "b": "PC2"
+    },
+    "solve": {
+     "R1": [
+      "ip route 192.168.2.0 255.255.255.0 10.255.0.2"
+     ],
+     "R2": [
+      "ip route 192.168.1.0 255.255.255.0 10.255.0.1"
+     ]
+    }
+   },
+   {
+    "key": "path",
+    "args": {
+     "a": "PC1",
+     "b": "PC2",
+     "c": "R2"
+    },
+    "solve": {}
+   }
+  ]
+ },
+ {
+  "id": "bgp-summary",
+  "level": 2,
+  "topics": [
+   "bgp"
+  ],
+  "devices": [
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 0,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.0.12.1 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 192.168.0.1 255.255.255.0",
+     " no shutdown",
+     "interface %3",
+     " ip address 192.168.1.1 255.255.255.0",
+     " no shutdown",
+     "interface %4",
+     " ip address 192.168.2.1 255.255.255.0",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R2",
+    "kind": "router",
+    "x": 330,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.0.12.2 255.255.255.252",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": -260,
+    "y": 0,
+    "config": [
+     "ip 192.168.0.10/24 192.168.0.1"
+    ]
+   },
+   {
+    "name": "PC2",
+    "kind": "host",
+    "x": -260,
+    "y": 160,
+    "config": [
+     "ip 192.168.1.10/24 192.168.1.1"
+    ]
+   },
+   {
+    "name": "PC3",
+    "kind": "host",
+    "x": -260,
+    "y": 320,
+    "config": [
+     "ip 192.168.2.10/24 192.168.2.1"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "R1:1",
+    "b": "R2:1"
+   },
+   {
+    "a": "PC1:1",
+    "b": "R1:2"
+   },
+   {
+    "a": "PC2:1",
+    "b": "R1:3"
+   },
+   {
+    "a": "PC3:1",
+    "b": "R1:4"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "near",
+    "args": {
+     "a": "R1",
+     "b": "R2",
+     "p": "BGP"
+    },
+    "solve": {
+     "R1": [
+      "router bgp 65001",
+      "neighbor 10.0.12.2 remote-as 65002",
+      "network 192.168.0.0 mask 255.255.255.0",
+      "network 192.168.1.0 mask 255.255.255.0",
+      "network 192.168.2.0 mask 255.255.255.0"
+     ],
+     "R2": [
+      "router bgp 65002",
+      "neighbor 10.0.12.1 remote-as 65001"
+     ]
+    }
+   },
+   {
+    "key": "knows",
+    "args": {
+     "a": "R2",
+     "net": "192.168.0.0/22"
+    },
+    "solve": {
+     "R1": [
+      "router bgp 65001",
+      "aggregate-address 192.168.0.0 255.255.252.0 summary-only"
+     ]
+    }
+   },
+   {
+    "key": "knowsnot",
+    "args": {
+     "a": "R2",
+     "net": "192.168.1.0/24"
+    },
+    "solve": {}
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "R2",
+     "b": "PC2"
+    },
+    "solve": {}
+   }
+  ],
+  "never": [
+   "mikrotik"
+  ]
+ },
+ {
+  "id": "repair-ospf",
+  "level": 2,
+  "topics": [
+   "repair",
+   "ospf"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 160,
+    "config": [
+     "ip 192.168.1.10/24 192.168.1.1"
+    ]
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 200,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 192.168.1.1 255.255.255.0",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.12.1 255.255.255.252",
+     " no shutdown",
+     "router ospf 1",
+     " router-id 1.1.1.1",
+     " network 192.168.1.0 0.0.0.255 area 0",
+     " network 10.0.12.0 0.0.0.3 area 0",
+     " passive-interface %2"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R2",
+    "kind": "router",
+    "x": 450,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.0.12.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.23.1 255.255.255.252",
+     " no shutdown",
+     "router ospf 1",
+     " router-id 3.3.3.3",
+     " network 10.0.12.0 0.0.0.3 area 0",
+     " network 10.0.23.0 0.0.0.3 area 0"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R3",
+    "kind": "router",
+    "x": 700,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.0.23.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 192.168.3.1 255.255.255.0",
+     " no shutdown",
+     "router ospf 1",
+     " router-id 3.3.3.3",
+     " network 10.0.23.0 0.0.0.3 area 0"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "PC2",
+    "kind": "host",
+    "x": 960,
+    "y": 160,
+    "config": [
+     "ip 192.168.3.10/24 192.168.3.1"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "R1:1"
+   },
+   {
+    "a": "R1:2",
+    "b": "R2:1"
+   },
+   {
+    "a": "R2:2",
+    "b": "R3:1"
+   },
+   {
+    "a": "R3:2",
+    "b": "PC2:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "near",
+    "args": {
+     "a": "R1",
+     "b": "R2",
+     "p": "OSPF"
+    },
+    "solve": {
+     "R1": [
+      "router ospf 1",
+      "no passive-interface %2"
+     ]
+    }
+   },
+   {
+    "key": "near",
+    "args": {
+     "a": "R2",
+     "b": "R3",
+     "p": "OSPF"
+    },
+    "solve": {
+     "R2": [
+      "router ospf 1",
+      "router-id 2.2.2.2"
+     ]
+    }
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC1",
+     "b": "PC2"
+    },
+    "solve": {
+     "R3": [
+      "router ospf 1",
+      "network 192.168.3.0 0.0.0.255 area 0"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "id": "repair-bgp",
+  "level": 2,
+  "topics": [
+   "repair",
+   "bgp"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 160,
+    "config": [
+     "ip 198.51.100.10/24 198.51.100.1"
+    ]
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 230,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 198.51.100.1 255.255.255.0",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.12.1 255.255.255.252",
+     " no shutdown",
+     "router bgp 65001",
+     " neighbor 10.0.12.2 remote-as 65020"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R2",
+    "kind": "router",
+    "x": 520,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.0.12.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.23.1 255.255.255.252",
+     " no shutdown",
+     "ip prefix-list NONE seq 5 deny 0.0.0.0/0 le 32",
+     "router bgp 65002",
+     " neighbor 10.0.12.1 remote-as 65001",
+     " neighbor 10.0.23.2 remote-as 65003",
+     " neighbor 10.0.23.2 prefix-list NONE out"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R3",
+    "kind": "router",
+    "x": 810,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.0.23.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 203.0.113.1 255.255.255.0",
+     " no shutdown",
+     "router bgp 65003",
+     " neighbor 10.0.23.1 remote-as 65002",
+     " network 203.0.113.0 mask 255.255.255.0"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "WEB",
+    "kind": "host",
+    "x": 1040,
+    "y": 160,
+    "config": [
+     "ip 203.0.113.10/24 203.0.113.1"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "R1:1"
+   },
+   {
+    "a": "R1:2",
+    "b": "R2:1"
+   },
+   {
+    "a": "R2:2",
+    "b": "R3:1"
+   },
+   {
+    "a": "R3:2",
+    "b": "WEB:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "near",
+    "args": {
+     "a": "R1",
+     "b": "R2",
+     "p": "BGP"
+    },
+    "solve": {
+     "R1": [
+      "router bgp 65001",
+      "no neighbor 10.0.12.2 remote-as 65020",
+      "neighbor 10.0.12.2 remote-as 65002"
+     ]
+    }
+   },
+   {
+    "key": "knows",
+    "args": {
+     "a": "R2",
+     "net": "198.51.100.0/24"
+    },
+    "solve": {
+     "R1": [
+      "router bgp 65001",
+      "network 198.51.100.0 mask 255.255.255.0"
+     ]
+    }
+   },
+   {
+    "key": "knows",
+    "args": {
+     "a": "R3",
+     "net": "198.51.100.0/24"
+    },
+    "solve": {
+     "R2": [
+      "router bgp 65002",
+      "no neighbor 10.0.23.2 prefix-list NONE out"
+     ]
+    }
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC1",
+     "b": "WEB"
+    },
+    "solve": {}
+   }
+  ],
+  "never": [
+   "nokia"
+  ]
+ },
+ {
+  "id": "reflector",
+  "level": 3,
+  "topics": [
+   "bgp",
+   "ospf"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 0,
+    "config": [
+     "ip 192.168.1.10/24 192.168.1.1"
+    ]
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 230,
+    "y": 0,
+    "config": [
+     "interface %1",
+     " ip address 10.0.13.1 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 192.168.1.1 255.255.255.0",
+     " no shutdown",
+     "interface Loopback0",
+     " ip address 1.1.1.1 255.255.255.255",
+     "router ospf 1",
+     " network 10.0.0.0 0.0.255.255 area 0",
+     " network 1.1.1.1 0.0.0.0 area 0"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "PC2",
+    "kind": "host",
+    "x": 0,
+    "y": 320,
+    "config": [
+     "ip 192.168.2.10/24 192.168.2.1"
+    ]
+   },
+   {
+    "name": "R2",
+    "kind": "router",
+    "x": 230,
+    "y": 320,
+    "config": [
+     "interface %1",
+     " ip address 10.0.23.1 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 192.168.2.1 255.255.255.0",
+     " no shutdown",
+     "interface Loopback0",
+     " ip address 2.2.2.2 255.255.255.255",
+     "router ospf 1",
+     " network 10.0.0.0 0.0.255.255 area 0",
+     " network 2.2.2.2 0.0.0.0 area 0"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "RR",
+    "kind": "router",
+    "x": 560,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.0.13.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.23.2 255.255.255.252",
+     " no shutdown",
+     "interface Loopback0",
+     " ip address 3.3.3.3 255.255.255.255",
+     "router ospf 1",
+     " network 10.0.0.0 0.0.255.255 area 0",
+     " network 3.3.3.3 0.0.0.0 area 0"
+    ],
+    "ports": 4
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "R1:2"
+   },
+   {
+    "a": "R1:1",
+    "b": "RR:1"
+   },
+   {
+    "a": "PC2:1",
+    "b": "R2:2"
+   },
+   {
+    "a": "R2:1",
+    "b": "RR:2"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "near",
+    "args": {
+     "a": "R1",
+     "b": "RR",
+     "p": "BGP"
+    },
+    "solve": {
+     "R1": [
+      "router bgp 65001",
+      "neighbor 3.3.3.3 remote-as 65001",
+      "neighbor 3.3.3.3 update-source Loopback0",
+      "network 192.168.1.0 mask 255.255.255.0"
+     ],
+     "RR": [
+      "router bgp 65001",
+      "neighbor 1.1.1.1 remote-as 65001",
+      "neighbor 1.1.1.1 update-source Loopback0"
+     ]
+    }
+   },
+   {
+    "key": "near",
+    "args": {
+     "a": "R2",
+     "b": "RR",
+     "p": "BGP"
+    },
+    "solve": {
+     "R2": [
+      "router bgp 65001",
+      "neighbor 3.3.3.3 remote-as 65001",
+      "neighbor 3.3.3.3 update-source Loopback0",
+      "network 192.168.2.0 mask 255.255.255.0"
+     ],
+     "RR": [
+      "router bgp 65001",
+      "neighbor 2.2.2.2 remote-as 65001",
+      "neighbor 2.2.2.2 update-source Loopback0"
+     ]
+    }
+   },
+   {
+    "key": "knows",
+    "args": {
+     "a": "R1",
+     "net": "192.168.2.0/24"
+    },
+    "solve": {
+     "RR": [
+      "router bgp 65001",
+      "neighbor 1.1.1.1 route-reflector-client",
+      "neighbor 2.2.2.2 route-reflector-client"
+     ]
+    }
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC1",
+     "b": "PC2"
+    },
+    "solve": {}
+   }
+  ]
+ },
+ {
+  "id": "no-transit",
+  "level": 3,
+  "topics": [
+   "bgp"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 160,
+    "config": [
+     "ip 198.51.100.10/24 198.51.100.1"
+    ]
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 240,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 198.51.100.1 255.255.255.0",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.1.2 255.255.255.252",
+     " no shutdown",
+     "interface %3",
+     " ip address 10.0.2.2 255.255.255.252",
+     " no shutdown",
+     "router bgp 65001",
+     " neighbor 10.0.1.1 remote-as 65010",
+     " neighbor 10.0.2.1 remote-as 65020",
+     " network 198.51.100.0 mask 255.255.255.0"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "ISP1",
+    "kind": "router",
+    "x": 540,
+    "y": 0,
+    "config": [
+     "interface %1",
+     " ip address 10.0.1.1 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 203.0.113.1 255.255.255.0",
+     " no shutdown",
+     "router bgp 65010",
+     " neighbor 10.0.1.2 remote-as 65001",
+     " network 203.0.113.0 mask 255.255.255.0"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "ISP2",
+    "kind": "router",
+    "x": 540,
+    "y": 320,
+    "config": [
+     "interface %1",
+     " ip address 10.0.2.1 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 192.0.2.1 255.255.255.0",
+     " no shutdown",
+     "router bgp 65020",
+     " neighbor 10.0.2.2 remote-as 65001",
+     " network 192.0.2.0 mask 255.255.255.0"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "WEB1",
+    "kind": "host",
+    "x": 800,
+    "y": 0,
+    "config": [
+     "ip 203.0.113.10/24 203.0.113.1"
+    ]
+   },
+   {
+    "name": "WEB2",
+    "kind": "host",
+    "x": 800,
+    "y": 320,
+    "config": [
+     "ip 192.0.2.10/24 192.0.2.1"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "R1:1"
+   },
+   {
+    "a": "R1:2",
+    "b": "ISP1:1"
+   },
+   {
+    "a": "R1:3",
+    "b": "ISP2:1"
+   },
+   {
+    "a": "ISP1:2",
+    "b": "WEB1:1"
+   },
+   {
+    "a": "ISP2:2",
+    "b": "WEB2:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "knowsnot",
+    "args": {
+     "a": "ISP1",
+     "net": "192.0.2.0/24"
+    },
+    "solve": {
+     "R1": [
+      "ip prefix-list OWN seq 5 permit 198.51.100.0/24",
+      "router bgp 65001",
+      "neighbor 10.0.1.1 prefix-list OWN out",
+      "neighbor 10.0.2.1 prefix-list OWN out"
+     ]
+    }
+   },
+   {
+    "key": "knowsnot",
+    "args": {
+     "a": "ISP2",
+     "net": "203.0.113.0/24"
+    },
+    "solve": {}
+   },
+   {
+    "key": "apart",
+    "args": {
+     "a": "WEB1",
+     "b": "WEB2"
+    },
+    "solve": {}
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC1",
+     "b": "WEB1"
+    },
+    "solve": {}
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC1",
+     "b": "WEB2"
+    },
+    "solve": {}
+   }
+  ]
+ },
+ {
+  "id": "longer-path",
+  "level": 3,
+  "topics": [
+   "bgp"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 160,
+    "config": [
+     "ip 198.51.100.10/24 198.51.100.1"
+    ]
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 210,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 198.51.100.1 255.255.255.0",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.1.2 255.255.255.252",
+     " no shutdown",
+     "interface %3",
+     " ip address 10.0.2.2 255.255.255.252",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "ISP1",
+    "kind": "router",
+    "x": 500,
+    "y": 0,
+    "config": [
+     "interface %1",
+     " ip address 10.0.1.1 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.3.1 255.255.255.252",
+     " no shutdown",
+     "router bgp 65010",
+     " neighbor 10.0.1.2 remote-as 65001",
+     " neighbor 10.0.3.2 remote-as 65030"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "ISP2",
+    "kind": "router",
+    "x": 500,
+    "y": 320,
+    "config": [
+     "interface %1",
+     " ip address 10.0.2.1 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.4.1 255.255.255.252",
+     " no shutdown",
+     "router bgp 65020",
+     " neighbor 10.0.2.2 remote-as 65001",
+     " neighbor 10.0.4.2 remote-as 65030"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "FAR",
+    "kind": "router",
+    "x": 790,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.0.3.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.4.2 255.255.255.252",
+     " no shutdown",
+     "interface %3",
+     " ip address 203.0.113.1 255.255.255.0",
+     " no shutdown",
+     "router bgp 65030",
+     " neighbor 10.0.3.1 remote-as 65010",
+     " neighbor 10.0.4.1 remote-as 65020",
+     " network 203.0.113.0 mask 255.255.255.0"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "WEB",
+    "kind": "host",
+    "x": 1030,
+    "y": 160,
+    "config": [
+     "ip 203.0.113.10/24 203.0.113.1"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "R1:1"
+   },
+   {
+    "a": "R1:2",
+    "b": "ISP1:1"
+   },
+   {
+    "a": "R1:3",
+    "b": "ISP2:1"
+   },
+   {
+    "a": "ISP1:2",
+    "b": "FAR:1"
+   },
+   {
+    "a": "ISP2:2",
+    "b": "FAR:2"
+   },
+   {
+    "a": "FAR:3",
+    "b": "WEB:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "near",
+    "args": {
+     "a": "R1",
+     "b": "ISP1",
+     "p": "BGP"
+    },
+    "solve": {
+     "R1": [
+      "router bgp 65001",
+      "neighbor 10.0.1.1 remote-as 65010",
+      "neighbor 10.0.2.1 remote-as 65020",
+      "network 198.51.100.0 mask 255.255.255.0"
+     ]
+    }
+   },
+   {
+    "key": "near",
+    "args": {
+     "a": "R1",
+     "b": "ISP2",
+     "p": "BGP"
+    },
+    "solve": {}
+   },
+   {
+    "key": "path",
+    "args": {
+     "a": "WEB",
+     "b": "PC1",
+     "c": "ISP2"
+    },
+    "solve": {
+     "R1": [
+      "route-map LONG permit 10",
+      "set as-path prepend 65001 65001 65001",
+      "exit",
+      "router bgp 65001",
+      "neighbor 10.0.1.1 route-map LONG out"
+     ]
+    }
+   },
+   {
+    "key": "still",
+    "args": {
+     "a": "WEB",
+     "b": "PC1",
+     "c": "ISP2"
+    },
+    "solve": {}
+   }
+  ]
+ },
+ {
+  "id": "isis-ospf",
+  "level": 3,
+  "topics": [
+   "isis",
+   "ospf"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 160,
+    "config": [
+     "ip 192.168.1.10/24 192.168.1.1"
+    ]
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 190,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 192.168.1.1 255.255.255.0",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.12.1 255.255.255.252",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R2",
+    "kind": "router",
+    "x": 430,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.0.12.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.23.1 255.255.255.252",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R3",
+    "kind": "router",
+    "x": 670,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.0.23.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.34.1 255.255.255.252",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R4",
+    "kind": "router",
+    "x": 910,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.0.34.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 192.168.4.1 255.255.255.0",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "PC2",
+    "kind": "host",
+    "x": 1120,
+    "y": 160,
+    "config": [
+     "ip 192.168.4.10/24 192.168.4.1"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "R1:1"
+   },
+   {
+    "a": "R1:2",
+    "b": "R2:1"
+   },
+   {
+    "a": "R2:2",
+    "b": "R3:1"
+   },
+   {
+    "a": "R3:2",
+    "b": "R4:1"
+   },
+   {
+    "a": "R4:2",
+    "b": "PC2:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "near",
+    "args": {
+     "a": "R1",
+     "b": "R2",
+     "p": "IS-IS"
+    },
+    "solve": {
+     "R1": [
+      "router isis",
+      "net 49.0001.0000.0000.0001.00",
+      "is-type level-2-only",
+      "metric-style wide",
+      "exit",
+      "interface %1",
+      "ip router isis",
+      "exit",
+      "interface %2",
+      "ip router isis"
+     ],
+     "R2": [
+      "router isis",
+      "net 49.0001.0000.0000.0002.00",
+      "is-type level-2-only",
+      "metric-style wide",
+      "exit",
+      "interface %1",
+      "ip router isis"
+     ]
+    }
+   },
+   {
+    "key": "near",
+    "args": {
+     "a": "R2",
+     "b": "R3",
+     "p": "OSPF"
+    },
+    "solve": {
+     "R2": [
+      "router ospf 1",
+      "network 10.0.23.0 0.0.0.3 area 0"
+     ],
+     "R3": [
+      "router ospf 1",
+      "network 10.0.0.0 0.0.255.255 area 0"
+     ],
+     "R4": [
+      "router ospf 1",
+      "network 10.0.34.0 0.0.0.3 area 0",
+      "network 192.168.4.0 0.0.0.255 area 0"
+     ]
+    }
+   },
+   {
+    "key": "knows",
+    "args": {
+     "a": "R4",
+     "net": "192.168.1.0/24"
+    },
+    "solve": {
+     "R2": [
+      "router ospf 1",
+      "redistribute isis subnets"
+     ]
+    }
+   },
+   {
+    "key": "knows",
+    "args": {
+     "a": "R1",
+     "net": "192.168.4.0/24"
+    },
+    "solve": {
+     "R2": [
+      "router isis",
+      "redistribute ospf 1"
+     ]
+    }
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC1",
+     "b": "PC2"
+    },
+    "solve": {}
+   }
+  ]
+ },
+ {
+  "id": "eigrp-ospf",
+  "level": 3,
+  "topics": [
+   "eigrp",
+   "ospf"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 160,
+    "config": [
+     "ip 192.168.1.10/24 192.168.1.1"
+    ]
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 190,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 192.168.1.1 255.255.255.0",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.12.1 255.255.255.252",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R2",
+    "kind": "router",
+    "x": 430,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.0.12.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.23.1 255.255.255.252",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R3",
+    "kind": "router",
+    "x": 670,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.0.23.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.34.1 255.255.255.252",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R4",
+    "kind": "router",
+    "x": 910,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.0.34.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 192.168.4.1 255.255.255.0",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "PC2",
+    "kind": "host",
+    "x": 1120,
+    "y": 160,
+    "config": [
+     "ip 192.168.4.10/24 192.168.4.1"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "R1:1"
+   },
+   {
+    "a": "R1:2",
+    "b": "R2:1"
+   },
+   {
+    "a": "R2:2",
+    "b": "R3:1"
+   },
+   {
+    "a": "R3:2",
+    "b": "R4:1"
+   },
+   {
+    "a": "R4:2",
+    "b": "PC2:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "near",
+    "args": {
+     "a": "R1",
+     "b": "R2",
+     "p": "EIGRP"
+    },
+    "solve": {
+     "R1": [
+      "router eigrp 100",
+      "network 10.0.12.0 0.0.0.3",
+      "network 192.168.1.0",
+      "no auto-summary"
+     ],
+     "R2": [
+      "router eigrp 100",
+      "network 10.0.12.0 0.0.0.3",
+      "no auto-summary"
+     ]
+    }
+   },
+   {
+    "key": "near",
+    "args": {
+     "a": "R2",
+     "b": "R3",
+     "p": "OSPF"
+    },
+    "solve": {
+     "R2": [
+      "router ospf 1",
+      "network 10.0.23.0 0.0.0.3 area 0"
+     ],
+     "R3": [
+      "router ospf 1",
+      "network 10.0.0.0 0.0.255.255 area 0"
+     ],
+     "R4": [
+      "router ospf 1",
+      "network 10.0.34.0 0.0.0.3 area 0",
+      "network 192.168.4.0 0.0.0.255 area 0"
+     ]
+    }
+   },
+   {
+    "key": "knows",
+    "args": {
+     "a": "R4",
+     "net": "192.168.1.0/24"
+    },
+    "solve": {
+     "R2": [
+      "router ospf 1",
+      "redistribute eigrp 100 subnets"
+     ]
+    }
+   },
+   {
+    "key": "knows",
+    "args": {
+     "a": "R1",
+     "net": "192.168.4.0/24"
+    },
+    "solve": {
+     "R2": [
+      "router eigrp 100",
+      "redistribute ospf 1 metric 100000 10 255 1 1500"
+     ]
+    }
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC1",
+     "b": "PC2"
+    },
+    "solve": {}
+   }
+  ]
+ },
+ {
+  "id": "ipv6-tunnel",
+  "level": 3,
+  "topics": [
+   "ipv6",
+   "vpn",
+   "ospf"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 160,
+    "config": [
+     "ip 192.168.1.10/24 192.168.1.1",
+     "ipv6 2001:db8:1::10/64 2001:db8:1::1"
+    ]
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 230,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 192.168.1.1 255.255.255.0",
+     " no shutdown",
+     "interface %2",
+     " ip address 203.0.113.2 255.255.255.252",
+     " no shutdown",
+     "ip route 0.0.0.0 0.0.0.0 203.0.113.1"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "NET",
+    "kind": "router",
+    "x": 520,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 203.0.113.1 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 203.0.113.5 255.255.255.252",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "R2",
+    "kind": "router",
+    "x": 810,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 203.0.113.6 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 192.168.2.1 255.255.255.0",
+     " no shutdown",
+     "ip route 0.0.0.0 0.0.0.0 203.0.113.5"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "PC2",
+    "kind": "host",
+    "x": 1040,
+    "y": 160,
+    "config": [
+     "ip 192.168.2.10/24 192.168.2.1",
+     "ipv6 2001:db8:2::10/64 2001:db8:2::1"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "R1:1"
+   },
+   {
+    "a": "R1:2",
+    "b": "NET:1"
+   },
+   {
+    "a": "NET:2",
+    "b": "R2:1"
+   },
+   {
+    "a": "R2:2",
+    "b": "PC2:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "tunnel",
+    "args": {
+     "a": "R1",
+     "b": "R2"
+    },
+    "solve": {
+     "R1": [
+      "interface Tunnel1",
+      "ip address 10.255.0.1 255.255.255.252",
+      "tunnel source 203.0.113.2",
+      "tunnel destination 203.0.113.6"
+     ],
+     "R2": [
+      "interface Tunnel1",
+      "ip address 10.255.0.2 255.255.255.252",
+      "tunnel source 203.0.113.6",
+      "tunnel destination 203.0.113.2"
+     ]
+    }
+   },
+   {
+    "key": "near",
+    "args": {
+     "a": "R1",
+     "b": "R2",
+     "p": "OSPFv3"
+    },
+    "solve": {
+     "R1": [
+      "ipv6 unicast-routing",
+      "interface %1",
+      "ipv6 address 2001:db8:1::1/64",
+      "exit",
+      "interface Tunnel1",
+      "ipv6 address 2001:db8:ff::1/64",
+      "exit",
+      "ipv6 router ospf 1",
+      "router-id 1.1.1.1",
+      "exit",
+      "interface %1",
+      "ipv6 ospf 1 area 0",
+      "exit",
+      "interface Tunnel1",
+      "ipv6 ospf 1 area 0"
+     ],
+     "R2": [
+      "ipv6 unicast-routing",
+      "interface %2",
+      "ipv6 address 2001:db8:2::1/64",
+      "exit",
+      "interface Tunnel1",
+      "ipv6 address 2001:db8:ff::2/64",
+      "exit",
+      "ipv6 router ospf 1",
+      "router-id 2.2.2.2",
+      "exit",
+      "interface %2",
+      "ipv6 ospf 1 area 0",
+      "exit",
+      "interface Tunnel1",
+      "ipv6 ospf 1 area 0"
+     ]
+    }
+   },
+   {
+    "key": "reach6",
+    "args": {
+     "a": "PC1",
+     "b": "PC2"
+    },
+    "solve": {}
+   }
+  ],
+  "never": [
+   "nokia"
+  ]
+ },
+ {
+  "id": "branch",
+  "level": 3,
+  "topics": [
+   "vpn",
+   "crypto",
+   "nat",
+   "ospf"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 160,
+    "config": [
+     "ip 10.1.0.10/24 10.1.0.1"
+    ]
+   },
+   {
+    "name": "HQ",
+    "kind": "router",
+    "x": 230,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 10.1.0.1 255.255.255.0",
+     " no shutdown",
+     "interface %2",
+     " ip address 203.0.113.2 255.255.255.252",
+     " no shutdown",
+     "ip route 0.0.0.0 0.0.0.0 203.0.113.1"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "NET",
+    "kind": "router",
+    "x": 520,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 203.0.113.1 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 203.0.113.5 255.255.255.252",
+     " no shutdown",
+     "interface %3",
+     " ip address 198.51.100.1 255.255.255.0",
+     " no shutdown"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "BR",
+    "kind": "router",
+    "x": 810,
+    "y": 160,
+    "config": [
+     "interface %1",
+     " ip address 203.0.113.6 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.2.0.1 255.255.255.0",
+     " no shutdown",
+     "ip route 0.0.0.0 0.0.0.0 203.0.113.5"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "PC2",
+    "kind": "host",
+    "x": 1040,
+    "y": 160,
+    "config": [
+     "ip 10.2.0.10/24 10.2.0.1"
+    ]
+   },
+   {
+    "name": "WEB",
+    "kind": "host",
+    "x": 520,
+    "y": 360,
+    "config": [
+     "ip 198.51.100.10/24 198.51.100.1"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "HQ:1"
+   },
+   {
+    "a": "HQ:2",
+    "b": "NET:1"
+   },
+   {
+    "a": "NET:2",
+    "b": "BR:1"
+   },
+   {
+    "a": "BR:2",
+    "b": "PC2:1"
+   },
+   {
+    "a": "NET:3",
+    "b": "WEB:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC1",
+     "b": "WEB"
+    },
+    "solve": {
+     "HQ": [
+      "ip access-list standard INSIDE",
+      "permit 10.0.0.0 0.255.255.255",
+      "exit",
+      "interface %1",
+      "ip nat inside",
+      "exit",
+      "interface %2",
+      "ip nat outside",
+      "exit",
+      "ip nat inside source list INSIDE interface %2 overload"
+     ]
+    }
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC2",
+     "b": "WEB"
+    },
+    "solve": {
+     "BR": [
+      "ip access-list standard INSIDE",
+      "permit 10.0.0.0 0.255.255.255",
+      "exit",
+      "interface %2",
+      "ip nat inside",
+      "exit",
+      "interface %1",
+      "ip nat outside",
+      "exit",
+      "ip nat inside source list INSIDE interface %1 overload"
+     ]
+    }
+   },
+   {
+    "key": "safe",
+    "args": {
+     "a": "HQ",
+     "b": "BR"
+    },
+    "solve": {
+     "HQ": [
+      "crypto isakmp policy 10",
+      "encryption aes 256",
+      "hash sha256",
+      "authentication pre-share",
+      "group 14",
+      "exit",
+      "crypto isakmp key Str0ngKey2027 address 203.0.113.6",
+      "crypto ipsec transform-set VPN esp-aes 256 esp-sha256-hmac",
+      "mode transport",
+      "exit",
+      "crypto ipsec profile VPN",
+      "set transform-set VPN",
+      "exit",
+      "interface Tunnel1",
+      "ip address 10.255.0.1 255.255.255.252",
+      "tunnel source 203.0.113.2",
+      "tunnel destination 203.0.113.6",
+      "tunnel protection ipsec profile VPN"
+     ],
+     "BR": [
+      "crypto isakmp policy 10",
+      "encryption aes 256",
+      "hash sha256",
+      "authentication pre-share",
+      "group 14",
+      "exit",
+      "crypto isakmp key Str0ngKey2027 address 203.0.113.2",
+      "crypto ipsec transform-set VPN esp-aes 256 esp-sha256-hmac",
+      "mode transport",
+      "exit",
+      "crypto ipsec profile VPN",
+      "set transform-set VPN",
+      "exit",
+      "interface Tunnel1",
+      "ip address 10.255.0.2 255.255.255.252",
+      "tunnel source 203.0.113.6",
+      "tunnel destination 203.0.113.2",
+      "tunnel protection ipsec profile VPN"
+     ]
+    }
+   },
+   {
+    "key": "near",
+    "args": {
+     "a": "HQ",
+     "b": "BR",
+     "p": "OSPF"
+    },
+    "solve": {
+     "HQ": [
+      "router ospf 1",
+      "network 10.0.0.0 0.255.255.255 area 0"
+     ],
+     "BR": [
+      "router ospf 1",
+      "network 10.0.0.0 0.255.255.255 area 0"
+     ]
+    }
+   },
+   {
+    "key": "reach",
+    "args": {
+     "a": "PC1",
+     "b": "PC2"
+    },
+    "solve": {}
+   }
+  ]
+ },
+ {
+  "id": "repair-campus",
+  "level": 3,
+  "topics": [
+   "repair",
+   "vlan",
+   "vrrp",
+   "ospf"
+  ],
+  "devices": [
+   {
+    "name": "PC1",
+    "kind": "host",
+    "x": 0,
+    "y": 420,
+    "config": [
+     "ip 192.168.10.11/24 192.168.10.254"
+    ]
+   },
+   {
+    "name": "PC2",
+    "kind": "host",
+    "x": 300,
+    "y": 420,
+    "config": [
+     "ip 192.168.20.12/24 192.168.20.254"
+    ]
+   },
+   {
+    "name": "SW1",
+    "kind": "switch",
+    "x": 150,
+    "y": 260,
+    "config": [
+     "vlan 10",
+     "vlan 20",
+     "interface %1",
+     " switchport mode access",
+     " switchport access vlan 10",
+     "interface %2",
+     " switchport mode access",
+     " switchport access vlan 10",
+     "interface %7",
+     " switchport mode trunk",
+     "interface %8",
+     " switchport mode trunk"
+    ],
+    "ports": 8
+   },
+   {
+    "name": "D1",
+    "kind": "l3switch",
+    "x": 0,
+    "y": 110,
+    "config": [
+     "ip routing",
+     "vlan 10",
+     "vlan 20",
+     "interface %1",
+     " switchport mode trunk",
+     "interface %2",
+     " switchport mode trunk",
+     "interface Vlan10",
+     " ip address 192.168.10.2 255.255.255.0",
+     " no shutdown",
+     " vrrp 10 ip 192.168.10.254",
+     " vrrp 10 priority 150",
+     "interface Vlan20",
+     " ip address 192.168.20.2 255.255.255.0",
+     " no shutdown",
+     " vrrp 20 ip 192.168.20.254",
+     " vrrp 20 priority 150",
+     "interface %8",
+     " no switchport",
+     " ip address 10.0.2.1 255.255.255.252",
+     " no shutdown",
+     "router ospf 1",
+     " network 192.168.0.0 0.0.255.255 area 0",
+     " network 10.0.0.0 0.0.255.255 area 0"
+    ],
+    "ports": 8
+   },
+   {
+    "name": "D2",
+    "kind": "l3switch",
+    "x": 300,
+    "y": 110,
+    "config": [
+     "ip routing",
+     "vlan 10",
+     "vlan 20",
+     "interface %1",
+     " switchport mode trunk",
+     "interface %2",
+     " switchport mode trunk",
+     "interface Vlan10",
+     " ip address 192.168.10.3 255.255.255.0",
+     " no shutdown",
+     " vrrp 10 ip 192.168.10.253",
+     " vrrp 10 priority 100",
+     "interface Vlan20",
+     " ip address 192.168.20.3 255.255.255.0",
+     " no shutdown",
+     " vrrp 20 ip 192.168.20.254",
+     " vrrp 20 priority 100",
+     "interface %8",
+     " no switchport",
+     " ip address 10.0.3.1 255.255.255.252",
+     " no shutdown",
+     "router ospf 1",
+     " network 192.168.0.0 0.0.255.255 area 0",
+     " network 10.0.0.0 0.0.255.255 area 5"
+    ],
+    "ports": 8
+   },
+   {
+    "name": "R1",
+    "kind": "router",
+    "x": 150,
+    "y": -60,
+    "config": [
+     "interface %1",
+     " ip address 10.0.2.2 255.255.255.252",
+     " no shutdown",
+     "interface %2",
+     " ip address 10.0.3.2 255.255.255.252",
+     " no shutdown",
+     "interface %3",
+     " ip address 10.9.0.1 255.255.255.0",
+     " no shutdown",
+     "router ospf 1",
+     " network 10.0.0.0 0.255.255.255 area 0"
+    ],
+    "ports": 4
+   },
+   {
+    "name": "SRV1",
+    "kind": "host",
+    "x": 420,
+    "y": -60,
+    "config": [
+     "ip 10.9.0.10/24 10.9.0.1"
+    ]
+   }
+  ],
+  "links": [
+   {
+    "a": "PC1:1",
+    "b": "SW1:1"
+   },
+   {
+    "a": "PC2:1",
+    "b": "SW1:2"
+   },
+   {
+    "a": "SW1:7",
+    "b": "D1:1"
+   },
+   {
+    "a": "SW1:8",
+    "b": "D2:1"
+   },
+   {
+    "a": "D1:2",
+    "b": "D2:2"
+   },
+   {
+    "a": "D1:8",
+    "b": "R1:1"
+   },
+   {
+    "a": "D2:8",
+    "b": "R1:2"
+   },
+   {
+    "a": "R1:3",
+    "b": "SRV1:1"
+   }
+  ],
+  "tasks": [
+   {
+    "key": "vlan",
+    "args": {
+     "a": "SW1",
+     "port": 2,
+     "n": 20
+    },
+    "solve": {
+     "SW1": [
+      "interface %2",
+      "switchport mode access",
+      "switchport access vlan 20"
+     ]
+    }
+   },
+   {
+    "key": "near",
+    "args": {
+     "a": "D2",
+     "b": "R1",
+     "p": "OSPF"
+    },
+    "solve": {
+     "D2": [
+      "router ospf 1",
+      "no network 10.0.0.0 0.0.255.255 area 5",
+      "network 10.0.0.0 0.0.255.255 area 0",
+      "exit",
+      "interface %8",
+      "ip ospf 1 area 0"
+     ]
+    }
+   },
+   {
+    "key": "still",
+    "args": {
+     "a": "PC1",
+     "b": "SRV1",
+     "c": "D1"
+    },
+    "solve": {
+     "D2": [
+      "interface Vlan10",
+      "no vrrp 10",
+      "vrrp 10 ip 192.168.10.254"
+     ]
+    }
+   },
+   {
+    "key": "still",
+    "args": {
+     "a": "PC2",
+     "b": "SRV1",
+     "c": "D2"
+    },
+    "solve": {}
+   }
+  ]
  }
 ]

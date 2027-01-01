@@ -109,13 +109,19 @@ pub struct Wrap {
     /// The number of the agreement and of the packet, when it is encrypted.
     pub esp: Option<(u32, u32)>,
     pub inner: Packet,
+    /// A packet of IPv6 instead; `inner` only has its size then.
+    pub six: Option<crate::six::P6>,
 }
 
 impl Wrap {
+    /// What is inside.
+    fn text(&self) -> String {
+        self.six.as_ref().map_or_else(|| self.inner.info(), |p| format!("IPv6 {}", p.text()))
+    }
     pub fn info(&self) -> String {
         match self.esp {
             Some((_, n)) => format!("encrypted packet, number {n}"),
-            None => format!("GRE: {}", self.inner.info()),
+            None => format!("GRE: {}", self.text()),
         }
     }
 }
@@ -417,6 +423,27 @@ impl Lab {
 
     /// A packet leaves through a tunnel: it travels inside another one.
     pub(crate) fn wrap(&mut self, d: usize, i: usize, p: Packet) {
+        self.wrap_up(d, i, p, None);
+    }
+
+    /// And one of IPv6, where the tunnel can take it.
+    pub(crate) fn wrap6(&mut self, d: usize, i: usize, p: crate::six::P6) {
+        if !self.carries6(d, i) {
+            return self.log(d, Some(i), "drop", "IPsec without GRE carries only IPv4 here: IPv6 needs GRE inside".into(), None);
+        }
+        let size = p.bytes().len() as u16;
+        let empty = Packet { src: Ip::UNSPECIFIED, dst: Ip::UNSPECIFIED, ttl: p.hop, size, l4: L4::Echo { id: 0, seq: 0 } };
+        self.wrap_up(d, i, empty, Some(p));
+    }
+
+    /// Does IPv6 go through this tunnel? Through GRE always, through IPsec alone only between two Junos devices.
+    pub fn carries6(&self, d: usize, i: usize) -> bool {
+        let Some(t) = &self.devices[d].ifaces[i].tunnel else { return true };
+        let junos = |d: usize| self.devices[d].vendor == Vendor::Juniper;
+        t.gre == Some(true) || junos(d) && self.tunnels().get(&(d, i)).and_then(|s| s.peer).is_some_and(|p| junos(p.0))
+    }
+
+    fn wrap_up(&mut self, d: usize, i: usize, p: Packet, six: Option<crate::six::P6>) {
         let Some(s) = self.tunnels().get(&(d, i)).cloned() else { return };
         let (Some(src), Some(dst), true) = (s.src, s.dst, s.works) else {
             let why = s.problem.unwrap_or("it is down".into());
@@ -444,8 +471,8 @@ impl Lab {
         if let Some((.., Some(t))) = &esp {
             self.log(d, Some(i), "vpn", t.clone(), None);
         }
-        self.log(d, Some(i), "vpn", format!("goes into the tunnel to {dst}: {}", p.info()), None);
-        let w = Wrap { gre, esp: esp.map(|e| (e.0, e.1)), inner: p };
+        self.log(d, Some(i), "vpn", format!("goes into the tunnel to {dst}: {}", six.as_ref().map_or_else(|| p.info(), |p| format!("IPv6 {}", p.text()))), None);
+        let w = Wrap { gre, esp: esp.map(|e| (e.0, e.1)), inner: p, six };
         self.send_ip(d, Packet { src, dst, ttl: 255, size, l4: L4::Wrap(Box::new(w)) });
     }
 
@@ -462,8 +489,11 @@ impl Lab {
         let c = &mut self.devices[d].ifaces[i].count;
         c.rx += 1;
         c.rx_bytes += w.inner.size as u64;
-        self.log(d, Some(i), "vpn", format!("comes out of the tunnel from {src}: {}", w.inner.info()), None);
-        self.ip_in(d, i, w.inner);
+        self.log(d, Some(i), "vpn", format!("comes out of the tunnel from {src}: {}", w.text()), None);
+        match w.six {
+            Some(p) => self.six_in(d, i, Mac(0), &p.bytes()),
+            None => self.ip_in(d, i, w.inner),
+        }
     }
 
     // ---- commands ----
@@ -1260,9 +1290,8 @@ impl Lab {
                     continue;
                 }
                 let spec = crate::sim::ProbeSpec { src: Some(x.1), ..crate::sim::ProbeSpec::to(y.1) };
-                // The first packet may be lost while addresses are asked for. A rule may forbid the ping and not the tunnel.
-                l.ping(a, spec, 1);
-                let r = l.ping(a, spec, 2);
+                // The first packets may be lost while addresses are asked for, one at every router. A rule may forbid the ping and not the tunnel.
+                let r = l.ping(a, spec, 9);
                 let ruled = [(a, x.0), (b, y.0)].iter().any(|e| self.devices[e.0].ifaces[e.1].acl_in.is_some());
                 if ruled || r.iter().any(|p| p.answer == crate::sim::Answer::Reply) {
                     return Some([x, y]);

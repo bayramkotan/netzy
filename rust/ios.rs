@@ -48,11 +48,13 @@ pub struct Session {
     /// The place in a tree of statements or menus.
     pub path: Vec<String>,
     pub(crate) banner: Option<(char, String)>,
+    /// A configuration being typed or pasted, until Ctrl D: how it is taken, and its lines.
+    pub(crate) paste: Option<(String, String)>,
 }
 
 impl Default for Session {
     fn default() -> Session {
-        Session { at: At::User, history: vec![], path: vec![], banner: None }
+        Session { at: At::User, history: vec![], path: vec![], banner: None, paste: None }
     }
 }
 

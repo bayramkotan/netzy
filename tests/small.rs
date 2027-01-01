@@ -63,21 +63,45 @@ fn junos_rework() {
 
 #[test]
 fn rules_that_write_a_message() {
-    for v in ["cisco", "arista"] {
+    for v in ["cisco", "arista", "ruijie", "dell", "zte", "huawei", "comware", "juniper", "mikrotik", "nokia"] {
         let mut e = Engine::new("x");
         call(&mut e, json!({"op": "new", "template": "two-routers"}));
-        call(&mut e, json!({"op": "vendor", "device": "R1", "to": v}));
-        let port = call(&mut e, json!({"op": "state", "device": "R1"}))["interfaces"][0]["name"].as_str().unwrap().to_string();
-        run(&mut e, "R1", &["enable", "configure terminal", if v == "arista" { "ip access-list WATCH" } else { "ip access-list extended WATCH" }, "deny icmp any any log", "permit ip any any", "exit", &format!("interface {port}"), "ip access-group WATCH in", "end"]);
-        assert_eq!(pings(&mut e, "PC1", "PC2"), 0);
-        let t = run(&mut e, "R1", &["show logging", "show running-config", "show ip access-lists"]);
-        for x in ["%SEC-6-IPACCESSLOGDP: list WATCH denied icmp ", "deny icmp any any log", "%SEC"] {
-            assert!(t.contains(x), "{v} {x}\n{t}");
+        if v != "cisco" {
+            call(&mut e, json!({"op": "vendor", "device": "R1", "to": v}));
         }
+        let port = call(&mut e, json!({"op": "state", "device": "R1"}))["interfaces"][0]["name"].as_str().unwrap().to_string();
+        let list = if v == "zte" { "150" } else { "WATCH" };
+        let w = call(&mut e, json!({"op": "wish", "device": "R1", "text": format!("ip access-list extended {list}\ndeny icmp any any log\npermit ip any any\nexit\ninterface {port}\nip access-group {list} in")}));
+        for c in w["commands"].as_array().unwrap() {
+            run(&mut e, "R1", &[c.as_str().unwrap()]);
+        }
+        assert_eq!(pings(&mut e, "PC1", "PC2"), 0, "{v}");
+        let show: &[&str] = match v {
+            "huawei" | "comware" => &["display logbuffer", "display current-configuration"],
+            "juniper" => &["show log messages", "show configuration"],
+            "mikrotik" => &["/log print", "/export"],
+            "nokia" => &["show system logging buffer messages", "info"],
+            _ => &["show logging", "show running-config"],
+        };
+        if show[1] == "show running-config" {
+            let r = call(&mut e, json!({"op": "exec", "device": "R1", "command": "enable"}));
+            assert!(r["error"].is_null() || v == "aruba");
+        }
+        let seen = run(&mut e, "R1", &show[..1]);
+        assert!(seen.contains("192.168.1.") && seen.to_lowercase().contains("icmp"), "{v}\n{seen}\n{w}");
+        let text = run(&mut e, "R1", &show[1..]);
+        assert!(text.contains(match v { "huawei" | "comware" => "logging", "juniper" => "syslog", "mikrotik" => "log=yes", "nokia" => "log true", _ => " log" }), "{v}\n{text}");
         let lab = call(&mut e, json!({"op": "dump"}));
         call(&mut e, json!({"op": "load", "lab": lab}));
-        assert!(run(&mut e, "R1", &["enable", "show running-config"]).contains("deny icmp any any log"));
-        let r = call(&mut e, json!({"op": "vendor", "device": "R1", "to": "huawei"}));
-        assert!(r["notes"].to_string().contains("messages of single rules"), "{r}");
+        if show[1] == "show running-config" {
+            run(&mut e, "R1", &["enable"]);
+        }
+        assert_eq!(run(&mut e, "R1", &show[1..]), text, "{v}");
+        // Another vendor writes it in its own words.
+        for to in ["huawei", "juniper", "cisco"] {
+            call(&mut e, json!({"op": "vendor", "device": "R1", "to": to}));
+            let text = if to == "huawei" { run(&mut e, "R1", &["display current-configuration"]) } else if to == "juniper" { run(&mut e, "R1", &["show configuration"]) } else { run(&mut e, "R1", &["enable", "show running-config"]) };
+            assert!(text.contains(match to { "huawei" => "logging", "juniper" => "syslog", _ => " log" }), "{v} to {to}\n{text}");
+        }
     }
 }

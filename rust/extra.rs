@@ -44,12 +44,6 @@ pub fn texts(v: Vendor, l: &[u32]) -> String {
     l.iter().map(|c| text(v, *c)).collect::<Vec<_>>().join(" ")
 }
 
-impl Vendor {
-    pub fn marks(self) -> bool {
-        matches!(self, Vendor::Cisco | Vendor::Arista | Vendor::Ruijie | Vendor::Dell | Vendor::Huawei | Vendor::Comware | Vendor::Juniper)
-    }
-}
-
 impl Device {
     /// Does a list find what it looks for? One that does not exist finds nothing.
     pub fn marked(&self, name: &str, has: &[u32]) -> bool {
@@ -63,6 +57,47 @@ impl Device {
 pub(crate) fn words(w: &mut Words, v: Vendor) {
     crate::fence::words(w, v);
     match v {
+        Vendor::Aruba => {
+            let list = "ip community-list standard WORD";
+            for (act, id) in [("permit", "ru-cl"), ("deny", "ru-cl-d")] {
+                w.see("C", &format!("{list} {act} LINE"), id);
+                w.see("C", &format!("{list} seq <1-4294967295> {act} LINE"), &format!("{id}-s"));
+                w.see("C", &format!("no {list} {act} LINE"), "ru-no-cl-l");
+                w.see("C", &format!("no {list} seq <1-4294967295> {act} LINE"), "ru-no-cl-s");
+            }
+            w.see("C", &format!("no {list}"), "ru-no-cl");
+            w.see("C", &format!("no {list} seq <1-4294967295>"), "ru-no-cl-s");
+            w.see("M", "match community-list WORD", "ru-seen");
+            w.see("M", "no match community-list", "ru-no-seen");
+            w.see("M", "no match community-list WORD", "ru-no-seen");
+            w.see("M", "set community LINE", "ru-marks");
+            w.see("M", "no set community", "ru-no-marks");
+            w.see("M", "no set community LINE", "ru-no-marks");
+            for which in ["", " both", " standard", " extended"] {
+                w.see("B", &format!("neighbor A.B.C.D send-community{which}"), "bg-comm");
+                w.see("B", &format!("no neighbor A.B.C.D send-community{which}"), "bg-no-comm");
+            }
+            w.see("UP", "show ip community-list", "rs-marks");
+            w.see("UP", "show ip community-list WORD", "rs-marks");
+            w.see("UP", "show logging", "sh-log");
+        }
+        Vendor::Zte => {
+            for (act, id) in [("permit", "ru-cl"), ("deny", "ru-cl-d")] {
+                w.see("C", &format!("ip community-list <1-99> {act} LINE"), id);
+                w.see("C", &format!("no ip community-list <1-99> {act} LINE"), "ru-no-cl-l");
+            }
+            w.see("C", "no ip community-list <1-99>", "ru-no-cl");
+            w.see("M", "match community-list <1-99>", "ru-seen");
+            w.see("M", "no match community-list", "ru-no-seen");
+            w.see("M", "no match community-list <1-99>", "ru-no-seen");
+            w.see("M", "set community LINE", "ru-marks");
+            w.see("M", "no set community", "ru-no-marks");
+            w.see("M", "no set community LINE", "ru-no-marks");
+            w.see("B", "neighbor A.B.C.D send-community", "bg-comm");
+            w.see("B", "no neighbor A.B.C.D send-community", "bg-no-comm");
+            w.see("UP", "show ip community-list", "rs-marks");
+            w.see("UP", "show ip community-list <1-99>", "rs-marks");
+        }
         Vendor::Huawei | Vendor::Comware => {
             let hp = v == Vendor::Comware;
             let list = if hp { "ip community-list" } else { "ip community-filter" };
@@ -131,9 +166,13 @@ pub(crate) fn lists(d: &Device) -> Vec<String> {
             _ if number && v != Vendor::Dell => format!("ip community-list {name}"),
             _ => format!("ip community-list standard {name}"),
         };
+        if v == Vendor::Aruba {
+            t.extend(l.iter().enumerate().map(|(k, m)| format!("ip community-list standard {name} seq {} {} {}", (k + 1) * 10, if m.permit { "permit" } else { "deny" }, texts(v, &m.all))));
+            continue;
+        }
         t.extend(l.iter().map(|m| format!("{head} {} {}", if m.permit { "permit" } else { "deny" }, texts(v, &m.all))));
     }
-    if !t.is_empty() {
+    if !t.is_empty() && v != Vendor::Aruba {
         t.push(if v.family() == Vendor::Huawei { "#" } else { "!" }.into());
     }
     t
@@ -147,6 +186,7 @@ pub(crate) fn step(v: Vendor, s: &Step) -> Vec<String> {
             Vendor::Huawei => format!("if-match community-filter {}", s.comm),
             Vendor::Comware if s.comm.parse::<u32>().is_ok() => format!("if-match community {}", s.comm),
             Vendor::Comware => format!("if-match community name {}", s.comm),
+            Vendor::Aruba | Vendor::Zte => format!("match community-list {}", s.comm),
             _ => format!("match community {}", s.comm),
         });
     }
@@ -160,6 +200,33 @@ pub(crate) fn step(v: Vendor, s: &Step) -> Vec<String> {
 
 pub(crate) fn junos_name(l: &[u32]) -> String {
     l.iter().map(|c| format!("c-{}", text(Vendor::Juniper, *c).replace(':', "-"))).collect::<Vec<_>>().join("-")
+}
+
+/// What a list looks for, as sets of SR Linux: one of several single marks, or all marks of one line. None: that is no set.
+pub(crate) fn srl_set(l: &[Marked]) -> Option<(&'static str, Vec<u32>)> {
+    match l {
+        [m] if m.permit => Some((if m.all.len() > 1 { "all" } else { "any" }, m.all.clone())),
+        _ if !l.is_empty() && l.iter().all(|m| m.permit && m.all.len() == 1) => Some(("any", l.iter().map(|m| m.all[0]).collect())),
+        _ => None,
+    }
+}
+
+pub(crate) fn srl_defs(d: &Device) -> Vec<String> {
+    let mut out: BTreeMap<String, (&str, Vec<u32>)> = BTreeMap::new();
+    for (name, l) in &d.communities {
+        out.extend(srl_set(l).map(|x| (name.clone(), x)));
+    }
+    for s in d.policies.values().flatten().filter(|s| !s.marks.is_empty()) {
+        out.entry(junos_name(&s.marks)).or_insert(("all", s.marks.clone()));
+    }
+    let p = "set / routing-policy community-set";
+    out.into_iter()
+        .flat_map(|(n, (how, l))| {
+            let mut t = if l.len() > 1 && how == "any" { vec![format!("{p} {n} match-set-options any")] } else { vec![] };
+            t.extend(l.iter().map(|c| format!("{p} {n} member {}", text(Vendor::Nokia, *c))));
+            t
+        })
+        .collect()
 }
 
 /// Names of the lines of a list: the first one has the name of the list.

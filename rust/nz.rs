@@ -31,6 +31,9 @@ pub fn words(q: &Value, lab: &Lab) -> Vec<String> {
     match q["op"].as_str().unwrap_or("") {
         "exam" if q["try"] == true => vec![],
         "exam" if q["id"].is_string() => one(format!("nz exam {}{} --force", s("id"), opt("vendor", "--vendor"))),
+        "example" => one(format!("nz example {}{}", s("id"), opt("vendor", "--vendor"))),
+        "calc" => one(format!("nz calc {}{}", s("text"), opt("split", "--split"))),
+        "quiz" => one(format!("nz quiz{}{}", opt("vendor", "--vendor"), opt("count", "--count"))),
         "exam-answer" => one(format!("nz answer {}", q["task"].as_u64().unwrap_or(0) + 1)),
         "exam-do" => one(format!("nz answer {} --do", q["task"].as_u64().unwrap_or(0) + 1)),
         "leave-exam" => one("nz exam leave".into()),
@@ -44,7 +47,7 @@ pub fn words(q: &Value, lab: &Lab) -> Vec<String> {
                 a[k].as_array().into_iter().flatten().map(|g| format!(" {flag}{}", word(&format!("{}={}", g["name"].as_str().unwrap_or(""), number(&g["people"]))))).collect()
             };
             let mut t = format!("nz plan{}{}", list("groups", ""), list("branches", "--branch "));
-            for (k, flag) in [("guests", " --guests"), ("sturdy", " --sturdy"), ("six", " --six")] {
+            for (k, flag) in [("guests", " --guests"), ("sturdy", " --sturdy"), ("six", " --six"), ("vpn", " --vpn")] {
                 if a[k] == true {
                     t += flag;
                 }

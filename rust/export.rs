@@ -293,10 +293,11 @@ fn mikrotik(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
                 }
                 l += &r.sport.map(|p| format!(" src-port={}", crate::acl::ports_text(p))).unwrap_or_default();
                 l += &r.dport.map(|p| format!(" dst-port={}", crate::acl::ports_text(p))).unwrap_or_default();
-                t.push(format!("{l} action={} comment={name}", if r.permit { "accept" } else { "drop" }));
+                t.push(format!("{l} action={}{} comment={name}", if r.permit { "accept" } else { "drop" }, if r.log { " log=yes" } else { "" }));
             }
         }
     }
+    crate::fence::ros(d, &|f| iface(f), &mut t);
     for (k, p) in list.iter().enumerate().filter(|p| !p.1.f.relay.is_empty() && !p.1.f.ips.is_empty()) {
         let to = p.f.relay.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(",");
         t.push(format!("/ip dhcp-relay add name=relay{} interface={} dhcp-server={to} local-address={} disabled=no", k + 1, iface(p.f), p.f.ips[0].ip));
@@ -513,8 +514,20 @@ fn juniper(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
                 t.push(format!("{head} metric {c}"));
             }
         }
-        if o.default.is_some() || o.statics || o.connected {
-            notes.push("OSPFv3: what else is announced (default route, static, connected) was left out: netzy does not write the policy for Junos yet".into());
+        // "protocol static" means the default route too, other vendors ask for it separately.
+        if o.statics && o.default.is_none() && d.routes6.iter().any(|r| r.net.len == 0) {
+            t.push("set policy-options policy-statement ospf3-static term 0 from route-filter ::/0 exact".into());
+            t.push("set policy-options policy-statement ospf3-static term 0 then reject".into());
+        }
+        for (on, name, from) in [(o.statics, "static", "protocol static"), (o.connected, "connected", "protocol direct"), (o.default.is_some(), "default", "route-filter ::/0 exact")] {
+            if on {
+                t.push(format!("set policy-options policy-statement ospf3-{name} term 1 from {from}"));
+                t.push(format!("set policy-options policy-statement ospf3-{name} term 1 then accept"));
+                t.push(format!("set protocols ospf3 export ospf3-{name}"));
+            }
+        }
+        if o.default == Some(true) {
+            notes.push("OSPFv3: Junos announces the default route only while the device has one itself".into());
         }
     }
     if let Some(o) = &d.ospf {
@@ -591,6 +604,9 @@ fn juniper(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             }
             t.extend(r.sport.map(|p| format!("{head} from source-port {}", crate::acl::ports_text(p))));
             t.extend(r.dport.map(|p| format!("{head} from destination-port {}", crate::acl::ports_text(p))));
+            if r.log {
+                t.push(format!("{head} then syslog"));
+            }
             t.push(format!("{head} then {}", if r.permit { "accept" } else { "discard" }));
         }
     }
@@ -831,7 +847,23 @@ fn nokia(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             t.extend(f.six.cost.map(|c| format!("{l} metric {c}")));
         }
         if o.default.is_some() || o.statics || o.connected {
-            notes.push("OSPFv3: what else is announced (default route, static, connected) was left out: netzy does not write the policy for SR Linux yet".into());
+            let y = "set / routing-policy policy ospf3-out";
+            t.push(format!("{y} default-action policy-result reject"));
+            if o.default.is_some() || o.statics && d.routes6.iter().any(|r| r.net.len == 0) {
+                t.push("set / routing-policy prefix-set default-route-6 prefix ::/0 mask-length-range exact".into());
+                t.push(format!("{y} statement 10 match prefix-set default-route-6"));
+                t.push(format!("{y} statement 10 action policy-result {}", if o.default.is_some() { "accept" } else { "reject" }));
+            }
+            for (on, n, word) in [(o.statics, 20, "static"), (o.connected, 30, "local")] {
+                if on {
+                    t.push(format!("{y} statement {n} match protocol {word}"));
+                    t.push(format!("{y} statement {n} action policy-result accept"));
+                }
+            }
+            t.push(format!("{head} export-policy ospf3-out"));
+            if o.default == Some(true) {
+                notes.push("OSPFv3: SR Linux announces the default route only while the device has one itself".into());
+            }
         }
     }
     if let Some(o) = &d.ospf {
@@ -900,6 +932,9 @@ fn nokia(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
                     Some((a, b)) => t.extend([format!("{head} match transport {side}-port range start {a}"), format!("{head} match transport {side}-port range end {b}")]),
                     None => {}
                 }
+            }
+            if r.log {
+                t.push(format!("{head} action log true"));
             }
             t.push(format!("{head} action {}", if r.permit { "accept" } else { "drop" }));
         }

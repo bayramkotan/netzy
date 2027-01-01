@@ -330,8 +330,29 @@ pub fn lab_version(h: &mut dyn Host) -> Option<String> {
     }
 }
 
-/// The newest Netzy Lab this account can get.
+/// The packages of Netzy Lab stand on the page of netzy, under tags of their own: lab-v0.2.5.
+fn lab_open(h: &mut dyn Host) -> Option<String> {
+    let v = fetch(h, &format!("https://api.github.com/repos/{REPO}/releases?per_page=50")).ok()?;
+    let mut best: Option<String> = None;
+    for r in v.as_array()?.iter().filter(|r| r["draft"] != true && r["assets"].as_array().is_some_and(|a| !a.is_empty())) {
+        if let Some(t) = r["tag_name"].as_str().and_then(|t| t.strip_prefix("lab-v")) {
+            if best.as_ref().is_none_or(|b| newer(t, b)) {
+                best = Some(t.into());
+            }
+        }
+    }
+    best
+}
+
+fn lab_address(v: &str, file: &str) -> String {
+    format!("https://github.com/{REPO}/releases/download/lab-v{v}/{file}")
+}
+
+/// The newest Netzy Lab there is for everybody, and without one the newest this account can get.
 pub fn lab_latest(h: &mut dyn Host) -> Result<String, String> {
+    if let Some(v) = lab_open(h) {
+        return Ok(v);
+    }
     let r = catch(h, &["gh", "release", "view", "--repo", LAB, "--json", "tagName", "--jq", ".tagName"]);
     match r {
         Ok(t) if !t.trim().is_empty() => Ok(t.trim().trim_start_matches('v').to_string()),
@@ -357,7 +378,8 @@ fn by_package(h: &mut dyn Host, v: &str) -> String {
     .find(|x| h.exists(x.0))
     .map(|x| (x.1, x.2))
     .unwrap_or((format!("netzy-lab_v{v}_linux-x86_64.rpm"), "rpm -U"));
-    format!("Netzy Lab was installed as a package here, and the next package replaces it:\n    gh release download v{v} -R {LAB} -p {file} -D /tmp --clobber\n    sudo {with} /tmp/{file}")
+    let get = if lab_open(h).as_deref() == Some(v) { format!("curl -fL -o /tmp/{file} {}", lab_address(v, &file)) } else { format!("gh release download v{v} -R {LAB} -p {file} -D /tmp --clobber") };
+    format!("Netzy Lab was installed as a package here, and the next package replaces it:\n    {get}\n    sudo {with} /tmp/{file}")
 }
 
 /// Downloads Netzy Lab and installs it for this user.
@@ -367,12 +389,16 @@ pub fn lab_install(h: &mut dyn Host, v: &str, after: Option<u64>) -> Result<(), 
     if p.packaged {
         return Err(by_package(h, v));
     }
-    let asset = p.lab_asset(v).ok_or("Netzy Lab runs on 64-bit Linux and Windows")?;
+    let asset = p.lab_asset(v).ok_or("on this system Netzy Lab is not installed by nz; its packages are on https://github.com/bayramkotan/netzy/releases")?;
     let dir = p.temp();
     h.write(&p.join(&[&dir, "about.txt"]), "Files of netzy update. May be deleted.\n")?;
-    let tag = format!("v{v}");
-    catch(h, &["gh", "release", "download", &tag, "--repo", LAB, "--pattern", &asset, "--dir", &dir, "--clobber"])?;
     let file = p.join(&[&dir, &asset]);
+    if lab_open(h).as_deref() == Some(v) {
+        catch(h, &["curl", "-fsSL", "-o", &file, &lab_address(v, &asset)])?;
+    } else {
+        let tag = format!("v{v}");
+        catch(h, &["gh", "release", "download", &tag, "--repo", LAB, "--pattern", &asset, "--dir", &dir, "--clobber"])?;
+    }
     catch(h, &["tar", "-xf", &file, "-C", &dir])?;
     let made = p.join(&[&dir, asset.trim_end_matches(".tar.gz").trim_end_matches(".zip")]);
     if p.windows {
@@ -523,6 +549,7 @@ fn news(h: &mut dyn Host, from: &str) {
         .as_array()
         .into_iter()
         .flatten()
+        .filter(|r| !r["tag_name"].as_str().unwrap_or("").starts_with("lab-"))
         .filter(|r| newer(r["tag_name"].as_str().unwrap_or("0"), from))
         .map(|r| r["name"].as_str().filter(|n| !n.is_empty()).or(r["tag_name"].as_str()).unwrap_or("").to_string())
         .collect();
@@ -622,6 +649,8 @@ mod tests {
                 "v9.0.0".into()
             } else if c.contains("releases/latest") {
                 r#"{"tag_name":"v9.0.0"}"#.into()
+            } else if self.out.starts_with("open") && c.contains("/releases?") {
+                r#"[{"tag_name":"v9.9.0","assets":[1]},{"tag_name":"lab-v9.2.0","assets":[]},{"tag_name":"lab-v9.1.0","assets":[1]},{"tag_name":"lab-v9.0.9","assets":[1]}]"#.into()
             } else {
                 "[]".into()
             }))
@@ -646,6 +675,23 @@ mod tests {
         // It is still the one that opens.
         assert_eq!(gui(&mut h, None), Ok(0));
         assert_eq!(h.ran.last().unwrap(), "/usr/lib/netzy-lab/netzy_lab");
+    }
+
+    #[test]
+    fn everybody_gets_netzy_lab_without_an_account() {
+        let mut h = Pc {
+            os: "linux",
+            path: vec!["/usr/bin"],
+            files: HashMap::new(),
+            links: HashMap::new(),
+            ran: vec![],
+            out: "open".into(),
+        };
+        assert_eq!(lab_latest(&mut h), Ok("9.1.0".into()));
+        // The installation of this computer leaves nothing behind, and that is said; what matters is where the file came from.
+        assert!(lab_install(&mut h, "9.1.0", None).is_err());
+        assert!(h.ran.iter().any(|c| c.starts_with("curl -fsSL -o") && c.ends_with("/releases/download/lab-v9.1.0/netzy-lab_v9.1.0_linux-x86_64.tar.gz")), "{:?}", h.ran);
+        assert!(!h.ran.iter().any(|c| c.starts_with("gh ")), "{:?}", h.ran);
     }
 
     #[test]

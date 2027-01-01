@@ -82,12 +82,17 @@ const NO_NET: &str = "the real network is reached from a program on a computer: 
 const FILE: &str = "lab.netzy.json";
 
 /// name, arguments, explanation
-const COMMANDS: &[(&str, &str, &str)] = &[
+pub(crate) const COMMANDS: &[(&str, &str, &str)] = &[
     ("new", "[TEMPLATE]", "start a lab in this folder, empty or from a template"),
-    ("exams", "", "labs to practise for an exam, by level"),
+    ("certs", "", "the exams of the vendors with their codes, and how many labs there are for each"),
+    ("exams", "[EXAM]", "labs to practise, by level or for one exam: nz exams ccna"),
     ("exam", "[NAME [--vendor V] | leave]", "starts such a lab, in the words of any vendor; without a name: which tasks are done"),
     ("answer", "N [--do]", "what to type for task N; --do types it"),
-    ("plan", "[DEPT=PEOPLE...] [--branch NAME=PEOPLE] [--guests] [--two-lines] [--sturdy] [--six] [--vendor V]", "a whole network from a few answers, with the reasons; V can be mixed"),
+    ("calc", "ADDRESS[/LENGTH] [--split N]", "what an address of IPv4 or IPv6 says: network, mask, first and last, how many; --split 26 makes smaller networks"),
+    ("quiz", "[EXAM] [--vendor V] [--count N]", "questions about addresses, routes and commands, made anew each time"),
+    ("examples", "", "what is typed most often, as small examples"),
+    ("example", "NAME [--vendor V]", "such an example in the words of a vendor"),
+    ("plan", "[DEPT=PEOPLE...] [--branch NAME=PEOPLE] [--guests] [--two-lines] [--sturdy] [--vpn] [--six] [--vendor V]", "a whole network from a few answers, with the reasons; V can be mixed"),
     ("check", "", "look for mistakes in this lab, and test whether everybody reaches whom they should"),
     ("whatif", "[DEVICE | DEVICE DEVICE]", "what stops working when this device fails or this cable breaks; without a name: every one of them"),
     ("templates", "", "ready-made labs"),
@@ -126,7 +131,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("vendors", "", "whose devices there are"),
     ("load", "DEVICE FILE [--replace]", "type a configuration file into a device (- reads standard input)"),
     ("export", "[FOLDER]", "write the configuration of every device to a file"),
-    ("commands", "KIND [--vendor V]", "device commands this version knows"),
+    ("commands", "KIND [WORD...] [--vendor V]", "device commands this version knows, or those with these words; what the words mean when only one is left"),
     ("recipes", "", "templates with values to fill in, for one device"),
     ("recipe", "NAME [--set K=VALUE] [--to V]", "write the configuration of a template; NAME can also be a file of yours with {{values}}"),
     ("ports", "", "the console cables on this computer (USB, USB-C, RS-232)"),
@@ -142,6 +147,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
 ];
 
 struct Args {
+    split: Option<u8>,
     words: Vec<String>,
     json: bool,
     replace: bool,
@@ -166,6 +172,7 @@ struct Args {
     guests: bool,
     two_lines: bool,
     sturdy: bool,
+    vpn: bool,
     at: Option<(f64, f64)>,
     area: Option<(f64, f64)>,
     color: Option<u64>,
@@ -190,7 +197,7 @@ struct Args {
 }
 
 fn parse(list: &[String]) -> Result<Args, String> {
-    let mut a = Args { words: vec![], does: false, key: None, net: None, plain: false, remove: false, json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None, baud: 9600, save: false, yes: false, set: vec![], branch: vec![], guests: false, two_lines: false, sturdy: false, at: None, area: None, color: None, id: None, speed: None, step: false, udp: false, six: false, via: None, packets: false, packet: None, old: false, draw: false, community: None, snmp: 161 };
+    let mut a = Args { words: vec![], does: false, split: None, key: None, net: None, plain: false, remove: false, json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None, baud: 9600, save: false, yes: false, set: vec![], branch: vec![], guests: false, two_lines: false, sturdy: false, vpn: false, at: None, area: None, color: None, id: None, speed: None, step: false, udp: false, six: false, via: None, packets: false, packet: None, old: false, draw: false, community: None, snmp: 161 };
     let mut i = 0;
     let mut plain = false;
     while i < list.len() {
@@ -232,6 +239,7 @@ fn parse(list: &[String]) -> Result<Args, String> {
             "--guests" => a.guests = true,
             "--two-lines" => a.two_lines = true,
             "--sturdy" => a.sturdy = true,
+            "--vpn" => a.vpn = true,
             "--step" => a.step = true,
             "--udp" => a.udp = true,
             "--six" | "-6" => a.six = true,
@@ -261,6 +269,7 @@ fn parse(list: &[String]) -> Result<Args, String> {
             "--via" => a.via = Some(value()?),
             "--kind" => a.kind = Some(value()?),
             "--ports" => a.ports = Some(num(k, value()?)?),
+            "--split" => a.split = Some(num(k, value()?)?),
             "-n" | "--count" => a.count = Some(num(k, value()?)?),
             "--size" => a.size = Some(num(k, value()?)?),
             "--latency" => a.latency = Some(num(k, value()?)?),
@@ -762,7 +771,7 @@ impl App<'_> {
                         .collect()
                 };
                 let answers = json!({"groups": list(w.to_vec())?, "branches": list(a.branch.iter().map(String::as_str).collect())?, "guests": a.guests,
-                    "lines": if a.two_lines { 2 } else { 1 }, "sturdy": a.sturdy, "six": a.six, "vendor": a.vendor.as_deref().unwrap_or("cisco")});
+                    "lines": if a.two_lines { 2 } else { 1 }, "sturdy": a.sturdy, "six": a.six, "vpn": a.vpn, "keys": a.key.iter().collect::<Vec<_>>(), "vendor": a.vendor.as_deref().unwrap_or("cisco")});
                 let mut e = Engine::default();
                 let mut r = e.call(&json!({"op": "plan", "answers": answers}));
                 if r["ok"] != true {
@@ -776,6 +785,105 @@ impl App<'_> {
                     self.planned(&result);
                 }
             }
+            ("certs", []) => {
+                result = json!({"checked": crate::learn::CHECKED, "certs": crate::learn::certs()});
+                if !a.json {
+                    let mut maker = "";
+                    for x in crate::learn::certs() {
+                        let m = x["maker"].as_str().unwrap_or("");
+                        if m != maker {
+                            self.say(&self.paint("1", m));
+                            maker = m;
+                        }
+                        let codes: Vec<&str> = x["codes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                        self.say(&format!("  {:<11}{:<34}{:>3} labs  {}{}", x["id"].as_str().unwrap_or(""), x["name"].as_str().unwrap_or(""), x["labs"].as_array().map(Vec::len).unwrap_or(0), codes.join(", "), x["changes"].as_str().map(|d| format!("  (changes on {d})")).unwrap_or_default()));
+                    }
+                    self.say(&format!("Codes as of {}; ask the maker of an exam before you book it. nz exams NAME shows the labs for one of them.", crate::learn::CHECKED));
+                }
+            }
+            ("exams", [name]) => {
+                let c = crate::learn::cert(name)?;
+                let all = crate::exam::list();
+                let labs: Vec<Value> = c["labs"].as_array().into_iter().flatten().filter_map(|id| all.as_array()?.iter().find(|x| x["id"] == *id).cloned()).collect();
+                if !a.json {
+                    self.say(&self.paint("1", c["name"].as_str().unwrap_or("")));
+                    for x in &labs {
+                        self.say(&format!("  {:<18}{:>2} tasks  {}", x["id"].as_str().unwrap_or(""), x["tasks"], x["about"].as_str().unwrap_or("")));
+                    }
+                    self.say(&format!("Also asked there, and not in netzy yet: {}", c["later"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
+                    self.say(&format!("Start one: nz exam NAME --vendor {}", c["vendor"].as_str().unwrap_or("")));
+                }
+                result = json!(labs);
+            }
+            ("calc", w) if !w.is_empty() => {
+                result = crate::calc::calc(&w.join(" "), a.split)?;
+                if !a.json {
+                    for (k, name) in [("address", "address"), ("full", "in full"), ("kind", "kind"), ("network", "network"), ("mask", "mask"), ("wildcard", "wildcard"), ("first", "first"), ("last", "last"), ("broadcast", "broadcast"), ("hosts", "addresses"), ("bits", "bits"), ("reverse", "reverse name")] {
+                        if let Some(t) = result[k].as_str() {
+                            self.say(&format!("{name:<14}{t}"));
+                        }
+                    }
+                    if let Some(l) = result["parts"]["list"].as_array() {
+                        let n = result["parts"]["count"].as_str().unwrap_or("");
+                        self.say(&format!("{n} networks /{}:", result["parts"]["length"]));
+                        for x in l.iter().filter_map(Value::as_str) {
+                            self.say(&format!("  {x}"));
+                        }
+                        if n != l.len().to_string() {
+                            self.say("  ...");
+                        }
+                    }
+                }
+            }
+            ("examples", []) => {
+                result = crate::learn::list();
+                if !a.json {
+                    for x in result.as_array().into_iter().flatten() {
+                        self.say(&format!("  {:<15}{}", x["id"].as_str().unwrap_or(""), x["about"].as_str().unwrap_or("")));
+                    }
+                    self.say("See one: nz example NAME, for another vendor nz example NAME --vendor huawei");
+                }
+            }
+            ("example", [id]) => {
+                result = crate::learn::example(id, Vendor::read(a.vendor.as_deref().unwrap_or("cisco"))?)?;
+                if !a.json {
+                    self.say(result["config"].as_str().unwrap_or(""));
+                    for n in result["notes"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                        self.say(&self.paint("2", &format!("note: {n}")));
+                    }
+                }
+            }
+            ("quiz", w) if w.len() < 2 => {
+                let c = w.first().map(|n| crate::learn::cert(n)).transpose()?;
+                let name = a.vendor.clone().or(c.and_then(|c| c["vendor"].as_str().map(String::from)));
+                let v = Vendor::read(name.as_deref().unwrap_or("cisco"))?;
+                let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.as_nanos() as u64).unwrap_or(1);
+                let l = crate::learn::quiz(seed, a.count.unwrap_or(10).clamp(1, 100) as usize, c.and_then(|c| c["level"].as_u64()).unwrap_or(1), v);
+                if !a.json {
+                    let (mut good, mut asked) = (0, 0);
+                    for (k, x) in l.as_array().into_iter().flatten().enumerate() {
+                        self.say("");
+                        self.say(&self.paint("1", &format!("{}. {}", k + 1, crate::learn::say(x))));
+                        for (i, t) in x["choices"].as_array().into_iter().flatten().filter_map(Value::as_str).enumerate() {
+                            self.say(&format!("  {}) {}", i + 1, t.replace('\n', "\n     ")));
+                        }
+                        self.say("1, 2, 3 or 4; Enter alone ends:");
+                        let Some(t) = self.h.line().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) else { break };
+                        let right = x["right"].as_u64().unwrap_or(0) + 1;
+                        asked += 1;
+                        let why = crate::learn::why(x);
+                        let more = if why.is_empty() { String::new() } else { format!(": {why}") };
+                        if t.parse() == Ok(right) {
+                            good += 1;
+                            self.say(&self.paint("32", &format!("right{more}")));
+                        } else {
+                            self.say(&self.paint("31", &format!("it is {right}{more}")));
+                        }
+                    }
+                    self.say(&format!("{good} of {asked} right"));
+                }
+                result = l;
+            }
             ("exams", []) => {
                 // The list needs no lab in this folder.
                 result = Engine::default().call(&json!({"op": "exams"}))["result"].take();
@@ -786,7 +894,7 @@ impl App<'_> {
                             self.say(&format!("  {:<18}{:>2} tasks  {}", x["id"].as_str().unwrap_or(""), x["tasks"], x["about"].as_str().unwrap_or("")));
                         }
                     }
-                    self.say("Start one: nz exam NAME, for another vendor nz exam NAME --vendor huawei");
+                    self.say("Start one: nz exam NAME, for another vendor nz exam NAME --vendor huawei. For one exam: nz exams ccna; all of them: nz certs");
                 }
             }
             ("exam", ["leave"]) => {
@@ -1401,10 +1509,16 @@ impl App<'_> {
                 }
                 result = json!(files);
             }
-            ("commands", [k]) => {
+            ("commands", [k, rest @ ..]) => {
                 let kind = Kind::parse(k).ok_or("the kind is router, switch, l3switch or host")?;
                 let vendor = Vendor::parse(a.vendor.as_deref().unwrap_or("cisco")).ok_or_else(|| format!("the vendor is one of {}", Vendor::names()))?;
-                let list = commands(kind, vendor);
+                let mut list = commands(kind, vendor);
+                list.retain(|c| rest.iter().all(|w| c["command"].as_str().unwrap_or("").to_lowercase().split_whitespace().any(|x| x.starts_with(&w.to_lowercase()))));
+                if let ([c], false) = (&list[..], a.json || rest.is_empty()) {
+                    for w in crate::learn::words(vendor, c["command"].as_str().unwrap_or("")).as_array().into_iter().flatten() {
+                        self.say(format!("  {:<24}{}", w["word"].as_str().unwrap_or(""), w["help"].as_str().unwrap_or("")).trim_end());
+                    }
+                }
                 if !a.json {
                     let mut mode = String::new();
                     for c in &list {
@@ -1899,6 +2013,8 @@ impl App<'_> {
                 Line::Text(l) => (l, false),
                 Line::Finish(l) => (l, true),
                 Line::Cancel => continue,
+                // Ctrl D ends a text that is being pasted, and otherwise the session.
+                Line::End if self.h.tty() && self.lab()?.pasting(d, "console") => ("^D".into(), false),
                 Line::End => return Ok(0),
             };
             // `?` in a line that was piped in

@@ -75,7 +75,7 @@ impl Engine {
     /// Reads a saved lab. The second part lists configuration lines that did not work.
     pub fn load(v: &Value) -> Result<(Engine, Vec<Value>), String> {
         match v["netzy"].as_u64() {
-            Some(1..=17) => {}
+            Some(1..=18) => {}
             Some(_) => return Err("this lab was written by a newer netzy".into()),
             None => return Err("this is not a netzy lab".into()),
         }
@@ -209,6 +209,15 @@ impl Engine {
         let newer = |d: &Device| d.bgp.as_ref().is_some_and(|b| b.multi != (0, 0)) || d.acls.values().any(|a| a.rules.iter().any(|r| r.log)) || d.text.iter().chain(d.draft.iter().flatten()).any(|l| l.starts_with("deactivate "));
         let version = if l.devices.iter().any(newer) { 16 } else { version };
         let version = if l.devices.iter().any(|d| d.uses_marks() || !d.acls6.is_empty()) { 17 } else { version };
+        // What came with netzy 0.2.3: pasted remarks and policies of Junos, and the last vendors with communities, messages and rules for IPv6.
+        let last = |d: &Device| {
+            let v = d.vendor;
+            let marks = matches!(v, Vendor::Aruba | Vendor::Zte | Vendor::Nokia | Vendor::Mikrotik) && d.uses_marks();
+            let rules = matches!(v, Vendor::Zte | Vendor::Mikrotik) && !d.acls6.is_empty();
+            let logs = !matches!(v, Vendor::Cisco | Vendor::Arista) && d.acls.values().any(|a| a.rules.iter().any(|r| r.log));
+            marks || rules || logs || d.text.iter().chain(d.draft.iter().flatten()).any(|l| l.starts_with("annotate ") || l.contains(" ospf3 export ") || l.contains(" export-policy ospf3-"))
+        };
+        let version = if l.devices.iter().any(last) { 18 } else { version };
         let mut v = json!({"netzy": version, "name": l.name, "devices": devices, "links": links});
         if !l.exam.is_empty() {
             v["exam"] = json!(l.exam);
@@ -355,6 +364,8 @@ impl Engine {
             "statics": v.routes.iter().map(|r| json!({"network": r.net.to_string(), "via": r.via.map(|x| x.to_string()), "interface": r.out, "distance": r.distance, "name": r.name})).collect::<Vec<_>>(),
             "acls": v.acls.iter().map(|(n, a)| json!({"name": n, "basic": a.basic, "rules": a.rules.iter().map(|r| json!({"seq": r.seq, "permit": r.permit, "protocol": r.proto.name(), "from_port": r.sport.map(crate::acl::ports_text), "to_port": r.dport.map(crate::acl::ports_text),
                 "from": r.src.to_string(), "to": r.dst.to_string(), "hits": v.hits.get(&(n.clone(), r.seq)).copied().unwrap_or(0)})).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+            "acls6": v.acls6.iter().map(|(n, l)| json!({"name": n, "rules": l.iter().map(|r| json!({"seq": r.seq, "permit": r.permit, "protocol": if r.proto == crate::acl::Proto::Any { "ip" } else { r.proto.name() }, "from_port": r.sport.map(crate::acl::ports_text), "to_port": r.dport.map(crate::acl::ports_text),
+                "from": r.src.to_string(), "to": r.dst.to_string(), "hits": v.hits6.get(&(n.clone(), r.seq)).copied().unwrap_or(0)})).collect::<Vec<_>>()})).collect::<Vec<_>>(),
             "dhcp": {
                 "on": v.dhcp_on || !v.pools.is_empty() && matches!(v.vendor.twin(), Vendor::Cisco | Vendor::Arista),
                 "pools": v.pools.iter().map(|(n, p)| json!({
@@ -409,6 +420,11 @@ impl Engine {
     pub fn prompt(&mut self, d: usize, id: &str) -> String {
         let s = self.session(d, id).clone();
         dialect::prompt(&self.lab.devices[d], &s)
+    }
+
+    /// Is a whole configuration being typed here, until Ctrl D?
+    pub fn pasting(&mut self, d: usize, id: &str) -> bool {
+        self.session(d, id).paste.is_some()
     }
 
     /// The command that ends configuration mode, when the session is in it.
@@ -525,7 +541,7 @@ impl Engine {
     pub fn call(&mut self, q: &Value) -> Value {
         let r = self.answer(q);
         // Who asks for an address gets one as soon as somebody can give it.
-        let still = ["state", "events", "help", "complete", "prompt", "ping", "traceroute", "dump", "config", "talk", "capture", "advance", "nz", "decode", "protocols", "pair", "traffic", "record", "survey"];
+        let still = ["state", "events", "help", "complete", "prompt", "ping", "traceroute", "dump", "config", "talk", "capture", "advance", "nz", "decode", "protocols", "pair", "traffic", "record", "survey", "certs", "exams", "examples", "example", "words", "commands", "nz-commands", "quiz", "calc"];
         if r.is_ok() && !still.contains(&q["op"].as_str().unwrap_or("")) {
             self.lab.give_addresses();
         }
@@ -610,6 +626,17 @@ impl Engine {
                 Ok(json!(g.iter().enumerate().map(|(k, g)| json!({"from": g.from, "to": g.to, "reach": g.reach, "good": !missed.contains(&k)})).collect::<Vec<_>>()))
             }
             "exams" => Ok(crate::exam::list()),
+            "certs" => Ok(json!({"checked": crate::learn::CHECKED, "certs": crate::learn::certs()})),
+            "calc" => crate::calc::calc(text(q, "text")?, q["split"].as_u64().map(|n| n.min(255) as u8)),
+            "examples" => Ok(crate::learn::list()),
+            "example" => crate::learn::example(text(q, "id")?, vendor(q)?),
+            "words" => Ok(crate::learn::words(vendor(q)?, text(q, "command")?)),
+            "nz-commands" => Ok(json!(crate::cli::COMMANDS.iter().map(|c| json!({"name": c.0, "args": c.1, "about": c.2})).collect::<Vec<_>>())),
+            "quiz" => {
+                let v = vendor(q)?;
+                let n = q["count"].as_u64().unwrap_or(10).clamp(1, 100) as usize;
+                Ok(crate::learn::quiz(q["seed"].as_u64().ok_or("\"seed\" is a number the questions are made from")?, n, q["level"].as_u64().unwrap_or(1), v))
+            }
             "exam" => match q["id"].as_str() {
                 Some(id) => {
                     let to = q["vendor"].as_str().map(Vendor::read).transpose()?;
@@ -799,7 +826,13 @@ impl Engine {
                 let d = dev(self)?;
                 Ok(json!(self.complete(d, &id, q["line"].as_str().unwrap_or(""))))
             }
-            "commands" => Ok(json!(commands(Kind::parse(text(q, "kind")?).ok_or("the kind is router, switch, l3switch or host")?, vendor(q)?))),
+            "commands" => {
+                let mut l = commands(Kind::parse(text(q, "kind")?).ok_or("the kind is router, switch, l3switch or host")?, vendor(q)?);
+                for c in &mut l {
+                    c["topic"] = json!(crate::learn::topic(c["command"].as_str().unwrap_or("")));
+                }
+                Ok(json!(l))
+            }
             "config" => {
                 let d = &self.lab.devices[dev(self)?];
                 if let Some(to) = q["to"].as_str() {
@@ -1029,7 +1062,7 @@ pub const OPS: &[(&str, &str)] = &[
     ("exec", "device command (text or list) session?"), ("prompt", "device session?"), ("help", "device line? session?"),
     ("complete", "device line session?"), ("commands", "kind vendor?"), ("vendor", "device to"), ("convert", "text from? to? kind? ports?"),
     ("vendors", ""), ("wish", "device text (in Cisco's words)"), ("six", "try?"), ("vpn", "a b key? net? plain? try? remove?"), ("tunnels", ""), ("recipes", ""), ("recipe", "name values? to? ports? count?"), ("fill", "text values?"), ("whose", "text"), ("compare", "old new"), ("config", "device compact? to? ports?"), ("configure", "device text replace?"),
-    ("plan", "answers words? try?"), ("touched", ""), ("forget-plan", ""), ("goals", ""), ("exams", ""), ("exam", "id? vendor? try?"), ("exam-answer", "task"), ("exam-do", "task"), ("leave-exam", ""), ("risks", ""), ("whatif", "risk all?"), ("check", ""),
+    ("plan", "answers words? try?"), ("touched", ""), ("forget-plan", ""), ("goals", ""), ("exams", ""), ("certs", ""), ("examples", ""), ("example", "id vendor?"), ("words", "command vendor?"), ("nz-commands", ""), ("calc", "text split?"), ("quiz", "seed count? level? vendor?"), ("exam", "id? vendor? try?"), ("exam-answer", "task"), ("exam-do", "task"), ("leave-exam", ""), ("risks", ""), ("whatif", "risk all?"), ("check", ""),
     ("ping", "from to count? size? source? trace? six?"), ("traceroute", "from to size? source? trace? udp? six?"),
     ("offer", "device interface from? to? gateway? dns? (Cisco's words for wish)"), ("share", "device interfaces (Cisco's words for wish)"),
     ("protocols", ""), ("pair", "protocol"), ("traffic", ""), ("record", "base64 | packet"), ("survey", "found"), ("decode", "seq"), ("talk", "protocol device? to? vlan? brief?"), ("capture", "since? until? device? interface?"),

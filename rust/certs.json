@@ -1,0 +1,663 @@
+[
+ {
+  "id": "ccna",
+  "maker": "Cisco",
+  "vendor": "cisco",
+  "name": "CCNA",
+  "level": 1,
+  "codes": [
+   "200-301 CCNA"
+  ],
+  "labs": [
+   "subnets",
+   "first-router",
+   "vlans",
+   "between-vlans",
+   "one-port-router",
+   "static-routes",
+   "spare-route",
+   "home",
+   "far-dhcp",
+   "who-may",
+   "one-host",
+   "root",
+   "ipv6-first",
+   "repair-office",
+   "repair-home",
+   "repair-switches",
+   "ospf",
+   "bundle",
+   "two-gateways"
+  ],
+  "later": [
+   "Wi-Fi",
+   "QoS",
+   "API"
+  ],
+  "url": "https://www.cisco.com/site/us/en/learn/training-certifications/exams/index.html"
+ },
+ {
+  "id": "encor",
+  "maker": "Cisco",
+  "vendor": "cisco",
+  "name": "CCNP Enterprise \u00b7 ENCOR",
+  "level": 2,
+  "codes": [
+   "350-401 ENCOR"
+  ],
+  "labs": [
+   "repair-switches",
+   "who-may",
+   "root",
+   "bundle",
+   "two-gateways",
+   "ospf-areas",
+   "ospf-cost",
+   "ipv6",
+   "ibgp",
+   "two-providers",
+   "gre",
+   "safe-tunnel",
+   "repair-ospf",
+   "repair-campus"
+  ],
+  "later": [
+   "QoS",
+   "Multicast",
+   "VXLAN",
+   "SD-WAN",
+   "Wi-Fi",
+   "API"
+  ],
+  "url": "https://www.cisco.com/site/us/en/learn/training-certifications/exams/index.html"
+ },
+ {
+  "id": "enarsi",
+  "maker": "Cisco",
+  "vendor": "cisco",
+  "name": "CCNP Enterprise \u00b7 ENARSI",
+  "level": 2,
+  "codes": [
+   "300-410 ENARSI"
+  ],
+  "labs": [
+   "rip",
+   "eigrp",
+   "two-languages",
+   "eigrp-ospf",
+   "ospf-areas",
+   "ospf-cost",
+   "repair-ospf",
+   "two-providers",
+   "ibgp",
+   "bgp-summary",
+   "repair-bgp",
+   "marks",
+   "longer-path",
+   "ipv6",
+   "ipv6-tunnel",
+   "far-dhcp",
+   "gre",
+   "safe-tunnel"
+  ],
+  "later": [
+   "MPLS",
+   "DMVPN",
+   "VRF",
+   "BFD"
+  ],
+  "url": "https://www.cisco.com/site/us/en/learn/training-certifications/exams/index.html"
+ },
+ {
+  "id": "ccie-ei",
+  "maker": "Cisco",
+  "vendor": "cisco",
+  "name": "CCIE Enterprise Infrastructure",
+  "level": 3,
+  "codes": [
+   "350-401 ENCOR",
+   "Lab"
+  ],
+  "labs": [
+   "marks",
+   "longer-path",
+   "no-transit",
+   "reflector",
+   "isis-levels",
+   "isis-ospf",
+   "eigrp-ospf",
+   "ipv6-tunnel",
+   "branch",
+   "repair-providers",
+   "repair-campus",
+   "eigrp",
+   "two-languages",
+   "ibgp",
+   "bgp-summary",
+   "two-providers",
+   "ipv6"
+  ],
+  "later": [
+   "MPLS",
+   "Multicast",
+   "QoS",
+   "SD-WAN",
+   "SD-Access",
+   "API"
+  ],
+  "url": "https://www.cisco.com/site/us/en/learn/training-certifications/exams/index.html"
+ },
+ {
+  "id": "ccnp-sp",
+  "maker": "Cisco",
+  "vendor": "cisco",
+  "name": "CCNP Service Provider",
+  "level": 2,
+  "codes": [
+   "350-501 SPCOR",
+   "300-510 SPRI"
+  ],
+  "labs": [
+   "ospf-areas",
+   "isis-levels",
+   "isis-ospf",
+   "ibgp",
+   "reflector",
+   "two-providers",
+   "bgp-summary",
+   "marks",
+   "longer-path",
+   "no-transit",
+   "ipv6",
+   "repair-ospf",
+   "repair-bgp",
+   "repair-providers"
+  ],
+  "later": [
+   "IOS XR",
+   "MPLS",
+   "Segment Routing",
+   "Multicast"
+  ],
+  "url": "https://www.cisco.com/site/us/en/learn/training-certifications/exams/index.html"
+ },
+ {
+  "id": "ccie-sp",
+  "maker": "Cisco",
+  "vendor": "cisco",
+  "name": "CCIE Service Provider",
+  "level": 3,
+  "codes": [
+   "350-501 SPCOR",
+   "Lab"
+  ],
+  "labs": [
+   "isis-levels",
+   "isis-ospf",
+   "ibgp",
+   "reflector",
+   "two-providers",
+   "bgp-summary",
+   "marks",
+   "longer-path",
+   "no-transit",
+   "ipv6",
+   "repair-ospf",
+   "repair-bgp",
+   "repair-providers"
+  ],
+  "later": [
+   "IOS XR",
+   "MPLS",
+   "Segment Routing",
+   "EVPN",
+   "Multicast"
+  ],
+  "url": "https://www.cisco.com/site/us/en/learn/training-certifications/exams/index.html"
+ },
+ {
+  "id": "hcia",
+  "maker": "Huawei",
+  "vendor": "huawei",
+  "name": "HCIA-Datacom",
+  "level": 1,
+  "codes": [
+   "H12-811"
+  ],
+  "labs": [
+   "subnets",
+   "first-router",
+   "vlans",
+   "between-vlans",
+   "one-port-router",
+   "static-routes",
+   "spare-route",
+   "home",
+   "far-dhcp",
+   "who-may",
+   "one-host",
+   "root",
+   "ipv6-first",
+   "repair-office",
+   "repair-home",
+   "repair-switches",
+   "ospf",
+   "bundle"
+  ],
+  "later": [
+   "Wi-Fi",
+   "SNMP",
+   "API"
+  ],
+  "url": "https://e.huawei.com/en/talent/"
+ },
+ {
+  "id": "hcip",
+  "maker": "Huawei",
+  "vendor": "huawei",
+  "name": "HCIP-Datacom",
+  "level": 2,
+  "codes": [
+   "H12-821",
+   "H12-831"
+  ],
+  "labs": [
+   "root",
+   "bundle",
+   "two-gateways",
+   "ospf-areas",
+   "ospf-cost",
+   "ipv6",
+   "isis-levels",
+   "two-languages",
+   "two-providers",
+   "ibgp",
+   "bgp-summary",
+   "repair-ospf",
+   "repair-bgp",
+   "gre",
+   "safe-tunnel"
+  ],
+  "later": [
+   "MPLS",
+   "Multicast",
+   "BFD",
+   "Wi-Fi"
+  ],
+  "url": "https://e.huawei.com/en/talent/"
+ },
+ {
+  "id": "hcie",
+  "maker": "Huawei",
+  "vendor": "huawei",
+  "name": "HCIE-Datacom",
+  "level": 3,
+  "codes": [
+   "H12-891",
+   "Lab"
+  ],
+  "labs": [
+   "marks",
+   "longer-path",
+   "no-transit",
+   "reflector",
+   "isis-levels",
+   "isis-ospf",
+   "ipv6-tunnel",
+   "branch",
+   "repair-providers",
+   "repair-campus",
+   "two-providers",
+   "bgp-summary",
+   "ipv6"
+  ],
+  "later": [
+   "MPLS",
+   "Segment Routing",
+   "EVPN/VXLAN",
+   "SD-WAN",
+   "API"
+  ],
+  "url": "https://e.huawei.com/en/talent/"
+ },
+ {
+  "id": "jncia",
+  "maker": "Juniper",
+  "vendor": "juniper",
+  "name": "JNCIA-Junos",
+  "level": 1,
+  "codes": [
+   "JN0-106"
+  ],
+  "labs": [
+   "subnets",
+   "first-router",
+   "static-routes",
+   "spare-route",
+   "ospf",
+   "who-may",
+   "one-host",
+   "repair-home",
+   "ipv6-first"
+  ],
+  "later": [
+   "Junos J-Web",
+   "Class of Service"
+  ],
+  "url": "https://www.juniper.net/us/en/training/certification/"
+ },
+ {
+  "id": "jncis-ent",
+  "maker": "Juniper",
+  "vendor": "juniper",
+  "name": "JNCIS-ENT",
+  "level": 2,
+  "codes": [
+   "JN0-352"
+  ],
+  "labs": [
+   "vlans",
+   "between-vlans",
+   "repair-switches",
+   "root",
+   "bundle",
+   "two-gateways",
+   "ospf-areas",
+   "ospf-cost",
+   "isis-levels",
+   "two-providers",
+   "ibgp",
+   "gre",
+   "repair-ospf",
+   "repair-bgp"
+  ],
+  "later": [
+   "BFD",
+   "802.1X"
+  ],
+  "url": "https://www.juniper.net/us/en/training/certification/"
+ },
+ {
+  "id": "jncip-ent",
+  "maker": "Juniper",
+  "vendor": "juniper",
+  "name": "JNCIP-ENT",
+  "level": 2,
+  "codes": [
+   "JN0-650"
+  ],
+  "labs": [
+   "ospf-areas",
+   "ospf-cost",
+   "isis-ospf",
+   "ipv6",
+   "bgp-summary",
+   "marks",
+   "longer-path",
+   "no-transit",
+   "reflector",
+   "repair-providers"
+  ],
+  "later": [
+   "Multicast",
+   "EVPN/VXLAN",
+   "802.1X",
+   "Class of Service"
+  ],
+  "url": "https://www.juniper.net/us/en/training/certification/"
+ },
+ {
+  "id": "jncie-ent",
+  "maker": "Juniper",
+  "vendor": "juniper",
+  "name": "JNCIE-ENT",
+  "level": 3,
+  "codes": [
+   "JPR-946"
+  ],
+  "labs": [
+   "marks",
+   "longer-path",
+   "no-transit",
+   "reflector",
+   "isis-levels",
+   "isis-ospf",
+   "ipv6-tunnel",
+   "branch",
+   "repair-providers",
+   "repair-campus",
+   "ipv6"
+  ],
+  "later": [
+   "Multicast",
+   "EVPN/VXLAN",
+   "MPLS",
+   "Class of Service"
+  ],
+  "url": "https://www.juniper.net/us/en/training/certification/"
+ },
+ {
+  "id": "nrs1",
+  "maker": "Nokia",
+  "vendor": "nokia",
+  "name": "NRS I",
+  "level": 1,
+  "codes": [
+   "4A0-100"
+  ],
+  "labs": [
+   "subnets",
+   "first-router",
+   "vlans",
+   "between-vlans",
+   "static-routes",
+   "ospf",
+   "who-may",
+   "ipv6-first"
+  ],
+  "later": [
+   "SR OS",
+   "MPLS",
+   "VPLS"
+  ],
+  "url": "https://www.nokia.com/learning/exams/",
+  "changes": "2027-03-09"
+ },
+ {
+  "id": "nrs2",
+  "maker": "Nokia",
+  "vendor": "nokia",
+  "name": "NRS II",
+  "level": 2,
+  "codes": [
+   "4A0-112",
+   "4A0-113",
+   "4A0-114",
+   "4A0-103",
+   "4A0-104"
+  ],
+  "labs": [
+   "ospf-areas",
+   "ospf-cost",
+   "isis-levels",
+   "isis-ospf",
+   "two-providers",
+   "ibgp",
+   "bgp-summary",
+   "reflector",
+   "marks",
+   "ipv6"
+  ],
+  "later": [
+   "SR OS",
+   "MPLS",
+   "Segment Routing",
+   "EVPN"
+  ],
+  "url": "https://www.nokia.com/learning/exams/",
+  "changes": "2027-03-09"
+ },
+ {
+  "id": "aca",
+  "maker": "HPE Aruba",
+  "vendor": "aruba",
+  "name": "ACA Campus Access",
+  "level": 1,
+  "codes": [
+   "HPE6-A85"
+  ],
+  "labs": [
+   "subnets",
+   "first-router",
+   "vlans",
+   "between-vlans",
+   "static-routes",
+   "ospf",
+   "who-may",
+   "root",
+   "bundle",
+   "repair-switches"
+  ],
+  "later": [
+   "Wi-Fi",
+   "802.1X",
+   "Aruba Central"
+  ],
+  "url": "https://certification-learning.hpe.com/"
+ },
+ {
+  "id": "aca-sw",
+  "maker": "HPE Aruba",
+  "vendor": "aruba",
+  "name": "ACA Switching",
+  "level": 1,
+  "codes": [
+   "HPE6-A86"
+  ],
+  "labs": [
+   "vlans",
+   "between-vlans",
+   "root",
+   "bundle",
+   "two-gateways",
+   "static-routes",
+   "ospf",
+   "repair-switches"
+  ],
+  "later": [
+   "VSF",
+   "VSX",
+   "Aruba Central"
+  ],
+  "url": "https://certification-learning.hpe.com/"
+ },
+ {
+  "id": "acp",
+  "maker": "HPE Aruba",
+  "vendor": "aruba",
+  "name": "ACP Campus Access",
+  "level": 2,
+  "codes": [
+   "HPE7-A01"
+  ],
+  "labs": [
+   "root",
+   "bundle",
+   "two-gateways",
+   "ospf-areas",
+   "ospf-cost",
+   "two-providers",
+   "ibgp",
+   "ipv6",
+   "repair-campus",
+   "repair-ospf"
+  ],
+  "later": [
+   "Wi-Fi",
+   "802.1X",
+   "VXLAN",
+   "QoS"
+  ],
+  "url": "https://certification-learning.hpe.com/"
+ },
+ {
+  "id": "mtcna",
+  "maker": "MikroTik",
+  "vendor": "mikrotik",
+  "name": "MTCNA",
+  "level": 1,
+  "codes": [],
+  "labs": [
+   "subnets",
+   "first-router",
+   "home",
+   "static-routes",
+   "spare-route",
+   "who-may",
+   "one-host",
+   "repair-home"
+  ],
+  "later": [
+   "Wi-Fi",
+   "QoS",
+   "PPPoE"
+  ],
+  "url": "https://mikrotik.com/training/"
+ },
+ {
+  "id": "mtcre",
+  "maker": "MikroTik",
+  "vendor": "mikrotik",
+  "name": "MTCRE",
+  "level": 2,
+  "codes": [],
+  "labs": [
+   "spare-route",
+   "ospf",
+   "ospf-areas",
+   "ospf-cost",
+   "repair-ospf",
+   "gre",
+   "safe-tunnel"
+  ],
+  "later": [
+   "Policy routing"
+  ],
+  "url": "https://mikrotik.com/training/"
+ },
+ {
+  "id": "network",
+  "maker": "CompTIA",
+  "vendor": "cisco",
+  "name": "Network+",
+  "level": 1,
+  "codes": [
+   "N10-009"
+  ],
+  "labs": [
+   "subnets",
+   "first-router",
+   "vlans",
+   "between-vlans",
+   "one-port-router",
+   "static-routes",
+   "spare-route",
+   "home",
+   "far-dhcp",
+   "who-may",
+   "one-host",
+   "root",
+   "ipv6-first",
+   "repair-office",
+   "repair-home",
+   "repair-switches",
+   "bundle"
+  ],
+  "later": [
+   "Wi-Fi",
+   "802.1X",
+   "Cloud"
+  ],
+  "url": "https://www.comptia.org/en-em/certifications/network/"
+ }
+]

@@ -37,6 +37,7 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "USIVRALDBXKTYZWM689" "" "tracert A.B.C.D" "tracert"
     "USIVRALDBXKTYZWM689" "" "display version" "d-ver"
     "USIVRALDBXKTYZWM689" "" "display clock" "d-clock"
+    "USIVRALDBXKTYZWM689" "" "display logbuffer" "d-log"
     "USIVRALDBXKTYZWM689" "" "display history-command" "d-hist"
     "USIVRALDBXKTYZWM689" "" "display current-configuration" "d-cur"
     "USIVRALDBXKTYZWM689" "" "display current-configuration interface IFACE" "d-cur-if"
@@ -679,7 +680,7 @@ static SECTIONS: &[(&str, &str)] = &[
 const PEER_LATER: &str = "allow-as-loop as-path-filter bfd fake-as filter-policy public-as-only \
                           route-limit tracking valid-ttl-hops";
 const DISPLAY_LATER: &str = "aaa acl alarm arp bfd bgp bridge cpu-usage current device dhcp diagnostic-information dns elabel environment esn eth-trunk fan fib \
-    firewall http icmp igmp interface ip ipsec ipv6 isis lacp license local-user logbuffer mac-address memory-usage mpls multicast nat ntp-service \
+    firewall http icmp igmp interface ip ipsec ipv6 isis lacp license local-user mac-address memory-usage mpls multicast nat ntp-service \
     ospf patch pki port power qos rip router rsa schedule snmp-agent ssh stack startup stp tcp telnet temperature traffic transceiver \
     trapbuffer udp user-interface users vlan vrrp wlan";
 
@@ -1770,6 +1771,7 @@ impl Lab {
                 let s = (self.now - dev.booted) / 1_000_000;
                 t.push(format!("{} uptime is {} day, {} hour, {} minute", dev.hostname, s / 86_400, s / 3600 % 24, s / 60 % 60));
             }
+            "d-log" => t.extend(dev.journal.iter().cloned()),
             "d-clock" => {
                 let s = self.now / 1_000_000;
                 t.push(format!("{:02}:{:02}:{:02}, simulated time since the lab started", s / 3600, s / 60 % 60, s % 60));
@@ -2114,7 +2116,7 @@ static HELP: &[(&str, &str)] = &[
     ("reboot", "Restart the device"), ("fast", "Restart without saving"), ("arp", "ARP table"), ("reset arp", "Clear ARP entries"), ("all", "All entries"),
     ("dynamic", "Learned entries"), ("counters", "Clear statistics"), ("terminal", "Terminal functions"), ("monitor", "Show messages on this terminal"),
     ("screen-length", "Lines on one screen"), ("temporary", "For this session only"), ("undo", "Cancel a setting"), ("ping", "Send echo requests"),
-    ("tracert", "Trace the route to a host"), ("display", "Show information"), ("version", "Software and hardware"), ("clock", "Simulated time"),
+    ("tracert", "Trace the route to a host"), ("display", "Show information"), ("version", "Software and hardware"), ("clock", "Simulated time"), ("logbuffer", "Messages of the device"),
     ("history-command", "Commands of this session"), ("current-configuration", "The configuration in use"), ("this", "The configuration of this view"),
     ("interface", "Interfaces"), ("brief", "Summary"), ("description", "Descriptions"), ("ip", "IP settings"), ("routing-table", "Routing table"),
     ("protocol", "Routes of one origin"), ("static", "Static routes"), ("direct", "Connected networks"), ("vlan", "Virtual LANs"), ("port", "Port settings"),
@@ -2233,7 +2235,7 @@ static HELP: &[(&str, &str)] = &[
     ("<1-99>", "Number of the proposal, the lowest is asked first"),
 ];
 
-fn help_text(line: &str, word: &str) -> &'static str {
+pub(crate) fn help_text(line: &str, word: &str) -> &'static str {
     let full = format!("{} {word}", line.trim_end()).to_lowercase();
     HELP.iter()
         .filter(|(k, _)| *k == word || full.ends_with(&format!(" {}", k.to_lowercase())))
@@ -2277,6 +2279,8 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
             "stp" => words(l, if l.contains(" instance ") { 4 } else { 2 }),
             "ip" if l.starts_with("ip pool ") => words(l, 3),
             "ip" if l.starts_with("ip ip-prefix ") || l.starts_with("ip prefix-list ") || l.starts_with("ip community-") => l.into(),
+            // Another next router is another route.
+            "ip" if l.starts_with("ip route-static ") => l.split(" preference ").next().unwrap().into(),
             "ip" => words(l, 4),
             _ => l.to_string(),
         }

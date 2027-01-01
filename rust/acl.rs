@@ -114,10 +114,6 @@ pub struct Acl {
 pub const ANY: Net = Net { ip: Ip::UNSPECIFIED, len: 0 };
 
 impl Vendor {
-    /// Rules with `log`.
-    pub fn acl_logs(self) -> bool {
-        matches!(self, Vendor::Cisco | Vendor::Arista)
-    }
     /// What happens to a packet that no rule mentions.
     pub fn acl_rest(self) -> bool {
         matches!(self, Vendor::Huawei | Vendor::Comware | Vendor::Mikrotik | Vendor::Nokia)
@@ -174,11 +170,11 @@ fn address(w: &[&str]) -> Option<(Net, usize)> {
 }
 
 /// The rest of a rule behind permit or deny.
-fn tail(logs: bool, basic: bool, text: &str) -> Result<Rule, &'static str> {
+fn tail(basic: bool, text: &str) -> Result<Rule, &'static str> {
     let low = text.to_lowercase();
     let mut w: Vec<&str> = low.split_whitespace().collect();
     let mut r = Rule { seq: 0, permit: true, proto: Proto::Any, src: ANY, dst: ANY, sport: None, dport: None, log: false };
-    if matches!(w.last(), Some(&("log" | "log-input"))) && logs {
+    if matches!(w.last(), Some(&("log" | "log-input"))) {
         r.log = true;
         w.pop();
     }
@@ -319,6 +315,9 @@ fn vrp_rule(basic: bool, r: &Rule) -> String {
     if let Some(p) = r.dport {
         l += &format!(" destination-port {}", compared(Vendor::Huawei, r.proto == Proto::Udp, p));
     }
+    if r.log {
+        l += " logging";
+    }
     l
 }
 
@@ -366,12 +365,8 @@ pub fn new_name(to: Vendor, name: &str, basic: bool) -> String {
     }
 }
 
-pub fn convert(n: &mut Device, from: Vendor, notes: &mut Vec<String>) {
+pub fn convert(n: &mut Device, from: Vendor) {
     let to = n.vendor;
-    if !to.acl_logs() && n.acls.values().any(|a| a.rules.iter().any(|r| r.log)) {
-        notes.push(format!("Access lists: messages of single rules (log) were left out: netzy does not write it for {} yet", to.language()));
-        n.acls.values_mut().flat_map(|a| &mut a.rules).for_each(|r| r.log = false);
-    }
     let huawei = to.family() == Vendor::Huawei;
     let old = std::mem::take(&mut n.acls);
     n.hits.clear();
@@ -456,7 +451,7 @@ impl Lab {
             // access-list 101 permit ip any any
             "acl-line-permit" | "acl-line-deny" => {
                 let basic = a[0].parse::<u32>().is_ok_and(|n| n < 100);
-                match tail(v.acl_logs(), basic, &a[1]) {
+                match tail(basic, &a[1]) {
                     Ok(r) => {
                         let l = dev.acls.entry(a[0].clone()).or_default();
                         l.basic = basic;
@@ -503,7 +498,7 @@ impl Lab {
                     "remark" => return ok(),
                     _ => return wrong("invalid"),
                 };
-                match tail(v.acl_logs(), list.basic, &text.1) {
+                match tail(list.basic, &text.1) {
                     Ok(r) => {
                         let r = Rule { permit, ..r };
                         let same = |x: &Rule| Rule { seq: 0, ..x.clone() } == Rule { seq: 0, ..r.clone() };
@@ -539,6 +534,11 @@ impl Lab {
                     w.remove(0);
                 }
                 while !w.is_empty() {
+                    if w[0] == "logging" {
+                        r.log = true;
+                        w.remove(0);
+                        continue;
+                    }
                     if matches!(w[0], "source-port" | "destination-port") && !list.basic {
                         if !matches!(r.proto, Proto::Tcp | Proto::Udp) {
                             return wrong("invalid");
@@ -554,7 +554,7 @@ impl Lab {
                     }
                     let source = "source".starts_with(w[0]) && w[0].len() > 1;
                     if !source && !("destination".starts_with(w[0]) && w[0].len() > 2 && !list.basic) {
-                        return wrong(if ["icmp-type", "logging", "counting", "time-range", "dscp", "fragment", "vpn-instance", "established", "tcp-flag"].contains(&w[0]) { "later" } else { "invalid" });
+                        return wrong(if ["icmp-type", "counting", "time-range", "dscp", "fragment", "vpn-instance", "established", "tcp-flag"].contains(&w[0]) { "later" } else { "invalid" });
                     }
                     let Some((n, k)) = address(&w[1..]) else { return wrong(if w.len() < 2 { "incomplete" } else { "invalid" }) };
                     *(if source { &mut r.src } else { &mut r.dst }) = n;
@@ -617,9 +617,19 @@ impl Lab {
             Some(r) => {
                 *self.devices[d].hits.entry((name.clone(), r.seq)).or_default() += 1;
                 if r.log {
+                    let port = self.devices[d].ifaces[i].name.clone();
+                    let v = self.devices[d].vendor;
                     let (from, to) = p.ports().filter(|_| matches!(proto, Proto::Tcp | Proto::Udp)).map(|(a, b)| (format!("({a})"), format!("({b})"))).unwrap_or_default();
                     let what = if matches!(proto, Proto::Icmp) { "DP" } else { "P" };
-                    let t = format!("%SEC-6-IPACCESSLOG{what}: list {name} {} {} {}{from} -> {}{to}, 1 packet", if r.permit { "permitted" } else { "denied" }, proto.name(), p.src, p.dst);
+                    let bare = p.ports().filter(|_| matches!(proto, Proto::Tcp | Proto::Udp));
+                    let t = match v {
+                        Vendor::Huawei => format!("%ACLE/4/ACLLOG: Acl {name} {} {} {}{from} -> {}{to} (1 packets)", if r.permit { "permit" } else { "deny" }, proto.name(), p.src, p.dst),
+                        Vendor::Comware => format!("%FILTER/6/FILTER_IPV4_EXECUTION: ACL={name}; Rule={}; SrcIPAddr={}; DstIPAddr={}; Protocol={}; MatchCount=1; Event={}", r.seq, p.src, p.dst, proto.name().to_uppercase(), if r.permit { "Permit" } else { "Deny" }),
+                        Vendor::Juniper => { let (a, b) = bare.unwrap_or((0, 0)); format!("PFE_FW_SYSLOG_IP: FW: {port} {} {} {} {} {a} {b} (1 packets)", if r.permit { "A" } else { "D" }, proto.name(), p.src, p.dst) }
+                        Vendor::Mikrotik => { let w = |x: Option<u16>| x.map(|x| format!(":{x}")).unwrap_or_default(); format!("firewall,info forward: {}:{port}, proto {}, {}{}->{}{}", if inbound { "in" } else { "out" }, proto.name().to_uppercase(), p.src, w(bare.map(|x| x.0)), p.dst, w(bare.map(|x| x.1))) }
+                        Vendor::Nokia => format!("acl|{}|{name} entry {} {} {} {}{from} -> {}{to} on {port}", if r.permit { "accept" } else { "drop" }, r.seq, proto.name(), if inbound { "input" } else { "output" }, p.src, p.dst),
+                        _ => format!("%SEC-6-IPACCESSLOG{what}: list {name} {} {} {}{from} -> {}{to}, 1 packet", if r.permit { "permitted" } else { "denied" }, proto.name(), p.src, p.dst),
+                    };
                     self.note_down(d, t);
                 }
                 (r.permit, format!("rule {} of {name}", r.seq))

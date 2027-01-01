@@ -205,6 +205,30 @@ impl Lab {
                     dev.communities.remove(&a[0]);
                 }
             }
+            "ru-cl-s" | "ru-cl-d-s" | "ru-no-cl-s" => {
+                // The numbers only say the order.
+                let at = (a[1].parse::<usize>().unwrap_or(10).div_ceil(10)).saturating_sub(1);
+                let same = a[1].parse::<usize>().is_ok_and(|n| n % 10 == 0);
+                let new = if id == "ru-no-cl-s" {
+                    None
+                } else {
+                    match a[2].split_whitespace().map(crate::extra::read).collect::<Option<Vec<u32>>>().filter(|l| !l.is_empty()) {
+                        Some(all) => Some(crate::extra::Marked { permit: id == "ru-cl-s", all }),
+                        None => return no("A community is two numbers, such as 65001:100."),
+                    }
+                };
+                let l = dev.communities.entry(a[0].clone()).or_default();
+                let at = at.min(l.len());
+                if same && at < l.len() {
+                    l.remove(at);
+                }
+                if let Some(m) = new {
+                    l.insert(at, m);
+                }
+                if l.is_empty() {
+                    dev.communities.remove(&a[0]);
+                }
+            }
             "ru-no-cl" => {
                 if dev.communities.remove(&a[0]).is_none() {
                     return no("There is no such community list.");

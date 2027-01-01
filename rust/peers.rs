@@ -417,8 +417,8 @@ pub(crate) fn ros(d: &Device, t: &mut Vec<String>, notes: &mut Vec<String>) {
     }
     t.extend(b.nets.iter().map(|n| format!("/ip firewall address-list add list=bgp-networks address={n}")));
     let share: Vec<&str> = [(b.connected, "connected"), (b.statics, "static"), (b.ospf, "ospf")].into_iter().filter(|x| x.0).map(|x| x.1).chain(b.share.iter().map(|s| s.name())).collect();
-    for (k, (ip, x)) in b.peers.iter().enumerate() {
-        let mut l = format!("/routing bgp connection add name=peer{} remote.address={ip} remote.as={} as={} local.role={}", k + 1, x.asn, b.asn, if x.client { "ibgp-rr" } else { sorts(d, x.asn) });
+    for (ip, x) in &b.peers {
+        let mut l = format!("/routing bgp connection add name=peer-{ip} remote.address={ip} remote.as={} as={} local.role={}", x.asn, b.asn, if x.client { "ibgp-rr" } else { sorts(d, x.asn) });
         let mut p = |k: &str, v: String| l += &format!(" {k}={v}");
         b.id.into_iter().for_each(|i| p("router-id", i.to_string()));
         if let Some(a) = x.source.as_ref().and_then(|s| address_of(d, s)) {

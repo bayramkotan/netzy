@@ -20,6 +20,10 @@ pub struct Answers {
     pub sturdy: bool,
     /// IPv6 beside IPv4.
     pub six: bool,
+    /// Branches come over the internet, encrypted, and not over lines of their own.
+    pub vpn: bool,
+    /// Keys for the tunnels, where the program around makes them. They are not part of the answers that are kept.
+    pub keys: Vec<String>,
     pub vendors: [Vendor; 4],
 }
 
@@ -73,6 +77,8 @@ impl Answers {
             lines: v["lines"].as_u64().unwrap_or(1).clamp(1, 2) as u32,
             sturdy: v["sturdy"].as_bool().unwrap_or(false),
             six: v["six"].as_bool().unwrap_or(false),
+            vpn: v["vpn"].as_bool().unwrap_or(false),
+            keys: v["keys"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|k| (8..=63).contains(&k.len()) && k.chars().all(|c| c.is_ascii_alphanumeric())).map(String::from).collect(),
             vendors,
         })
     }
@@ -86,7 +92,7 @@ impl Answers {
         } else {
             json!(PARTS.iter().zip(&self.vendors).map(|(p, v)| (p.to_string(), json!(v.name()))).collect::<serde_json::Map<_, _>>())
         };
-        json!({"name": self.name, "groups": list(&self.groups), "branches": list(&self.branches), "guests": self.guests, "lines": self.lines, "sturdy": self.sturdy, "six": self.six, "vendor": vendor})
+        json!({"name": self.name, "groups": list(&self.groups), "branches": list(&self.branches), "guests": self.guests, "lines": self.lines, "sturdy": self.sturdy, "six": self.six, "vpn": self.vpn, "vendor": vendor})
     }
 }
 
@@ -327,6 +333,16 @@ pub fn plan(q: &Answers, words: &Value) -> Result<Plan, String> {
     let (y_net, y_isp, y_edge, y_core, y_sw, y_pc) = (0.0, 150.0, 350.0, 530.0, if small { 540.0 } else { 730.0 }, if small { 740.0 } else { 930.0 });
 
     let role = |v: usize| q.vendors[v];
+    let vpn = q.vpn && !branches.is_empty();
+    if vpn {
+        // Both ends need a language they share, and the way out needs translation.
+        if let Some(v) = [role(0), role(3)].into_iter().find(|v| !v.encrypts() || !v.translates()) {
+            return Err(format!("netzy does not know encrypted tunnels of {} yet: choose another vendor, or branches with lines of their own", v.language()));
+        }
+        if matches!((role(0), role(3)), (Vendor::Juniper, Vendor::Mikrotik) | (Vendor::Mikrotik, Vendor::Juniper)) {
+            return Err("Junos and RouterOS encrypt tunnels in ways that do not fit together here: choose other vendors, or branches with lines of their own".into());
+        }
+    }
     let mut parts: Vec<(usize, Vendor)> = vec![];
     let mut steps: Vec<Value> = vec![];
     let mut subnets: Vec<Value> = vec![];
@@ -343,7 +359,7 @@ pub fn plan(q: &Answers, words: &Value) -> Result<Plan, String> {
             d
         })
         .collect();
-    let isps: Vec<usize> = (0..q.lines).map(|k| s.device(&if q.lines == 1 { "ISP".into() } else { format!("ISP{}", k + 1) }, Kind::Router, 4, if q.lines == 1 { mid } else { mid + gap.min(330.0) * (k as f64 - 0.5) }, y_isp)).collect();
+    let isps: Vec<usize> = (0..q.lines).map(|k| s.device(&if q.lines == 1 { "ISP".into() } else { format!("ISP{}", k + 1) }, Kind::Router, 4 + if vpn && k == 0 { branches.len() } else { 0 }, if q.lines == 1 { mid } else { mid + gap.min(330.0) * (k as f64 - 0.5) }, y_isp)).collect();
     let mut outside: Vec<(usize, String)> = vec![];
     for (k, isp) in isps.iter().enumerate() {
         let edge = edges[if double { k } else { 0 }];
@@ -543,9 +559,22 @@ pub fn plan(q: &Answers, words: &Value) -> Result<Plan, String> {
         let (r, w) = (s.device(&format!("{b}-R"), Kind::Router, 4, x, y_core), s.device(&format!("{b}-SW"), Kind::Switch, ports, x, y_sw));
         parts.extend([(r, role(3)), (w, role(3))]);
         s.routes(r, area);
-        for (e, edge) in edges.iter().enumerate() {
-            let (a, c) = (s.take(*edge), s.take(r));
-            s.line((*edge, a), (r, c), area, e == 1);
+        if vpn {
+            // A line of its own to the internet, and its own translation.
+            let (a, c) = (s.take(isps[0]), s.take(r));
+            let (o, me) = (s.port(isps[0], a), s.port(r, c));
+            let low = 64 + 4 * k as u8;
+            let isp_name = s.lab.devices[isps[0]].name.clone();
+            s.say(isps[0], &[&format!("interface {o}"), &format!(" ip address {} 255.255.255.252", Ip::new(198, 51, 100, low + 1)), " no shutdown"]);
+            s.say(r, &[&format!("interface {me}"), &format!(" description {isp_name}"), &format!(" ip address {} 255.255.255.252", Ip::new(198, 51, 100, low + 2)), " no shutdown", &format!("ip route 0.0.0.0 0.0.0.0 {}", Ip::new(198, 51, 100, low + 1))]);
+            s.say(r, &["ip access-list standard INSIDE", " permit 10.0.0.0 0.255.255.255", " permit 172.16.0.0 0.15.255.255", &format!("ip nat inside source list INSIDE interface {me} overload")]);
+            outside.push((r, me));
+            s.wire((isps[0], a), (r, c));
+        } else {
+            for (e, edge) in edges.iter().enumerate() {
+                let (a, c) = (s.take(*edge), s.take(r));
+                s.line((*edge, a), (r, c), area, e == 1);
+            }
         }
         let i = s.take(r);
         let p = s.port(r, i);
@@ -590,7 +619,7 @@ pub fn plan(q: &Answers, words: &Value) -> Result<Plan, String> {
         why("guests", json!({}), names(&s, &l), "rules");
     }
     if !branches.is_empty() {
-        why(if double { "branches_two" } else { "branches" }, json!({"count": branches.len()}), names(&s, &far.iter().map(|f| f.0).collect::<Vec<_>>()), "addresses");
+        why(if vpn { "vpn" } else if double { "branches_two" } else { "branches" }, json!({"count": branches.len()}), names(&s, &far.iter().map(|f| f.0).collect::<Vec<_>>()), if vpn { "vpn" } else { "addresses" });
     }
     if !small {
         let l: Vec<usize> = edges.iter().chain(&cores).copied().chain(if double { floor.clone() } else { vec![] }).chain(far.iter().map(|f| f.0)).collect();
@@ -661,10 +690,10 @@ pub fn plan(q: &Answers, words: &Value) -> Result<Plan, String> {
             trial(Some((e1, &isp)), None, false);
         }
         if let Some(b) = branches.first() {
-            trial(Some((&format!("{}-R", b.0), e1)), None, true);
+            if vpn { trial(Some((&format!("{}-R", b.0), &isp)), None, false) } else { trial(Some((&format!("{}-R", b.0), e1)), None, true) }
         }
     } else {
-        trial(Some((e1, &isp)), None, q.lines == 2);
+        trial(Some((e1, &isp)), None, q.lines == 2 && !vpn);
         if small {
             trial(Some((sw1, e1)), None, false);
         } else {
@@ -696,6 +725,24 @@ pub fn plan(q: &Answers, words: &Value) -> Result<Plan, String> {
         if let Some((_, v)) = parts.iter().find(|p| p.0 == d) {
             // Its remarks are about small differences between vendors; this design does not depend on them.
             lab.change_vendor(d, *v);
+        }
+    }
+    if vpn {
+        // The tunnels: every branch to every way out of the head office. OSPF finds the ways through them.
+        let mut count = 0;
+        for (k, (x, _)) in far.iter().enumerate() {
+            let area = if areas { k as u32 + 1 } else { 0 };
+            for (e, edge) in edges.iter().take(if double { isps.len() } else { 1 }).enumerate() {
+                let key = if q.keys.is_empty() { crate::tunnel::new_key()? } else { q.keys[count % q.keys.len()].clone() };
+                count += 1;
+                let mut p = lab.vpn(*edge, *x, Some(&key), None, true)?;
+                for (_, lines) in &mut p.steps {
+                    lines.retain(|l| !l.starts_with("ip route ") && !l.starts_with("redistribute "));
+                    let tunnel = lines.iter().find(|l| l.starts_with("interface Tunnel")).cloned().unwrap_or_default();
+                    lines.extend([tunnel, format!("ip ospf 1 area {area}"), format!("ip ospf cost {}", if e == 0 { 20 } else { 200 }), "exit".into()]);
+                }
+                lab.vpn_make(p, false)?;
+            }
         }
     }
     if q.six {

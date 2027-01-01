@@ -1021,7 +1021,7 @@ pub fn config(d: &Device) -> Vec<String> {
                 x.key.iter().for_each(|k| p(format!("password plaintext {k}")));
                 x.timers.iter().for_each(|(k, h)| p(format!("timers {k} {h}")));
                 inner.push(format!("{}neighbor {ip} activate", if x.active == Some(false) { "no " } else { "" }));
-                for (on, w) in [(x.next_self, "next-hop-self".to_string()), (x.weight.is_some(), format!("weight {}", x.weight.unwrap_or(0))), (x.default, "default-originate".into()), (x.client, "route-reflector-client".into()), (x.soft, "soft-reconfiguration inbound".into())] {
+                for (on, w) in [(x.next_self, "next-hop-self".to_string()), (x.weight.is_some(), format!("weight {}", x.weight.unwrap_or(0))), (x.default, "default-originate".into()), (x.client, "route-reflector-client".into()), (x.soft, "soft-reconfiguration inbound".into()), (x.community, "send-community standard".into())] {
                     if on {
                         inner.push(format!("neighbor {ip} {w}"));
                     }
@@ -1052,16 +1052,39 @@ pub fn config(d: &Device) -> Vec<String> {
 /// `names`: old and new names of the interfaces.
 pub fn convert(n: &mut Device, from: Vendor, names: &[(String, String)], notes: &mut Vec<String>) {
     let to = n.vendor;
-    if n.uses_marks() && !to.marks() {
-        notes.push(format!("Rules for routes: communities were left out, and the steps that look for them: netzy does not write them for {} yet", to.language()));
-        n.communities.clear();
-        for l in n.policies.values_mut() {
-            l.retain(|s| s.comm.is_empty());
-            l.iter_mut().for_each(|s| (s.marks, s.add) = (vec![], false));
+    if to == Vendor::Zte && n.communities.keys().any(|k| !k.parse::<u8>().is_ok_and(|n| (1..100).contains(&n))) {
+        // Lists have numbers there, no names.
+        for name in n.communities.keys().filter(|k| !k.parse::<u8>().is_ok_and(|n| (1..100).contains(&n))).cloned().collect::<Vec<_>>() {
+            let l = n.communities.remove(&name).unwrap();
+            // The same name always gets the same number, so that what is asked for again is not made twice.
+            let first = name.bytes().fold(0u32, |a, b| (a * 31 + b as u32) % 99);
+            let free = (0..99).map(|k| ((first + k) % 99 + 1).to_string()).find(|x| n.communities.get(x).is_none_or(|o| o.iter().any(|m| l.contains(m)))).unwrap_or("99".into());
+            n.policies.values_mut().flatten().filter(|s| s.comm == name).for_each(|s| s.comm = free.clone());
+            notes.push(format!("Rules for routes: the community list {name} is called {free} there"));
+            n.communities.insert(free, l);
         }
     }
-    if to == Vendor::Juniper && n.communities.values().flatten().any(|m| !m.permit) {
-        notes.push("Rules for routes: lines of community lists that refuse were left out: Junos only has names for what is looked for".into());
+    if to == Vendor::Nokia {
+        let odd: Vec<String> = n.communities.iter().filter(|x| crate::extra::srl_set(x.1).is_none()).map(|x| x.0.clone()).collect();
+        for name in odd {
+            // One step for each line that looks for something of its own.
+            let l: Vec<crate::extra::Marked> = n.communities.remove(&name).unwrap().into_iter().filter(|m| m.permit).collect();
+            let part = |k: usize| format!("{name}-{}", k + 1);
+            for steps in n.policies.values_mut() {
+                while let Some(k) = steps.iter().position(|s| s.comm == name) {
+                    let s = steps.remove(k);
+                    steps.splice(k..k, (0..l.len()).map(|i| crate::rules::Step { comm: part(i), ..s.clone() }).collect::<Vec<_>>());
+                    steps.iter_mut().enumerate().for_each(|(k, s)| s.seq = (k as u32 + 1) * 10);
+                }
+            }
+            for (i, m) in l.into_iter().enumerate() {
+                n.communities.insert(part(i), vec![m]);
+            }
+            notes.push(format!("Rules for routes: the community list {name} became one set for each line; what it refuses was left out"));
+        }
+    }
+    if matches!(to, Vendor::Juniper | Vendor::Mikrotik) && n.communities.values().flatten().any(|m| !m.permit) {
+        notes.push(format!("Rules for routes: lines of community lists that refuse were left out: {} only says what is looked for", to.language()));
         n.communities.values_mut().for_each(|l| l.retain(|m| m.permit));
         n.communities.retain(|_, l| !l.is_empty());
     }
@@ -1115,7 +1138,7 @@ pub fn convert(n: &mut Device, from: Vendor, names: &[(String, String)], notes: 
             b.peers.values_mut().for_each(|p| (p.off, p.active) = (p.off || p.active == Some(false), None));
         }
         b.groups.clear();
-        b.peers.values_mut().for_each(|p| (p.group, p.community) = (None, false));
+        b.peers.values_mut().for_each(|p| p.group = None);
     }
     if to.written() {
         crate::policy::alone(b, to, notes);

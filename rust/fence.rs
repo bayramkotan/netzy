@@ -1,4 +1,4 @@
-//! Access lists for IPv6: which packets may pass an interface, in the words of every vendor but ZTE and MikroTik.
+//! Access lists for IPv6: which packets may pass an interface, in the words of every vendor.
 //! What neighbours ask each other on a cable is never held up.
 use crate::acl::{compare, compared, new_name, port, ports, ports_text, Ports, Proto};
 use crate::igp::Words;
@@ -18,12 +18,6 @@ pub struct Rule6 {
 }
 
 pub const ANY6: Net6 = Net6 { ip: Ip6::UNSPECIFIED, len: 0 };
-
-impl Vendor {
-    pub fn fences6(self) -> bool {
-        !matches!(self, Vendor::Zte | Vendor::Mikrotik)
-    }
-}
 
 fn read_proto(w: &str) -> Option<Proto> {
     match w {
@@ -166,6 +160,7 @@ pub(crate) fn config(d: &Device) -> Vec<String> {
             Vendor::Comware => (format!("acl ipv6 advanced name {name}"), " ", "#"),
             Vendor::Aruba => (format!("access-list ipv6 {name}"), "    ", ""),
             Vendor::Arista => (format!("ipv6 access-list {name}"), "   ", "!"),
+            Vendor::Zte => (format!("ipv6-access-list {name}"), " ", "!"),
             _ => (format!("ipv6 access-list {name}"), " ", "!"),
         };
         t.push(head);
@@ -175,6 +170,7 @@ pub(crate) fn config(d: &Device) -> Vec<String> {
                 _ if usual || v.family() == Vendor::Huawei => String::new(),
                 Vendor::Cisco => format!("sequence {} ", r.seq),
                 Vendor::Dell => format!("seq {} ", r.seq),
+                Vendor::Zte => format!("rule {} ", r.seq),
                 _ => format!("{} ", r.seq),
             };
             format!("{pad}{n}{}", line(v, r))
@@ -232,8 +228,12 @@ pub(crate) fn words(w: &mut Words, v: Vendor) {
             w.see("USIVRALDBXKTYZWM689", "display acl ipv6 all", "fe-show");
             w.see("USIVRALDBXKTYZWM689", "display acl ipv6 name WORD", "fe-show");
         }
-        _ if v.fences6() && !v.written() => {
-            let list = if v == Vendor::Aruba { "access-list ipv6" } else { "ipv6 access-list" };
+        _ if !v.written() => {
+            let list = match v {
+                Vendor::Aruba => "access-list ipv6",
+                Vendor::Zte => "ipv6-access-list",
+                _ => "ipv6 access-list",
+            };
             w.see("C", &format!("{list} WORD"), "fe-list");
             w.see("C", &format!("no {list} WORD"), "fe-no-list");
             for act in ["permit", "deny"] {
@@ -244,10 +244,20 @@ pub(crate) fn words(w: &mut Words, v: Vendor) {
             let n = match v {
                 Vendor::Cisco => "sequence <1-2147483647>",
                 Vendor::Dell => "seq <1-2147483647>",
+                Vendor::Zte => "rule <1-2147483647>",
                 _ => "<1-2147483647>",
             };
             w.see("9", &format!("{n} LINE"), "fe-rule-n");
             w.see("9", &format!("no {n}"), "fe-no-n");
+            if v == Vendor::Zte {
+                for (way, id) in [("ingress", "in"), ("egress", "out")] {
+                    w.see("C", &format!("ipv6-access-group interface IFACE {way} WORD"), &format!("fe-at-{id}"));
+                    w.see("C", &format!("no ipv6-access-group interface IFACE {way} WORD"), &format!("fe-no-at-{id}"));
+                }
+                w.see("UP", "show ipv6-access-lists", "fe-show");
+                w.see("UP", "show ipv6-access-lists name WORD", "fe-show");
+                return;
+            }
             for way in ["in", "out"] {
                 let at: Vec<String> = match v {
                     Vendor::Aruba => vec![format!("apply access-list ipv6 WORD {way}"), format!("apply access-list ipv6 WORD routed-{way}")],
@@ -294,15 +304,19 @@ impl Lab {
                     return no("rejected", "Error: The ACL does not exist.");
                 }
             }
-            "fe-in" | "fe-out" | "fe-no-in" | "fe-no-out" => {
-                let At::If(names) = &s.at else { return Reply::default() };
-                for n in names.clone() {
+            "fe-in" | "fe-out" | "fe-no-in" | "fe-no-out" | "fe-at-in" | "fe-at-out" | "fe-no-at-in" | "fe-no-at-out" => {
+                let (names, a) = match &s.at {
+                    _ if id.contains("-at-") => (vec![a[0].clone()], &a[1..]),
+                    At::If(names) => (names.clone(), a),
+                    _ => return Reply::default(),
+                };
+                for n in names {
                     let Some(i) = dev.iface(&n) else { continue };
                     if dev.is_switchport(i) {
                         return no("rejected", if huawei { "Error: netzy filters only at interfaces with an address." } else { "% netzy filters only at interfaces with an address" });
                     }
                     let f = &mut dev.ifaces[i];
-                    *(if id.ends_with("in") { &mut f.acl6_in } else { &mut f.acl6_out }) = (!id.contains("no")).then(|| a[0].clone());
+                    *(if id.ends_with("in") { &mut f.acl6_in } else { &mut f.acl6_out }) = (!id.starts_with("fe-no")).then(|| a[0].clone());
                 }
             }
             "fe-show" => {
@@ -369,16 +383,10 @@ impl Lab {
     }
 }
 
-pub(crate) fn convert(n: &mut Device, from: Vendor, notes: &mut Vec<String>) {
+pub(crate) fn convert(n: &mut Device, from: Vendor) {
     let to = n.vendor;
     n.hits6.clear();
     if n.acls6.is_empty() && n.ifaces.iter().all(|f| f.acl6_in.is_none() && f.acl6_out.is_none()) {
-        return;
-    }
-    if !to.fences6() {
-        n.acls6.clear();
-        n.ifaces.iter_mut().for_each(|f| (f.acl6_in, f.acl6_out) = (None, None));
-        notes.push(format!("Access lists for IPv6 were left out, and nothing is held up: netzy does not write them for {} yet", to.language()));
         return;
     }
     let name = |x: &String| new_name(to, x, false);
@@ -398,6 +406,77 @@ pub(crate) fn convert(n: &mut Device, from: Vendor, notes: &mut Vec<String>) {
             *x = name(x);
         }
     }
+}
+
+// ---- RouterOS ----
+
+/// Rules stand at their interface there, one after another.
+pub(crate) fn ros(d: &Device, iface: &dyn Fn(&Iface) -> String, t: &mut Vec<String>) {
+    for f in &d.ifaces {
+        for (way, a) in [("in", &f.acl6_in), ("out", &f.acl6_out)] {
+            let Some((name, l)) = a.as_ref().and_then(|a| d.acls6.get_key_value(a)) else { continue };
+            for r in l {
+                let mut x = format!("/ipv6 firewall filter add chain=forward {way}-interface={}", iface(f));
+                for (w, n) in [("src", r.src), ("dst", r.dst)] {
+                    if n.len > 0 {
+                        x += &format!(" {w}-address={n}");
+                    }
+                }
+                if r.proto != Proto::Any {
+                    x += &format!(" protocol={}", if r.proto == Proto::Icmp { "icmpv6" } else { r.proto.name() });
+                }
+                x += &r.sport.map(|p| format!(" src-port={}", ports_text(p))).unwrap_or_default();
+                x += &r.dport.map(|p| format!(" dst-port={}", ports_text(p))).unwrap_or_default();
+                t.push(format!("{x} action={} comment={name}", if r.permit { "accept" } else { "drop" }));
+            }
+        }
+    }
+}
+
+/// One rule of RouterOS at a device: its interface and way, its properties. Err: what does not fit.
+pub(crate) fn ros_read(n: &mut Device, get: &dyn Fn(&str) -> String) -> Result<(), String> {
+    let (from, to) = (get("in-interface"), get("out-interface"));
+    if get("chain") != "forward" {
+        return Err(format!("chain {}: netzy filters what is routed, chain forward", get("chain")));
+    }
+    if !from.is_empty() && !to.is_empty() {
+        return Err("netzy checks one interface in a rule, in-interface or out-interface".into());
+    }
+    let proto = match get("protocol").as_str() {
+        "" => Proto::Any,
+        "icmpv6" => Proto::Icmp,
+        w => Proto::read(w).unwrap_or(Proto::Any),
+    };
+    if (!get("src-port").is_empty() || !get("dst-port").is_empty()) && !matches!(proto, Proto::Tcp | Proto::Udp) {
+        return Err("ports need protocol=tcp or protocol=udp".into());
+    }
+    let net = |w: &str| Net6::parse(&get(w)).map(|n| n.network()).unwrap_or(ANY6);
+    let rule = Rule6 { seq: 0, permit: matches!(get("action").as_str(), "" | "accept"), proto, src: net("src-address"), dst: net("dst-address"), sport: ports(&get("src-port")), dport: ports(&get("dst-port")) };
+    let on: Vec<usize> = (0..n.ifaces.len()).filter(|i| { let f = &n.ifaces[*i]; if from.is_empty() && to.is_empty() { !f.six.nets.is_empty() } else { f.name == from || f.name == to } }).collect();
+    if on.is_empty() {
+        return Err(format!("there is no interface {from}{to}"));
+    }
+    let label = get("comment");
+    for i in on {
+        let f = &mut n.ifaces[i];
+        let used = if to.is_empty() { &mut f.acl6_in } else { &mut f.acl6_out };
+        let fresh = used.is_none();
+        let name = used
+            .get_or_insert_with(|| {
+                let good = !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
+                if good { label.clone() } else { format!("{}-{}", if to.is_empty() { "IN6" } else { "OUT6" }, f.name) }
+            })
+            .clone();
+        // The same list at a second interface is written a second time here.
+        let again = fresh && n.acls6.contains_key(&name);
+        let l = n.acls6.entry(name).or_default();
+        if again || l.iter().any(|x| Rule6 { seq: 0, ..x.clone() } == rule) {
+            continue;
+        }
+        let seq = l.last().map(|x| x.seq).unwrap_or(0) + 10;
+        l.push(Rule6 { seq, ..rule.clone() });
+    }
+    Ok(())
 }
 
 // ---- Junos and SR Linux ----

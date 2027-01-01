@@ -8,6 +8,21 @@ netzy is a network engine in one small program. Routers and switches of eleven v
 
 ![nz trace follows a ping from one office to another: into the VPN, encrypted through the internet, and out at the other end](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/trace.png)
 
+## Netzy Lab
+
+Prefer to see it? Netzy Lab is the graphical program around this engine: a bench with real sockets, the terminals of eleven vendors, 43 labs to prepare for CCNA, CCNP, CCIE and others, and an explanation for every packet.
+
+[![Netzy Lab: a small company at work, with an explanation of the packet on the cable](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/simulation.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md)
+
+| | | |
+|:-:|:-:|:-:|
+| [![A network planned from a few answers](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/built.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) | [![One packet of an HTTPS conversation, byte by byte](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/protocols.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) | [![Labs sorted by exam](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/exams.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) |
+| From answers to a network | Every packet, byte by byte | Labs for exams |
+
+**[Everything it can do, with pictures](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md)** · **[Download for Windows, macOS and Linux](https://github.com/bayramkotan/netzy/releases?q=lab-v&expanded=true)** · or `nz gui`
+
+It is closed source and free of charge on computers; this engine stays open source.
+
 ## What it is good for
 
 - **Learning and teaching.** `nz live` shows a network at work, slowly enough to read along, and says why each packet goes where it goes.
@@ -124,9 +139,14 @@ The lab is one readable file, `lab.netzy.json`, that fits in Git. `nz load R1 ro
 
 | Learn | |
 |---|---|
-| `nz exams` | 18 labs to prepare for an exam, in three levels |
+| `nz certs` | the exams of seven makers with their codes (as of 1 January 2027), and how many labs there are for each |
+| `nz exams` `nz exams ccna` | 43 labs in three levels, or those for one exam and what it asks that is not simulated here |
 | `nz exam ospf --vendor juniper` | open one on the devices of any vendor that can do it; `nz exam` shows its tasks and which are done |
 | `nz answer 2` | how a task is solved, in the words of that vendor; `--do` does it |
+| `nz calc 192.168.1.10/24 --split 26` | what an address of IPv4 or IPv6 says, and the smaller networks it makes |
+| `nz quiz ccna` | questions about addresses, routes, ports and configurations, made anew each time |
+| `nz examples` `nz example vlan --vendor nokia` | 38 small configurations in the words of any vendor |
+| `nz commands router ospf cost` | the commands with these words, and what the words mean when only one is left |
 
 | Files | |
 |---|---|
@@ -140,7 +160,7 @@ The lab is one readable file, `lab.netzy.json`, that fits in Git. `nz load R1 ro
 | `nz ports` `nz terminal` `nz backup` `nz push` | a real device over its console cable or SSH |
 | `nz discover --draw` | look into the real network, and make a lab of it |
 
-`nz gui` opens the lab in Netzy Lab, the graphical program (not public yet). `nz help` lists everything, `nz help COMMAND` explains one, and `--json` prints results for programs.
+`nz gui` opens the lab in Netzy Lab, the graphical program, and installs it first when it is not there. `nz help` lists everything, `nz help COMMAND` explains one, and `--json` prints results for programs.
 
 ## Ready-made labs
 
@@ -173,6 +193,7 @@ $ nz plan Sales=30 IT=8 --branch Izmir=12 --guests --two-lines --sturdy --vendor
 - Everything in the middle exists twice, and every switch has a cable to both. If one breaks, the traffic goes the other way by itself.
   SW1, SW2, CORE1, CORE2
 ...
+$ nz plan Sales=30 --branch Izmir=12 --vpn    the branch over the internet, in an encrypted tunnel
 $ nz check                  mistakes in this lab, and whether everybody reaches whom they should
 $ nz whatif                 breaks every device and every cable once, on a copy, and says what stops
 stops          SW1 fails: SALES-1 -x-> INTERNET, ...
@@ -268,20 +289,20 @@ It asks who is there, which of ten usual ports are open, and, where a device ans
 | EIGRP | the composite metric with bandwidth and delay, successors and spare ways, `variance`, routes from outside, topology table; only on Cisco, as on real devices |
 | Redistribution | connected and static routes, OSPF, RIP, EIGRP and IS-IS into each other and into BGP, in the words of every vendor. Cisco wants a metric for RIP and EIGRP and tells nothing without one. A network goes through any number of protocols one after another: `nz new three-languages` |
 | IPv4 | ARP and proxy ARP, longest match, static, default and floating static routes, subinterfaces (802.1Q), VLAN interfaces, loopbacks, secondary addresses, TTL |
-| Access lists | permit and deny by source, destination and protocol (ip, icmp, tcp, udp), in or out at interfaces with an address: Cisco, Arista and Aruba lists, Huawei and HPE `acl`, Junos firewall filters, SR Linux ACLs, RouterOS `/ip firewall filter` in the forward chain. A dropped packet names the rule. Ports of TCP and UDP (`eq`, `range`, `gt`, `lt`) in all eleven languages; `log` on Cisco and Arista writes a message that `show logging` shows; `neq` is not simulated |
+| Access lists | permit and deny by source, destination and protocol (ip, icmp, tcp, udp), in or out at interfaces with an address: Cisco, Arista and Aruba lists, Huawei and HPE `acl`, Junos firewall filters, SR Linux ACLs, RouterOS `/ip firewall filter` in the forward chain. A dropped packet names the rule. Ports of TCP and UDP (`eq`, `range`, `gt`, `lt`) in all eleven languages; `log` writes a message that the device shows in its own way, on all of them; `neq` is not simulated |
 | DHCP | address pools with exclusions, gateway and name server, relays, and computers that ask (`ip dhcp`); in the words of every vendor. SR Linux has only the relay. Lease times are read and not simulated |
 | NAT | many computers behind the address of an interface (overload, masquerade): Cisco with inside, outside and route-maps for two lines, Arista, Huawei, HPE, Junos (as on SRX), RouterOS, Ruijie and ZTE. AOS-CX, SR Linux and OS10 do not translate, and say so. Port forwarding and fixed addresses (static NAT) on Cisco, Arista, Huawei, HPE, RouterOS, Ruijie and ZTE; `nz talk http OUT 203.0.113.1:8080` knocks at another port |
 | Bundles | several cables as one: LACP (active, passive) or without asking (on); `channel-group`, `eth-trunk`, `port link-aggregation group`, as switch port or with an address. Every conversation stays on one cable, and when a cable fails the others go on. A member that does not fit is not used, and says why. In the words of all eleven vendors: `lag 1` on Aruba and Nokia, `ae1` on Juniper, `/interface bonding` on MikroTik |
 | Programs | DNS, HTTP, HTTPS (TLS 1.3), SMTP, IMAP, FTP, SIP with voice, SSH, NTP, SNMP, syslog, TFTP, RADIUS and plain TCP from one device to another, as real packets that take the ways of the lab, with its lists and its translation. The device asked plays the server; a server that has the service switched off refuses |
-| BGP | `router bgp`, `bgp`: sessions inside and between AS, several hops, source interface, next-hop-self, weight, default-originate, networks and redistribution; the shortest path wins, and another one takes over when a line fails. A session that does not come up is explained: `R2 is AS 65002, not 65009`. Prefix lists and route-maps for each neighbour and direction, with local preference, MED, weight, AS path and next hop, passwords, timers, summary networks and route reflectors, everywhere in the own words: `route-policy` on Huawei and HPE, `policy-statement` on Junos, `routing-policy` on SR Linux, `/routing filter rule` on RouterOS. Peer groups and what a neighbour is told and says on Cisco, Arista, Huawei and H3C/HPE. Several equally good ways at once (`maximum-paths`, `maximum load-balancing`, `multipath`) on all but RouterOS. Communities are set, matched, sent and obeyed (`no-export`, `no-advertise`) on Cisco, Arista, Ruijie, Dell, Huawei, H3C/HPE and Juniper. For IPv4 only; BFD is not simulated. In the words of all eleven vendors; a weight for a neighbour exists on Cisco, Arista, Huawei, HPE and Aruba |
-| IPv6 | addresses by hand, EUI-64 or by themselves (SLAAC with router advertisements), neighbour discovery, static routes, ping and traceroute on all eleven vendors; OSPFv3 with areas on all eleven too. Access lists for IPv6 on all but ZTE and RouterOS. NAT and `ip inspect` look at IPv4 only: `nz check` says where IPv6 passes them by, and `nz six` leaves such networks out |
-| VPN | tunnels between two routers: GRE on all but SR Linux, encrypted with IPsec on Cisco, Arista, Huawei, HPE, Juniper, MikroTik and Ruijie (a shared key, AES, SHA-2, Diffie-Hellman groups), also without GRE on all of these but MikroTik; Junos encrypts only without it. Packets really go through: wrapped, sent by the route of the outer address, unwrapped at the other end; OSPF runs over them. A tunnel that does not work says why: another key, another cipher, no route. The agreement on the key is worked out from both configurations and not played as packets; IPv6 does not go through a tunnel. SR Linux has none here |
+| BGP | `router bgp`, `bgp`: sessions inside and between AS, several hops, source interface, next-hop-self, weight, default-originate, networks and redistribution; the shortest path wins, and another one takes over when a line fails. A session that does not come up is explained: `R2 is AS 65002, not 65009`. Prefix lists and route-maps for each neighbour and direction, with local preference, MED, weight, AS path and next hop, passwords, timers, summary networks and route reflectors, everywhere in the own words: `route-policy` on Huawei and HPE, `policy-statement` on Junos, `routing-policy` on SR Linux, `/routing filter rule` on RouterOS. Peer groups and what a neighbour is told and says on Cisco, Arista, Huawei and H3C/HPE. Several equally good ways at once (`maximum-paths`, `maximum load-balancing`, `multipath`) on all but RouterOS. Communities are set, matched, sent and obeyed (`no-export`, `no-advertise`) on all eleven. For IPv4 only; BFD is not simulated. In the words of all eleven vendors; a weight for a neighbour exists on Cisco, Arista, Huawei, HPE and Aruba |
+| IPv6 | addresses by hand, EUI-64 or by themselves (SLAAC with router advertisements), neighbour discovery, static routes, ping and traceroute on all eleven vendors; OSPFv3 with areas on all eleven too. Access lists for IPv6 on all eleven. NAT and `ip inspect` look at IPv4 only: `nz check` says where IPv6 passes them by, and `nz six` leaves such networks out |
+| VPN | tunnels between two routers: GRE on all but SR Linux, encrypted with IPsec on Cisco, Arista, Huawei, HPE, Juniper, MikroTik and Ruijie (a shared key, AES, SHA-2, Diffie-Hellman groups), also without GRE on all of these but MikroTik; Junos encrypts only without it. Packets really go through: wrapped, sent by the route of the outer address, unwrapped at the other end; OSPF runs over them. A tunnel that does not work says why: another key, another cipher, no route. The agreement on the key is worked out from both configurations and not played as packets. IPv6 goes through GRE tunnels, and OSPFv3 over them. SR Linux has none here |
 | LLDP, CDP | who is at the other end of a cable. As on real devices LLDP is off on Cisco, Huawei and H3C/HPE until somebody switches it on (`lldp run`, `lldp enable`, `lldp global enable`); a silent neighbour is named with the command that is missing there. CDP on Cisco |
 | Shared gateway | VRRP, and HSRP on Cisco: priority, preemption, one hardware address for the group; when the first router fails the other takes over and the computers go on. VRRP in the words of all eleven vendors |
 | To watch only | the messages of IKEv2, WireGuard and the four messages of a Wi-Fi password: played as real packets between the devices of the lab. WireGuard and Wi-Fi cannot be configured yet, and change no route |
 | ICMP | ping, traceroute, unreachable, time exceeded |
 | Command language | Cisco IOS: about 360 commands with abbreviations, `?`, Tab, `do`, `no`, `interface range`, output filters (`\| include`) and the messages of the device. `nz commands router` lists them, `--vendor` those of the others. Huawei VRP: about 360 commands with views, `display`, `undo`, `display this` and hybrid ports; `nz add router R1 --vendor huawei`, `nz commands router --vendor huawei`. Arista EOS (about 310) and HPE Comware (about 350) have their own forms: `ip address 10.0.0.1/24`, `port access vlan 10`; their tables look like those of Cisco and Huawei. Aruba AOS-CX (about 170) has its own commands and tables |
-| A draft first | Juniper Junos and Nokia SR Linux change a draft: `set`, `delete`, `edit`, `show \| compare`, `commit check`, `commit confirmed`, `rollback 1`, on Junos also `rename`, `copy`, `insert`, `replace pattern`, `deactivate` and `activate`; `enter candidate`, `diff`, `commit now`, `save startup`. A mistake stops the commit and says where it is. Configurations are read as `set` lines or as blocks |
+| A draft first | Juniper Junos and Nokia SR Linux change a draft: `set`, `delete`, `edit`, `show \| compare`, `commit check`, `commit confirmed`, `rollback 1`, on Junos also `load` from the terminal, `annotate`, `rename`, `copy`, `insert`, `replace pattern`, `deactivate` and `activate`; `enter candidate`, `diff`, `commit now`, `save startup`. A mistake stops the commit and says where it is. Configurations are read as `set` lines or as blocks |
 | Menus | MikroTik RouterOS 7: `/ip address add`, `set [find interface=ether1]`, `remove`, `print`, `/export`. Bridges with VLAN filtering, VLAN interfaces, routes, OSPF; every change works at once and is kept |
 | Between vendors | `nz convert FILE` translates a configuration and lists every line it could not carry over. `nz vendor R1 huawei` exchanges a device in the lab; cables and configuration stay |
 
@@ -338,6 +359,8 @@ Every operation is a JSON request, `{"op": "ping", "from": "PC1", "to": "PC2"}`,
 | `exec` `prompt` `help` `complete` `commands` | a device terminal: output, prompt, kind of error, log messages; several sessions per device |
 | `config` `configure` `convert` `compare` | read, write, translate and compare configurations |
 | `vendors` `recipes` `recipe` `fill` | templates with values |
+| `calc` | what an address says |
+| `certs` `examples` `example` `words` `nz-commands` `quiz` | exams with their labs; small configurations; what the words of a command mean; questions from a seed |
 | `exams` `exam` `exam-answer` `exam-do` `leave-exam` | labs with tasks; what the network does decides whether a task is done |
 | `plan` `goals` `check` `risks` `whatif` | a network from answers; who should reach whom; mistakes with a repair; what fails when something breaks |
 | `wish` | configuration lines in Cisco's words, as the commands of a device of any vendor |

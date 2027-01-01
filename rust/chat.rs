@@ -615,9 +615,9 @@ fn packet(p: &Packet) -> Vec<u8> {
             }
         },
         L4::Wrap(w) => {
-            let inner = packet(&w.inner);
             match w.esp {
-                None => (47, [vec![0, 0, 8, 0], inner].concat()),
+                None if w.six.is_some() => (47, [vec![0, 0, 0x86, 0xdd], w.six.as_ref().unwrap().bytes()].concat()),
+                None => (47, [vec![0, 0, 8, 0], packet(&w.inner)].concat()),
                 // Nobody can read it: noise of the right length.
                 Some((id, n)) => (50, [id.to_be_bytes().to_vec(), n.to_be_bytes().to_vec(), crate::apps::noise(n, p.size as usize - 28)].concat()),
             }

@@ -1,0 +1,648 @@
+[
+ {
+  "id": "address",
+  "topic": "ip",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 192.168.1.1 255.255.255.0",
+   "no shutdown"
+  ]
+ },
+ {
+  "id": "two-addresses",
+  "topic": "ip",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 192.168.1.1 255.255.255.0",
+   "ip address 192.168.2.1 255.255.255.0 secondary",
+   "no shutdown"
+  ]
+ },
+ {
+  "id": "loopback",
+  "topic": "ip",
+  "kind": "router",
+  "text": [
+   "interface Loopback0",
+   "ip address 10.255.0.1 255.255.255.255"
+  ]
+ },
+ {
+  "id": "description",
+  "topic": "ip",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "description To the provider",
+   "ip address 203.0.113.2 255.255.255.252",
+   "no shutdown"
+  ]
+ },
+ {
+  "id": "default-route",
+  "topic": "routing",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 203.0.113.2 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "ip route 0.0.0.0 0.0.0.0 203.0.113.1"
+  ]
+ },
+ {
+  "id": "static-route",
+  "topic": "routing",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 10.0.12.1 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "ip route 192.168.2.0 255.255.255.0 10.0.12.2"
+  ]
+ },
+ {
+  "id": "spare",
+  "topic": "routing",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 10.0.12.1 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ip address 10.0.13.1 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "ip route 192.168.2.0 255.255.255.0 10.0.12.2",
+   "ip route 192.168.2.0 255.255.255.0 10.0.13.2 200"
+  ]
+ },
+ {
+  "id": "vlan",
+  "topic": "vlan",
+  "kind": "switch",
+  "text": [
+   "vlan 10",
+   "name SALES",
+   "exit",
+   "interface %1",
+   "switchport mode access",
+   "switchport access vlan 10"
+  ]
+ },
+ {
+  "id": "trunk",
+  "topic": "vlan",
+  "kind": "switch",
+  "text": [
+   "vlan 10",
+   "exit",
+   "vlan 20",
+   "exit",
+   "interface %8",
+   "switchport mode trunk",
+   "switchport trunk allowed vlan 10,20"
+  ]
+ },
+ {
+  "id": "svi",
+  "topic": "vlan",
+  "kind": "l3switch",
+  "text": [
+   "ip routing",
+   "vlan 10",
+   "exit",
+   "interface Vlan10",
+   "ip address 192.168.10.1 255.255.255.0",
+   "no shutdown"
+  ]
+ },
+ {
+  "id": "subinterface",
+  "topic": "vlan",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "no shutdown",
+   "exit",
+   "interface %1.10",
+   "encapsulation dot1Q 10",
+   "ip address 192.168.10.1 255.255.255.0",
+   "exit",
+   "interface %1.20",
+   "encapsulation dot1Q 20",
+   "ip address 192.168.20.1 255.255.255.0"
+  ]
+ },
+ {
+  "id": "lacp",
+  "topic": "vlan",
+  "kind": "switch",
+  "text": [
+   "interface %1",
+   "channel-group 1 mode active",
+   "exit",
+   "interface %2",
+   "channel-group 1 mode active",
+   "exit",
+   "interface Port-channel1",
+   "switchport mode trunk"
+  ]
+ },
+ {
+  "id": "root",
+  "topic": "vlan",
+  "kind": "switch",
+  "text": [
+   "spanning-tree vlan 1 priority 4096"
+  ]
+ },
+ {
+  "id": "edge",
+  "topic": "vlan",
+  "kind": "switch",
+  "text": [
+   "interface %1",
+   "spanning-tree portfast"
+  ]
+ },
+ {
+  "id": "ospf",
+  "topic": "ospf",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 10.0.12.1 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ip address 192.168.1.1 255.255.255.0",
+   "no shutdown",
+   "exit",
+   "router ospf 1",
+   "router-id 1.1.1.1",
+   "network 10.0.12.0 0.0.0.3 area 0",
+   "network 192.168.1.0 0.0.0.255 area 0"
+  ]
+ },
+ {
+  "id": "ospf-quiet",
+  "topic": "ospf",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 10.0.12.1 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ip address 192.168.1.1 255.255.255.0",
+   "no shutdown",
+   "exit",
+   "router ospf 1",
+   "network 10.0.12.0 0.0.0.3 area 0",
+   "network 192.168.1.0 0.0.0.255 area 0",
+   "passive-interface %2"
+  ]
+ },
+ {
+  "id": "ospf-cost",
+  "topic": "ospf",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 10.0.12.1 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ip address 192.168.1.1 255.255.255.0",
+   "no shutdown",
+   "exit",
+   "router ospf 1",
+   "network 10.0.12.0 0.0.0.3 area 0",
+   "exit",
+   "interface %1",
+   "ip ospf cost 50"
+  ]
+ },
+ {
+  "id": "ospf-default",
+  "topic": "ospf",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 10.0.12.1 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ip address 192.168.1.1 255.255.255.0",
+   "no shutdown",
+   "exit",
+   "ip route 0.0.0.0 0.0.0.0 192.168.1.254",
+   "router ospf 1",
+   "network 10.0.12.0 0.0.0.3 area 0",
+   "default-information originate"
+  ]
+ },
+ {
+  "id": "rip",
+  "topic": "ospf",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 10.0.12.1 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ip address 192.168.1.1 255.255.255.0",
+   "no shutdown",
+   "exit",
+   "router rip",
+   "version 2",
+   "no auto-summary",
+   "network 10.0.0.0",
+   "network 192.168.1.0"
+  ]
+ },
+ {
+  "id": "eigrp",
+  "topic": "ospf",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 10.0.12.1 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ip address 192.168.1.1 255.255.255.0",
+   "no shutdown",
+   "exit",
+   "router eigrp 100",
+   "network 10.0.0.0",
+   "network 192.168.1.0",
+   "no auto-summary"
+  ]
+ },
+ {
+  "id": "isis",
+  "topic": "ospf",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 10.0.12.1 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ip address 192.168.1.1 255.255.255.0",
+   "no shutdown",
+   "exit",
+   "router isis",
+   "net 49.0001.0000.0000.0001.00",
+   "is-type level-2-only",
+   "metric-style wide",
+   "exit",
+   "interface %1",
+   "ip router isis",
+   "exit",
+   "interface %2",
+   "ip router isis"
+  ]
+ },
+ {
+  "id": "bgp",
+  "topic": "bgp",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 10.0.12.1 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ip address 192.168.1.1 255.255.255.0",
+   "no shutdown",
+   "exit",
+   "router bgp 65001",
+   "neighbor 10.0.12.2 remote-as 65002",
+   "network 192.168.1.0 mask 255.255.255.0"
+  ]
+ },
+ {
+  "id": "bgp-own",
+  "topic": "bgp",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 10.0.12.1 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ip address 192.168.1.1 255.255.255.0",
+   "no shutdown",
+   "exit",
+   "ip prefix-list OWN seq 5 permit 192.168.1.0/24",
+   "router bgp 65001",
+   "neighbor 10.0.12.2 remote-as 65002",
+   "network 192.168.1.0 mask 255.255.255.0",
+   "neighbor 10.0.12.2 prefix-list OWN out"
+  ]
+ },
+ {
+  "id": "bgp-prefer",
+  "topic": "bgp",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 10.0.12.1 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ip address 192.168.1.1 255.255.255.0",
+   "no shutdown",
+   "exit",
+   "route-map BEST permit 10",
+   "set local-preference 200",
+   "exit",
+   "router bgp 65001",
+   "neighbor 10.0.12.2 remote-as 65002",
+   "neighbor 10.0.12.2 route-map BEST in"
+  ]
+ },
+ {
+  "id": "bgp-mark",
+  "topic": "bgp",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 10.0.12.1 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ip address 192.168.1.1 255.255.255.0",
+   "no shutdown",
+   "exit",
+   "route-map MARK permit 10",
+   "set community 65001:100",
+   "exit",
+   "router bgp 65001",
+   "neighbor 10.0.12.2 remote-as 65002",
+   "neighbor 10.0.12.2 send-community",
+   "neighbor 10.0.12.2 route-map MARK out"
+  ]
+ },
+ {
+  "id": "reflector",
+  "topic": "bgp",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 10.0.12.1 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ip address 192.168.1.1 255.255.255.0",
+   "no shutdown",
+   "exit",
+   "router bgp 65001",
+   "neighbor 10.0.12.2 remote-as 65001",
+   "neighbor 10.0.12.2 route-reflector-client"
+  ]
+ },
+ {
+  "id": "dhcp",
+  "topic": "services",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 10.0.12.1 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ip address 192.168.1.1 255.255.255.0",
+   "no shutdown",
+   "exit",
+   "ip dhcp excluded-address 192.168.1.1 192.168.1.20",
+   "ip dhcp pool OFFICE",
+   "network 192.168.1.0 255.255.255.0",
+   "default-router 192.168.1.1",
+   "dns-server 9.9.9.9"
+  ]
+ },
+ {
+  "id": "relay",
+  "topic": "services",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 10.0.12.1 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ip address 192.168.1.1 255.255.255.0",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ip helper-address 10.0.0.53"
+  ]
+ },
+ {
+  "id": "nat",
+  "topic": "services",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 203.0.113.2 255.255.255.252",
+   "ip nat outside",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ip address 192.168.1.1 255.255.255.0",
+   "ip nat inside",
+   "no shutdown",
+   "exit",
+   "access-list 1 permit 192.168.1.0 0.0.0.255",
+   "ip nat inside source list 1 interface %1 overload"
+  ]
+ },
+ {
+  "id": "nat-port",
+  "topic": "services",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 203.0.113.2 255.255.255.252",
+   "ip nat outside",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ip address 192.168.1.1 255.255.255.0",
+   "ip nat inside",
+   "no shutdown",
+   "exit",
+   "ip nat inside source static tcp 192.168.1.10 443 interface %1 443"
+  ]
+ },
+ {
+  "id": "vrrp",
+  "topic": "services",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 192.168.1.2 255.255.255.0",
+   "no shutdown",
+   "vrrp 1 ip 192.168.1.1",
+   "vrrp 1 priority 120"
+  ]
+ },
+ {
+  "id": "acl",
+  "topic": "acl",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 10.0.12.1 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ip address 192.168.1.1 255.255.255.0",
+   "no shutdown",
+   "exit",
+   "ip access-list extended GUESTS",
+   "deny ip any 10.0.0.0 0.255.255.255",
+   "permit ip any any",
+   "exit",
+   "interface %2",
+   "ip access-group GUESTS in"
+  ]
+ },
+ {
+  "id": "acl-port",
+  "topic": "acl",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 10.0.12.1 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ip address 192.168.1.1 255.255.255.0",
+   "no shutdown",
+   "exit",
+   "ip access-list extended WEB",
+   "permit tcp any host 192.168.1.10 eq 443",
+   "deny ip any any log",
+   "exit",
+   "interface %1",
+   "ip access-group WEB in"
+  ]
+ },
+ {
+  "id": "ipv6",
+  "topic": "ipv6",
+  "kind": "router",
+  "text": [
+   "ipv6 unicast-routing",
+   "interface %1",
+   "ipv6 address 2001:db8:12::1/64",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ipv6 address 2001:db8:1::1/64",
+   "no shutdown",
+   "exit",
+   "ipv6 route ::/0 2001:db8:12::2"
+  ]
+ },
+ {
+  "id": "ospfv3",
+  "topic": "ipv6",
+  "kind": "router",
+  "text": [
+   "ipv6 unicast-routing",
+   "interface %1",
+   "ipv6 address 2001:db8:12::1/64",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ipv6 address 2001:db8:1::1/64",
+   "no shutdown",
+   "exit",
+   "ipv6 router ospf 1",
+   "router-id 1.1.1.1",
+   "exit",
+   "interface %1",
+   "ipv6 ospf 1 area 0",
+   "exit",
+   "interface %2",
+   "ipv6 ospf 1 area 0"
+  ]
+ },
+ {
+  "id": "acl6",
+  "topic": "ipv6",
+  "kind": "router",
+  "text": [
+   "ipv6 unicast-routing",
+   "interface %1",
+   "ipv6 address 2001:db8:12::1/64",
+   "no shutdown",
+   "exit",
+   "interface %2",
+   "ipv6 address 2001:db8:1::1/64",
+   "no shutdown",
+   "exit",
+   "ipv6 access-list GUESTS",
+   "deny ipv6 any 2001:db8:10::/48",
+   "permit ipv6 any any",
+   "exit",
+   "interface %2",
+   "ipv6 traffic-filter GUESTS in"
+  ]
+ },
+ {
+  "id": "gre",
+  "topic": "vpn",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 203.0.113.2 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "interface Tunnel1",
+   "ip address 10.255.0.1 255.255.255.252",
+   "tunnel source 203.0.113.2",
+   "tunnel destination 203.0.113.6"
+  ]
+ },
+ {
+  "id": "ipsec",
+  "topic": "vpn",
+  "kind": "router",
+  "text": [
+   "interface %1",
+   "ip address 203.0.113.2 255.255.255.252",
+   "no shutdown",
+   "exit",
+   "crypto isakmp policy 10",
+   "encryption aes 256",
+   "hash sha256",
+   "authentication pre-share",
+   "group 14",
+   "exit",
+   "crypto isakmp key Str0ngKey2027 address 203.0.113.6",
+   "crypto ipsec transform-set VPN esp-aes 256 esp-sha256-hmac",
+   "mode transport",
+   "exit",
+   "crypto ipsec profile VPN",
+   "set transform-set VPN",
+   "exit",
+   "interface Tunnel1",
+   "ip address 10.255.0.1 255.255.255.252",
+   "tunnel source 203.0.113.2",
+   "tunnel destination 203.0.113.6",
+   "tunnel protection ipsec profile VPN"
+  ]
+ }
+]

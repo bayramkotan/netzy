@@ -190,6 +190,10 @@ impl Reader<'_> {
             17 => self.udp(at, end),
             47 if end >= at + 24 => {
                 self.layer("GRE", at, 4);
+                if self.b[at + 2] == 0x86 {
+                    self.f("type", "Flags, Protocol", at, 4, "0x0000, 0x86dd (IPv6)");
+                    return self.ipv6(at + 4);
+                }
                 self.f("type", "Flags, Protocol", at, 4, "0x0000, 0x0800 (IPv4)");
                 self.ip(at + 4)
             }

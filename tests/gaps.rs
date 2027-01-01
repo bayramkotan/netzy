@@ -388,12 +388,13 @@ fn ipsec_in_their_own_words() {
 }
 
 
-const MARKS: &[&str] = &["cisco", "arista", "ruijie", "dell", "huawei", "comware", "juniper"];
+const MARKS: &[&str] = &["cisco", "arista", "ruijie", "dell", "huawei", "comware", "juniper", "aruba", "zte", "nokia", "mikrotik"];
 
 #[test]
 fn communities_are_wished_for() {
     for v in MARKS.iter().filter(|v| !matches!(**v, "cisco" | "arista")) {
-        wishes(v, "router", &[
+        let n = if *v == "zte" { "5" } else { "GOOD" };
+        let lines: Vec<String> = [
             "ip community-list standard GOOD permit 65002:100|ip community-list standard GOOD permit 65002:200 no-export",
             "route-map IN permit 10|match community GOOD|set local-preference 200",
             "route-map IN permit 20|set community 65001:7 65001:8 additive",
@@ -402,7 +403,8 @@ fn communities_are_wished_for() {
             "route-map IN permit 20|no set community",
             "route-map IN permit 10|no match community",
             "no route-map IN",
-        ]);
+        ].iter().map(|l| l.replace("standard GOOD", if *v == "zte" { "5" } else { "standard GOOD" }).replace("GOOD", n)).collect();
+        wishes(v, if *v == "aruba" { "l3switch" } else { "router" }, &lines.iter().map(String::as_str).collect::<Vec<_>>());
     }
 }
 
@@ -411,7 +413,7 @@ fn communities_are_wished_for() {
 fn communities_work() {
     for v in MARKS {
         let mut e = Engine::new("x");
-        add(&mut e, "router", "D", v);
+        add(&mut e, if *v == "aruba" { "l3switch" } else { "router" }, "D", v);
         add(&mut e, "router", "C", "cisco");
         add(&mut e, "router", "E", "cisco");
         let (a, a2, b) = (port(&mut e, "D", 1), port(&mut e, "D", 2), port(&mut e, "C", 1));
@@ -425,7 +427,8 @@ fn communities_work() {
             "router bgp 65001|neighbor 10.0.0.2 remote-as 65002|neighbor 10.0.9.2 remote-as 65003|neighbor 10.0.9.2 send-community",
             "ip community-list standard SEEN permit 65002:200|route-map IN permit 10|match community SEEN|set local-preference 250|set community 65001:5 additive|exit|route-map IN permit 20|exit|router bgp 65001|neighbor 10.0.0.2 route-map IN in",
         ] {
-            wish(&mut e, "D", w);
+            let up = if *v == "aruba" { "no switchport" } else { "no shutdown" };
+            wish(&mut e, "D", &w.replace("no shutdown", up));
         }
         let t = run(&mut e, "E", &["show ip bgp", "show ip bgp 20.2.0.0"]);
         assert!(!t.contains("20.1.0.0"), "{v}: no-export: {t}\n{}", text(&mut e, "D"));
@@ -433,7 +436,7 @@ fn communities_work() {
     }
 }
 
-const FENCES: &[&str] = &["cisco", "arista", "ruijie", "dell", "huawei", "comware", "aruba", "juniper", "nokia"];
+const FENCES: &[&str] = &["cisco", "arista", "ruijie", "dell", "huawei", "comware", "aruba", "juniper", "nokia", "zte", "mikrotik"];
 
 #[test]
 fn lists_for_ipv6_are_wished_for() {
@@ -478,7 +481,8 @@ fn lists_for_ipv6_work() {
             let mut f = Engine::new("y");
             let lab = call(&mut e, json!({"op": "dump"}));
             call(&mut f, json!({"op": "load", "lab": lab}));
-            wish(&mut f, "D", "interface %1|ipv6 traffic-filter SIX in");
+            // RouterOS keeps rules only where they are used.
+            wish(&mut f, "D", "ipv6 access-list SIX|deny icmp host 2001:db8:1::2 any|permit ipv6 any any|exit|interface %1|ipv6 traffic-filter SIX in");
             call(&mut f, json!({"op": "vendor", "device": "D", "to": to}));
             assert_eq!(go(&mut f), 0, "{v} to {to}\n{}", text(&mut f, "D"));
         }

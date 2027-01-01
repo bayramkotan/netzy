@@ -140,7 +140,7 @@ pub(crate) struct Asked6 {
 }
 
 /// A packet of ICMPv6.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct P6 {
     pub src: Ip6,
     pub dst: Ip6,
@@ -346,7 +346,7 @@ impl Lab {
         for (d, dev) in self.devices.iter().enumerate().filter(|x| x.1.on && x.1.routes6()) {
             let Some(id) = self.id6(d) else { continue };
             s.ids.insert(d, id);
-            active.extend((0..dev.ifaces.len()).filter(|&i| dev.has6(i) && self.up(d, i)).filter_map(|i| Some(((d, i), dev.ifaces[i].six.area?))));
+            active.extend((0..dev.ifaces.len()).filter(|&i| dev.has6(i) && self.up(d, i) && self.carries6(d, i)).filter_map(|i| Some(((d, i), dev.ifaces[i].six.area?))));
         }
         let quiet = |d: usize, i: usize| self.devices[d].ifaces[i].six.quiet || self.devices[d].ifaces[i].kind == PortKind::Loopback;
         let mut links: BTreeMap<usize, Vec<Near6>> = BTreeMap::new();
@@ -610,6 +610,10 @@ impl Lab {
     }
 
     fn via6(&mut self, d: usize, i: usize, next: Ip6, p: P6) {
+        if self.devices[d].ifaces[i].tunnel.is_some() {
+            // Two ends, nobody to ask for.
+            return self.wrap6(d, i, p);
+        }
         if let Some(m) = self.devices[d].near6.get(&(i, next)).copied() {
             return self.say6(d, i, m, &p);
         }

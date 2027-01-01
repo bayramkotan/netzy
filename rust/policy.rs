@@ -230,8 +230,17 @@ pub(crate) fn srl_read(rows: &[Row]) -> Policies {
         };
         sets.entry(a[0].clone()).or_default().push((n, g, l));
     }
+    let mut marks: BTreeMap<String, (bool, Vec<u32>)> = BTreeMap::new();
+    for (_, id, a) in rows.iter().filter(|r| matches!(r.1, "y-mark" | "y-many" | "y-every")) {
+        let m = marks.entry(a[0].clone()).or_default();
+        if *id == "y-mark" {
+            m.1.extend(crate::extra::read(&crate::tree::unquote(&a[1])));
+        } else {
+            m.0 = *id == "y-many";
+        }
+    }
     let mut all: BTreeMap<&String, (Vec<Term>, char)> = BTreeMap::new();
-    for (_, id, a) in rows.iter().filter(|r| r.1.starts_with("y-") && !matches!(r.1, "y-set" | "y-range")) {
+    for (_, id, a) in rows.iter().filter(|r| r.1.starts_with("y-") && !matches!(r.1, "y-set" | "y-range" | "y-mark" | "y-many" | "y-every")) {
         let (terms, rest) = all.entry(&a[0]).or_default();
         if let Some(w) = id.strip_prefix("y-rest-") {
             *rest = w.chars().next().unwrap();
@@ -253,6 +262,11 @@ pub(crate) fn srl_read(rows: &[Row]) -> Policies {
             "use" => t.uses.push(a[2].clone()),
             "pref" => t.step.pref = num(),
             "med" => t.step.med = num(),
+            "comm" => t.step.comm = a[2].clone(),
+            "cset" | "cadd" => {
+                t.step.add = &id[2..] == "cadd";
+                t.step.marks = marks.get(&a[2]).map(|m| m.1.clone()).unwrap_or_default();
+            }
             "path" => {
                 let n = t.step.prepend.len().max(1);
                 t.step.prepend = vec![num().unwrap_or(1); n];
@@ -295,10 +309,17 @@ pub(crate) fn srl_read(rows: &[Row]) -> Policies {
             .enumerate()
             .map(|(k, t)| Step { seq: numbered(&t.name, k, 10), permit: t.act != 'r', prefix: t.uses.first().cloned().unwrap_or_default(), prepend: t.step.prepend.iter().filter(|x| **x > 0).copied().collect(), ..t.step.clone() })
             .collect();
-        if *rest != 'r' && steps.last().is_none_or(|s| !s.prefix.is_empty() || !s.permit) {
+        if *rest != 'r' && steps.last().is_none_or(|s| !s.prefix.is_empty() || !s.comm.is_empty() || !s.permit) {
             steps.push(Step { seq: steps.last().map(|s| s.seq).unwrap_or(0) + 10, permit: true, ..Default::default() });
         }
         out.maps.insert(name.to_string(), sorted(steps, |s: &mut Step| &mut s.seq, 10));
+    }
+    for (name, (any, l)) in marks {
+        let looked = out.maps.values().flatten().any(|s| s.comm == name);
+        if !l.is_empty() && (looked || name != crate::extra::junos_name(&l)) {
+            let line = |all| crate::extra::Marked { permit: true, all };
+            out.marks.insert(name, if any { l.into_iter().map(|c| line(vec![c])).collect() } else { vec![line(l)] });
+        }
     }
     for (name, l) in &sets {
         if !taken.contains(name) || out.maps.values().flatten().any(|s| s.prefix == *name) {
@@ -360,6 +381,7 @@ pub(crate) fn junos(d: &Device, t: &mut Vec<String>) {
 
 pub(crate) fn srl(d: &Device, t: &mut Vec<String>) {
     let p = "set / routing-policy";
+    t.extend(crate::extra::srl_defs(d));
     for (name, l) in &d.prefixes {
         for x in l {
             let (a, b) = range(x);
@@ -379,6 +401,12 @@ pub(crate) fn srl(d: &Device, t: &mut Vec<String>) {
             let head = format!("{p} policy {name} statement {}", s.seq);
             if !s.prefix.is_empty() {
                 t.push(format!("{head} match prefix-set {}", s.prefix));
+            }
+            if d.communities.contains_key(&s.comm) {
+                t.push(format!("{head} match bgp community-set {}", s.comm));
+            }
+            if !s.marks.is_empty() {
+                t.push(format!("{head} action bgp communities {} {}", if s.add { "add" } else { "replace" }, crate::extra::junos_name(&s.marks)));
             }
             t.push(format!("{head} action policy-result {}", if s.permit { "accept" } else { "reject" }));
             t.extend(s.pref.map(|x| format!("{head} action bgp local-preference set {x}")));
@@ -416,18 +444,29 @@ pub(crate) fn ros(d: &Device, t: &mut Vec<String>) {
                 act.push(format!("set bgp-path-prepend {}", s.prepend.len()));
             }
             act.extend(s.hop.map(|x| format!("set gw {x}")));
+            let comma = |l: &[u32]| crate::extra::texts(Vendor::Mikrotik, l).replace(' ', ",");
+            if !s.marks.is_empty() {
+                act.push(format!("{} bgp-communities {}", if s.add { "append" } else { "set" }, comma(&s.marks)));
+            }
             act.push(if s.permit { "accept" } else { "reject" }.into());
             let act = act.join("; ");
-            match d.prefixes.get(&s.prefix) {
-                Some(l) => l.iter().for_each(|x| add(name, format!("if ({}) {{ {act} }}", fits(x)), format!("step {} {}", s.seq, s.prefix))),
-                None => add(name, act, format!("step {}", s.seq)),
+            let seen: Vec<String> = d.communities.get(&s.comm).into_iter().flatten().filter(|m| m.permit).map(|m| format!("bgp-communities includes {}", comma(&m.all))).collect();
+            let nets: Vec<String> = d.prefixes.get(&s.prefix).into_iter().flatten().map(fits).collect();
+            let note = format!("step {} {}{}", s.seq, s.prefix, if seen.is_empty() { String::new() } else { format!(" community {}", s.comm) }).replace("  ", " ").trim().to_string();
+            match (nets.is_empty(), seen.is_empty()) {
+                (true, true) => add(name, act, note),
+                (false, true) => nets.iter().for_each(|x| add(name, format!("if ({x}) {{ {act} }}"), note.clone())),
+                (true, false) => seen.iter().for_each(|x| add(name, format!("if ({x}) {{ {act} }}"), note.clone())),
+                (false, false) => nets.iter().for_each(|n| seen.iter().for_each(|x| add(name, format!("if ({n} && {x}) {{ {act} }}"), note.clone()))),
             }
         }
     }
 }
 
-/// One rule: which networks, and what is done. Err: what netzy does not understand.
-pub(crate) fn ros_rule(rule: &str, asn: u32) -> Result<(Option<(Net, Option<u8>, Option<u8>)>, Step), String> {
+/// One rule: which networks, which communities, and what is done. Err: what netzy does not understand.
+pub(crate) fn ros_rule(rule: &str, asn: u32) -> Result<(Option<(Net, Option<u8>, Option<u8>)>, Vec<u32>, Step), String> {
+    let marks = |v: &str| v.split([',', ' ']).filter(|x| !x.is_empty()).map(|x| crate::extra::read(x).ok_or(format!("{x} is no community"))).collect::<Result<Vec<u32>, String>>();
+    let mut seen = vec![];
     let r = rule.trim();
     let (cond, act) = match r.strip_prefix("if") {
         Some(x) => {
@@ -440,6 +479,11 @@ pub(crate) fn ros_rule(rule: &str, asn: u32) -> Result<(Option<(Net, Option<u8>,
     };
     let (mut to, mut len): (Option<(Net, bool)>, Option<(u8, u8)>) = (None, None);
     for c in cond.split("&&").map(str::trim).filter(|c| !c.is_empty()) {
+        if let Some(x) = c.strip_prefix("bgp-communities ") {
+            let v = x.trim().strip_prefix("includes ").ok_or(format!("{c}: netzy knows bgp-communities includes"))?;
+            seen.extend(marks(v)?);
+            continue;
+        }
         let at = c.find(|x: char| x == ' ' || "=<>!".contains(x)).ok_or(format!("{c}: not understood"))?;
         let (what, rest) = c.split_at(at);
         let rest = rest.trim();
@@ -454,7 +498,7 @@ pub(crate) fn ros_rule(rule: &str, asn: u32) -> Result<(Option<(Net, Option<u8>,
             ("dst-len", ">=") => len = Some((n.ok_or("dst-len: 0 to 32")?, len.map(|l| l.1).unwrap_or(32))),
             ("dst-len", "<") => len = Some((len.map(|l| l.0).unwrap_or(0), n.ok_or("dst-len: 0 to 32")?.saturating_sub(1))),
             ("dst-len", "<=") => len = Some((len.map(|l| l.0).unwrap_or(0), n.ok_or("dst-len: 0 to 32")?)),
-            _ => return Err(format!("{c}: netzy looks at dst and dst-len")),
+            _ => return Err(format!("{c}: netzy looks at dst, dst-len and bgp-communities")),
         }
     }
     let net = match (to, len) {
@@ -482,14 +526,15 @@ pub(crate) fn ros_rule(rule: &str, asn: u32) -> Result<(Option<(Net, Option<u8>,
             ["set", "bgp-local-pref", _] => s.pref = Some(num()?),
             ["set", "bgp-med" | "bgp-out-med", _] => s.med = Some(num()?),
             ["set", "bgp-path-prepend", _] => s.prepend = vec![asn; num()?.min(16) as usize],
+            ["set" | "append", "bgp-communities", ref l @ ..] if !l.is_empty() => (s.add, s.marks) = (w[0] == "append", marks(&l.join(","))?),
             ["set", "gw", x] => s.hop = Some(x.parse().map_err(|_| format!("{x} is not an address"))?),
-            _ => return Err(format!("{a}: not understood; netzy knows accept, reject, set bgp-local-pref, bgp-med, bgp-path-prepend and gw")),
+            _ => return Err(format!("{a}: not understood; netzy knows accept, reject, set bgp-local-pref, bgp-med, bgp-path-prepend, bgp-communities and gw")),
         }
     }
     if !said {
         return Err("accept or reject is missing at the end".into());
     }
-    Ok((net, s))
+    Ok((net, seen, s))
 }
 
 /// Chains from their rules: (name of the chain, rule, comment).
@@ -500,22 +545,32 @@ pub(crate) fn ros_read(rules: &[(usize, String, String, String)], asn: u32, bad:
     chains.dedup();
     for c in chains {
         let mine: Vec<_> = rules.iter().filter(|r| r.1 == *c).filter_map(|r| ros_rule(&r.2, asn).map_err(|w| bad.push((r.0, w))).ok().map(|x| (x, r.3.as_str()))).collect();
-        if mine.iter().all(|(x, note)| note.starts_with("list ") && x.0.is_some() && x.1 == Step { permit: x.1.permit, ..Default::default() }) {
-            let l = mine.iter().enumerate().map(|(k, (x, note))| { let n = x.0.unwrap(); Prefix { seq: numbered(&note[5..], k, 5), permit: x.1.permit, net: n.0, ge: n.1, le: n.2 } }).collect();
+        if mine.iter().all(|(x, note)| note.starts_with("list ") && x.0.is_some() && x.1.is_empty() && x.2 == Step { permit: x.2.permit, ..Default::default() }) {
+            let l = mine.iter().enumerate().map(|(k, (x, note))| { let n = x.0.unwrap(); Prefix { seq: numbered(&note[5..], k, 5), permit: x.2.permit, net: n.0, ge: n.1, le: n.2 } }).collect();
             out.lists.insert(c.clone(), sorted(l, |p: &mut Prefix| &mut p.seq, 5));
             continue;
         }
-        let mut steps: Vec<(Step, Vec<(Net, Option<u8>, Option<u8>)>, &str)> = vec![];
-        for (k, ((n, s), note)) in mine.into_iter().enumerate() {
-            if let Some(last) = steps.last_mut().filter(|l| note.starts_with("step ") && l.2 == note && n.is_some() && Step { seq: 0, ..l.0.clone() } == s) {
-                last.1.extend(n);
+        let mut steps: Vec<(Step, Vec<(Net, Option<u8>, Option<u8>)>, &str, Vec<Vec<u32>>)> = vec![];
+        for (k, ((n, c, s), note)) in mine.into_iter().enumerate() {
+            if let Some(last) = steps.last_mut().filter(|l| note.starts_with("step ") && l.2 == note && (n.is_some() || !c.is_empty()) && Step { seq: 0, ..l.0.clone() } == s) {
+                last.1.extend(n.filter(|n| !last.1.contains(n)));
+                if !c.is_empty() && !last.3.contains(&c) {
+                    last.3.push(c);
+                }
                 continue;
             }
             let seq = note.strip_prefix("step ").and_then(|x| x.split(' ').next()?.parse().ok()).unwrap_or((k as u32 + 1) * 10);
-            steps.push((Step { seq, ..s }, n.into_iter().collect(), note));
+            steps.push((Step { seq, ..s }, n.into_iter().collect(), note, if c.is_empty() { vec![] } else { vec![c] }));
         }
         let mut done = vec![];
-        for (mut s, nets, note) in steps {
+        for (mut s, nets, note, seen) in steps {
+            let (note, called) = note.split_once(" community ").map_or((note, None), |x| (x.0, Some(x.1.to_string())));
+            if !seen.is_empty() {
+                let list: Vec<crate::extra::Marked> = seen.into_iter().map(|all| crate::extra::Marked { permit: true, all }).collect();
+                let name = called.filter(|n| out.marks.get(n).is_none_or(|l| *l == list)).unwrap_or(format!("{c}-c{}", s.seq));
+                out.marks.insert(name.clone(), list);
+                s.comm = name;
+            }
             if !nets.is_empty() {
                 // The name of the list stands in the note, as long as the rules say the same.
                 let named = note.strip_prefix("step ").and_then(|x| x.split_once(' ')).map(|x| x.1.to_string());

@@ -41,8 +41,7 @@ impl Lab {
         for &d in &all {
             for i in self.devices[d].ordered() {
                 let f = &self.devices[d].ifaces[i];
-                // Tunnels carry IPv4 here.
-                let Some(n) = f.ips.first().map(whole).filter(|n| !closed.contains(n) && f.tunnel.is_none()) else { continue };
+                let Some(n) = f.ips.first().map(whole).filter(|n| !closed.contains(n) && self.carries6(d, i)) else { continue };
                 if let Some(x) = f.six.nets.first() {
                     six.entry(n).or_insert(x.network());
                 }

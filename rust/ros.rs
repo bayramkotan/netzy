@@ -41,7 +41,8 @@ static MENUS: &[Menu] = &[
     m("ip route", "dst-address gateway distance blackhole comment disabled", true),
     m("ipv6 address", "address interface advertise comment disabled", true),
     m("ipv6 route", "dst-address gateway distance blackhole comment disabled", true),
-    m("ip firewall filter", "chain in-interface out-interface src-address dst-address protocol src-port dst-port action comment disabled", true),
+    m("ip firewall filter", "chain in-interface out-interface src-address dst-address protocol src-port dst-port action log log-prefix comment disabled", true),
+    m("ipv6 firewall filter", "chain in-interface out-interface src-address dst-address protocol src-port dst-port action comment disabled", true),
     m("ip pool", "name ranges comment", true),
     m("ip dhcp-server", "name interface relay address-pool lease-time comment disabled", true),
     m("ip dhcp-server network", "address gateway dns-server netmask domain comment", true),
@@ -59,8 +60,8 @@ static MENUS: &[Menu] = &[
     m("routing ospf interface-template", "area interfaces networks cost priority passive type comment disabled", true),
 ];
 /// Menus that only show something.
-static VIEWS: &[&str] = &["interface", "interface bridge host", "ip arp", "ip dhcp-server lease", "ip firewall connection", "ip neighbor", "ip ipsec active-peers", "ip ipsec installed-sa", "ipv6 neighbor", "routing bgp session", "routing ospf neighbor", "routing ospf interface", "routing rip neighbor", "routing isis neighbor", "system resource"];
-const LATER: &str = "caps-man certificate console disk dude file log mpls partitions port ppp queue radius snmp special-login tool user zerotier wifi container ipv6/firewall ipv6/nd ipv6/dhcp-server ipv6/dhcp-client ipv6/pool ipv6/settings \
+static VIEWS: &[&str] = &["interface", "interface bridge host", "ip arp", "log", "ip dhcp-server lease", "ip firewall connection", "ip neighbor", "ip ipsec active-peers", "ip ipsec installed-sa", "ipv6 neighbor", "routing bgp session", "routing ospf neighbor", "routing ospf interface", "routing rip neighbor", "routing isis neighbor", "system resource"];
+const LATER: &str = "caps-man certificate console disk dude file mpls partitions port ppp queue radius snmp special-login tool user zerotier wifi container ipv6/firewall/nat ipv6/firewall/mangle ipv6/firewall/address-list ipv6/nd ipv6/dhcp-server ipv6/dhcp-client ipv6/pool ipv6/settings \
     ip/firewall/mangle ip/firewall/raw ip/dhcp-client ip/dns ip/service ip/settings ip/ssh interface/list interface/wireguard interface/eoip system/ntp system/clock system/package system/scheduler system/script system/user system/logging system/routerboard";
 
 #[derive(Clone, PartialEq, Debug)]
@@ -524,7 +525,7 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
                 };
             }
         }
-        (n.policies, n.prefixes) = (known.maps, known.lists);
+        (n.policies, n.prefixes, n.communities) = (known.maps, known.lists, known.marks);
     }
     for (k, x) in of("ipv6 address") {
         let on = x.get("interface");
@@ -602,7 +603,7 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
             bad.push((k, "ports need protocol=tcp or protocol=udp".into()));
             continue;
         }
-        let rule = Rule { seq: 0, permit: matches!(x.get("action"), "" | "accept"), proto: ros_proto(x.get("protocol")).unwrap_or(Proto::Any), src: part(x.get("src-address")), dst: part(x.get("dst-address")), sport: ports(x.get("src-port")), dport: ports(x.get("dst-port")), log: false };
+        let rule = Rule { seq: 0, permit: matches!(x.get("action"), "" | "accept"), proto: ros_proto(x.get("protocol")).unwrap_or(Proto::Any), src: part(x.get("src-address")), dst: part(x.get("dst-address")), sport: ports(x.get("src-port")), dport: ports(x.get("dst-port")), log: x.yes("log") };
         // Without an interface it counts for all of them.
         let on: Vec<&String> = names.iter().filter(|i| from.is_empty() && to.is_empty() || **i == from || **i == to).collect();
         if on.is_empty() {
@@ -625,6 +626,12 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
             if shared[&name].iter().next() == Some(&i) || !list.rules.iter().any(|r| Rule { seq: 0, ..r.clone() } == rule) {
                 list.add(None, rule.clone(), 10);
             }
+        }
+    }
+    let rules6: Vec<(usize, Item)> = of("ipv6 firewall filter").map(|(k, x)| (k, x.clone())).collect();
+    for (k, x) in rules6 {
+        if let Err(w) = crate::fence::ros_read(&mut n, &|w| x.get(w).to_string()) {
+            bad.push((k, w));
         }
     }
     // ---- addresses to give away, translation ----
@@ -864,6 +871,8 @@ fn value(path: &str, k: &str, v: &str) -> Result<String, String> {
         (_, "router-id" | "area-id") => v.parse::<Ip>().map(|i| i.to_string()).map_err(|_| format!("invalid value for argument {k}")),
         (_, "to-addresses") => v.parse::<Ip>().map(|i| i.to_string()).map_err(|_| "netzy takes one address for to-addresses".into()),
         (_, "src-port" | "dst-port" | "to-ports") => crate::acl::ports(v).map(|p| crate::acl::ports_text(p)).ok_or(format!("invalid value for argument {k}")),
+        ("ipv6 firewall filter", "src-address" | "dst-address") => crate::six::Net6::parse(v).map(|n| n.network()).or(v.parse().ok().map(|i| crate::six::Net6::new(i, 128))).map(|n| n.to_string()).ok_or(format!("invalid value for argument {k}")),
+        ("ipv6 firewall filter", "protocol") if v == "icmpv6" => ok(v),
         (_, "src-address" | "dst-address") => Net::parse(v).map(|n| Net::new(n.network(), n.len).to_string()).or(v.parse::<Ip>().ok().map(|i| i.to_string())).ok_or(format!("invalid value for argument {k}")),
         (_, "chain") if matches!(v, "forward" | "input" | "output") => ok(v),
         (_, "action") if matches!(v, "accept" | "drop" | "reject") => ok(v),
@@ -1112,7 +1121,7 @@ impl Lab {
         for (k, v) in &new {
             let known = |x: &str| dev.iface(x).is_some() || items(&dev.text).iter().any(|i| matches!(i.path, "interface bridge" | "interface vrrp" | "interface gre") && i.get("name") == x);
             let names: Vec<&str> = match (path, k.as_str()) {
-                ("interface bridge port" | "interface vlan" | "interface vrrp" | "ip address" | "ipv6 address", "interface") | ("ip dhcp-server" | "ip dhcp-relay", "interface") | ("ip firewall filter" | "ip firewall nat", "in-interface" | "out-interface") | ("interface bridge port" | "interface bridge vlan", "bridge") => vec![v],
+                ("interface bridge port" | "interface vlan" | "interface vrrp" | "ip address" | "ipv6 address", "interface") | ("ip dhcp-server" | "ip dhcp-relay", "interface") | ("ip firewall filter" | "ipv6 firewall filter" | "ip firewall nat", "in-interface" | "out-interface") | ("interface bridge port" | "interface bridge vlan", "bridge") => vec![v],
                 ("interface bridge vlan", "tagged" | "untagged") => v.split(',').filter(|x| !x.is_empty()).collect(),
                 _ => vec![],
             };
@@ -1127,7 +1136,7 @@ impl Lab {
                     "interface bridge vlan" => &["bridge", "vlan-ids"],
                     "interface vlan" => &["interface", "vlan-id"],
                     "ip address" | "ipv6 address" => &["address", "interface"],
-                    "ip firewall filter" | "ip firewall nat" => &["chain"],
+                    "ip firewall filter" | "ipv6 firewall filter" | "ip firewall nat" => &["chain"],
                     "ip pool" => &["ranges"],
                     "ip dhcp-server" => &["interface"],
                     "ip dhcp-server network" => &["address"],
@@ -1326,6 +1335,7 @@ impl Lab {
                 }
                 t.push(table(&["#", "", "DST-ADDRESS", "GATEWAY", "DISTANCE"], rows));
             }
+            "log" => t.extend(self.devices[d].journal.iter().cloned()),
             "ip arp" => {
                 t.push("Flags: D - DYNAMIC; C - COMPLETE".into());
                 t.push(table(&["#", "", "ADDRESS", "MAC-ADDRESS", "INTERFACE", "STATUS"], dev.arp.iter().enumerate().map(|(n, (ip, l))| vec![n.to_string(), "DC".into(), ip.to_string(), l.mac.to_string().to_uppercase(), dev.ifaces[l.iface].name.clone(), "reachable".into()]).collect()));
@@ -1337,7 +1347,7 @@ impl Lab {
             }
             "ip dhcp-server lease" => t.push(table(&["#", "", "ADDRESS", "MAC-ADDRESS", "SERVER", "STATUS"], dev.leases.iter().enumerate().map(|(n, (ip, l))| vec![n.to_string(), "D".into(), ip.to_string(), l.0.to_string().to_uppercase(), l.1.clone(), "bound".into()]).collect())),
             "ip firewall connection" => t.push(table(&["#", "", "PROTOCOL", "SRC-ADDRESS", "DST-ADDRESS", "REPLY-DST-ADDRESS"], dev.nat_table.iter().enumerate().map(|(n, x)| vec![n.to_string(), "s".into(), x.l4.into(), x.inside.to_string(), x.to.to_string(), x.outside.to_string()]).collect())),
-            "ipv6 address" | "ipv6 route" | "ip pool" | "ip dhcp-server" | "ip dhcp-server network" | "ip dhcp-relay" | "ip firewall nat" | "ip firewall filter" | "ip firewall address-list" | "interface bonding" | "routing filter rule" | "routing bgp connection" | "routing rip instance" | "routing rip interface-template" | "routing isis instance" | "routing isis interface-template" | "routing ospf instance" | "routing ospf area" | "routing ospf interface-template" => {
+            "ipv6 address" | "ipv6 route" | "ip pool" | "ip dhcp-server" | "ip dhcp-server network" | "ip dhcp-relay" | "ip firewall nat" | "ip firewall filter" | "ipv6 firewall filter" | "ip firewall address-list" | "interface bonding" | "routing filter rule" | "routing bgp connection" | "routing rip instance" | "routing rip interface-template" | "routing isis instance" | "routing isis interface-template" | "routing ospf instance" | "routing ospf area" | "routing ospf interface-template" => {
                 t.push("Flags: X - disabled".into());
                 t.extend(self.ros_items(d, path).iter().enumerate().map(|(n, x)| format!("{n:>2} {} {}", flag(x), x.kv.iter().filter(|x| x.0 != "disabled").map(|(k, v)| format!("{k}={}", quote(v))).collect::<Vec<_>>().join(" "))));
             }
@@ -1585,7 +1595,7 @@ fn key(x: &Item) -> Vec<(String, String)> {
         "ip firewall nat" => &["chain", "in-interface", "out-interface", "src-address", "dst-address", "protocol", "src-port", "dst-port", "action", "to-addresses", "to-ports", "comment"],
         "ip dhcp-server network" => &["address"],
         "routing filter rule" => &["chain", "rule", "comment"],
-        "ip firewall filter" => &["chain", "in-interface", "out-interface", "src-address", "dst-address", "protocol", "src-port", "dst-port", "action", "comment"],
+        "ip firewall filter" | "ipv6 firewall filter" => &["chain", "in-interface", "out-interface", "src-address", "dst-address", "protocol", "src-port", "dst-port", "action", "comment"],
         _ => &["name"],
     };
     k.iter().map(|k| (k.to_string(), x.get(k).to_string())).filter(|x| !x.1.is_empty()).collect()
@@ -1604,7 +1614,7 @@ pub(crate) fn between(old: &[String], goal: &[String], gone: &[String]) -> Vec<S
     }
     // Filter rules are asked one after the other: when the order changes, all of them are written anew.
     let (mut now, mut gone) = (now, gone);
-    for path in ["ip firewall filter", "ip firewall nat"] {
+    for path in ["ip firewall filter", "ipv6 firewall filter", "ip firewall nat"] {
         let rules = |t: &[Item]| -> Vec<Item> { t.iter().filter(|x| x.path == path).cloned().collect() };
         let left: Vec<Item> = rules(&now).into_iter().filter(|x| !gone.contains(x) || want.contains(x)).chain(rules(&want).into_iter().filter(|x| !now.contains(x))).collect();
         if !rules(&want).is_empty() && left != rules(&want) && rules(&now).iter().all(|x| gone.contains(x) || want.contains(x)) {

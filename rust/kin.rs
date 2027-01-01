@@ -78,7 +78,7 @@ static RUIJIE: &[Cmd] = crate::commands! {
     "I" "rl" "no ipv6 nd suppress-ra" "v6i-speak"
 };
 static NOT_RUIJIE: &[&str] = &[
-    "show logging", "logging buffered",
+    "logging buffered",
     "cdp ", "show cdp", "lldp run", "lldp transmit", "lldp receive", "standby", "show standby", "encr ", "ip inspect", "show ip inspect", "switchport mode dynamic", "switchport nonegotiate", "switchport trunk encapsulation", "spanning-tree mode", "spanning-tree extend", "spanning-tree vlan",
     "channel-group", "show etherchannel", "ipv6 unicast-routing", "ipv6 nd ra", "show ip ospf neighbor", "show mac", "clear mac", "match interface",
 ];
@@ -192,7 +192,7 @@ static DELL: &[Cmd] = crate::commands! {
     "n" "rl" "no distribute-list WORD out" "bg-no-pout"
 };
 static NOT_DELL: &[&str] = &[
-    "show logging", "logging buffered",
+    "logging buffered",
     "name", "name WORD", "enable", "disable", "cdp ", "show cdp", "lldp run", "standby", "show standby", "crypto ", "show crypto", "tunnel protection", "tunnel mode", "encryption", "encr", "hash", "authentication", "group", "lifetime", "mode ", "set transform-set",
     "set pfs", "set security", "ip inspect", "show ip inspect", "switchport mode", "switchport nonegotiate", "switchport trunk", "switchport access", "spanning-tree extend", "spanning-tree portfast", "show etherchannel", "vlan VLANS",
     "ipv6 unicast-routing", "ipv6 nd ra", "ipv6 router", "match interface", "ip nat", "show ip nat", "clear ip nat", "ip dhcp", "service dhcp", "show ip dhcp pool", "show ip dhcp binding", "network", "lease", "domain-name",
@@ -383,7 +383,7 @@ static ZTE: &[Cmd] = crate::commands! {
     "P" "" "clear ip dhcp server user" "sv-clear-lease"
 };
 static NOT_ZTE: &[&str] = &[
-    "show logging", "logging buffered",
+    "logging buffered",
     "cdp ", "show cdp", "lldp run", "lldp transmit", "lldp receive", "show lldp neighbors", "standby", "show standby", "crypto ", "show crypto", "tunnel ", "encryption", "encr", "hash", "authentication", "group", "lifetime", "mode ", "set transform-set", "set pfs", "set security",
     "ip inspect", "show ip inspect", "switchport", "spanning-tree", "show spanning-tree", "show etherchannel", "channel-group", "vlan VLANS", "ipv6 unicast-routing", "ipv6 nd ra", "match interface", "match ip address WORD", "match ip address", "ip nat", "show ip nat", "clear ip nat", "ip dhcp",
     "service dhcp", "show ip dhcp", "clear ip dhcp", "default-router", "dns-server", "lease", "domain-name", "network A.B.C.D MASK", "ip helper-address", "ip default-gateway", "ip routing", "ip access", "access-list", "<1-2147483647>",
@@ -473,6 +473,7 @@ pub(crate) fn prompt(d: &Device, s: &Session, h: &str) -> Option<String> {
                 At::Kin('N', _) => "config-router-neighbor".into(),
                 At::Kin(..) => "config-router-bgp-neighbor-af".into(),
                 At::Acl(_) => "config-ipv4-acl".into(),
+                At::Acl6(_) => "config-ipv6-acl".into(),
                 At::Pool(n) => if n.is_empty() { "config-dhcp".into() } else { format!("config-dhcp-{n}") },
                 _ => return None,
             }
@@ -664,6 +665,7 @@ pub(crate) fn out(d: &Device, lines: Vec<String>) -> Vec<String> {
                     ["encapsulation", _, n, ..] if v == Vendor::Zte => tags.extend([format!(" interface {name}"), format!("  encapsulation-dot1q {n}")]),
                     ["tunnel", "mode", ..] if v == Vendor::Dell => p.push("mode gre-ipv4".into()),
                     ["ip", "access-group", a, way] if v == Vendor::Zte => groups.push(format!("ipv4-access-group interface {name} {} {a}", if *way == "in" { "ingress" } else { "egress" })),
+                    ["ipv6", "traffic-filter", a, way] if v == Vendor::Zte => groups.push(format!("ipv6-access-group interface {name} {} {a}", if *way == "in" { "ingress" } else { "egress" })),
                     [.., "vrrp", _, _, _] | ["vrrp", ..] | ["no", "vrrp", ..] if v == Vendor::Zte => {
                         if vrrp.iter().all(|x: &String| *x != format!(" interface {name}")) {
                             vrrp.push(format!(" interface {name}"));
@@ -995,7 +997,7 @@ fn stays(v: Vendor, h: &str, deep: bool) -> bool {
 
 fn opens(v: Vendor, h: &str, deep: bool) -> bool {
     let w = h.split(' ').next().unwrap_or("");
-    stays(v, h, deep) || matches!(w, "interface" | "router" | "vlan" | "ipv4-access-list" | "vrrp-group") || w == "route-map" && !deep || h.starts_with("ip access-list") || h.starts_with("ipv6 access-list") || h.starts_with("crypto isakmp policy") || h.starts_with("crypto ipsec ") || h.starts_with("ip dhcp pool") || h.starts_with("ip pool ") || h.starts_with("ip dhcp policy ") || h.starts_with("ip dhcp relay server group ") || h == "ip dhcp server" || h.starts_with("ipv6 router")
+    stays(v, h, deep) || matches!(w, "interface" | "router" | "vlan" | "ipv4-access-list" | "ipv6-access-list" | "vrrp-group") || w == "route-map" && !deep || h.starts_with("ip access-list") || h.starts_with("ipv6 access-list") || h.starts_with("crypto isakmp policy") || h.starts_with("crypto ipsec ") || h.starts_with("ip dhcp pool") || h.starts_with("ip pool ") || h.starts_with("ip dhcp policy ") || h.starts_with("ip dhcp relay server group ") || h == "ip dhcp server" || h.starts_with("ipv6 router")
         || v == Vendor::Dell && deep && (w == "pool" || h.starts_with("neighbor "))
 }
 
@@ -1024,10 +1026,10 @@ fn walk(v: Vendor, old: &[Node], new: &[Node], deep: bool, t: &mut Vec<String>) 
     }
     if !deep {
         // An interface goes before its VLAN, a list after everything that uses it.
-        let late = |l: &String| if l.starts_with("no vlan") || l.starts_with("no ip access-list") || l.starts_with("no ipv6 access-list") || l.starts_with("no ipv4-access-list") || l.starts_with("no route-map") || l.starts_with("no crypto") || l.starts_with("no ip prefix-list") { 1 } else { 0 };
+        let late = |l: &String| if l.starts_with("no vlan") || l.starts_with("no ip access-list") || l.starts_with("no ipv6 access-list") || l.starts_with("no ipv4-access-list") || l.starts_with("no ipv6-access-list") || l.starts_with("no route-map") || l.starts_with("no crypto") || l.starts_with("no ip prefix-list") { 1 } else { 0 };
         away.sort_by_key(late);
     }
-    let (now, later): (Vec<String>, Vec<String>) = if deep { (away, vec![]) } else { away.into_iter().partition(|l| !(l.starts_with("no ip access-list") || l.starts_with("no ipv6 access-list") || l.starts_with("no ipv4-access-list") || l.starts_with("no route-map") || l.starts_with("no crypto") || l.starts_with("no ip prefix-list"))) };
+    let (now, later): (Vec<String>, Vec<String>) = if deep { (away, vec![]) } else { away.into_iter().partition(|l| !(l.starts_with("no ip access-list") || l.starts_with("no ipv6 access-list") || l.starts_with("no ipv4-access-list") || l.starts_with("no ipv6-access-list") || l.starts_with("no route-map") || l.starts_with("no crypto") || l.starts_with("no ip prefix-list"))) };
     t.extend(now);
     for n in new {
         let was = old.iter().find(|o| o.text == n.text);

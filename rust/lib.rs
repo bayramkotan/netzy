@@ -27,6 +27,8 @@ pub mod gear;
 pub mod bgp;
 pub mod igp;
 pub mod exam;
+pub mod learn;
+pub mod calc;
 pub mod extra;
 pub mod fence;
 pub mod say;

@@ -25,9 +25,10 @@ fn fits(x: &Value, v: Vendor) -> bool {
     use crate::igp::P;
     let layer2 = x["devices"].as_array().into_iter().flatten().any(|d| matches!(d["kind"].as_str(), Some("switch" | "l3switch")));
     !(wants("rip") && !v.routes_with(P::Rip)
+        || wants("eigrp") && !v.routes_with(P::Eigrp)
+        || wants("nat") && !v.translates()
+        || wants("crypto") && !v.encrypts()
         || wants("isis") && !v.routes_with(P::Isis)
-        || wants("community") && !v.marks()
-        || wants("ipv6") && !v.fences6()
         || layer2 && x["without"].as_array().is_some_and(|l| l.iter().any(|y| y == v.name())))
         && !x["never"].as_array().is_some_and(|l| l.iter().any(|y| y == v.name()))
 }
@@ -60,6 +61,31 @@ fn title(id: &str) -> &'static str {
         "marks" => "routes with marks that others obey",
         "isis-levels" => "IS-IS with two levels",
         "repair-providers" => "find four mistakes between two providers",
+        "subnets" => "four networks cut out of one",
+        "one-port-router" => "a router with one port between VLANs",
+        "spare-route" => "a second way for the day the first one fails",
+        "far-dhcp" => "addresses from a server in another network",
+        "ipv6-first" => "the first steps with IPv6",
+        "one-host" => "only one computer may reach the server",
+        "repair-home" => "find three mistakes on the way to the internet",
+        "repair-switches" => "find three mistakes between two switches",
+        "ospf-cost" => "OSPF takes the way you want",
+        "rip" => "RIP over three routers",
+        "eigrp" => "EIGRP with two ways",
+        "ibgp" => "BGP inside and outside of the company",
+        "gre" => "a tunnel with OSPF in it",
+        "safe-tunnel" => "an encrypted tunnel over the internet",
+        "bgp-summary" => "many networks announced as one",
+        "repair-ospf" => "find three mistakes in OSPF",
+        "repair-bgp" => "find three mistakes in BGP",
+        "reflector" => "a route reflector in the middle",
+        "no-transit" => "nobody crosses your network",
+        "longer-path" => "which way the answers come back",
+        "isis-ospf" => "IS-IS and OSPF exchange their routes",
+        "eigrp-ospf" => "EIGRP and OSPF exchange their routes",
+        "ipv6-tunnel" => "IPv6 over an internet that has none",
+        "branch" => "a branch: internet, tunnel, encryption and OSPF",
+        "repair-campus" => "find three mistakes in a building with two cores",
         _ => "",
     }
 }
@@ -99,6 +125,8 @@ pub fn say(t: &Value) -> String {
         "default" => format!("{x} has a default route it learned or was given"),
         "gate" => format!("{x} answers for the shared address {}", a("ip")),
         "root" => format!("{x} leads the spanning tree of VLAN {}", a("n")),
+        "tunnel" => format!("{x} and {y} are connected by a tunnel"),
+        "safe" => format!("{x} and {y} are connected by an encrypted tunnel"),
         "auto" => format!("{x} got its address from a server"),
         "mark" => format!("{x} sees the community {} at {}", a("m"), a("net")),
         k => k.into(),
@@ -164,6 +192,7 @@ impl Lab {
                 let has = list(&x["routes"]).iter().any(|r| r["network"] == net);
                 x.is_object() && has == (k != "knowsnot")
             }
+            k @ ("tunnel" | "safe") => list(&x["interfaces"]).iter().any(|i| i["tunnel"]["works"] == true && i["tunnel"]["peer"]["device"] == b && (k == "tunnel" || !i["tunnel"]["packets"].is_null())),
             "gate" => list(&x["interfaces"]).iter().any(|i| list(&i["gates"]).iter().any(|g| g["address"] == s("ip") && g["active"] == true)),
             "root" => list(&x["tree"]["vlans"]).iter().any(|v| v["vlan"] == t["args"]["n"] && v["is_root"] == true) || x["tree"]["mode"] == "mst" && list(&x["tree"]["vlans"]).iter().any(|v| v["is_root"] == true),
             "auto" => list(&x["interfaces"]).iter().any(|i| i["dhcp"] == true && !list(&i["addresses"]).is_empty()),
