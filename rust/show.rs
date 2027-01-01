@@ -91,6 +91,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
         t.push("!".into());
     }
     t.extend(crate::acl::ios_config(d));
+    t.extend(crate::fence::config(d));
     t.extend(crate::rules::config(d));
     t.extend(crate::services::nat_config(d));
     if !d.banner.is_empty() {
@@ -162,6 +163,7 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
     crate::tunnel::iface_config(d, i).into_iter().for_each(&mut p);
     crate::gate::config(d, i).into_iter().for_each(&mut p);
     crate::acl::ios_iface(d, i).into_iter().for_each(&mut p);
+    crate::fence::iface(d, i).into_iter().for_each(&mut p);
     crate::services::iface_config(d, i).into_iter().for_each(&mut p);
     crate::proto_cli::ios_iface(d, i).into_iter().for_each(&mut p);
     crate::igp::ios_iface(d, i).into_iter().for_each(&mut p);
@@ -604,6 +606,7 @@ static HELP: &[(&str, &str)] = &[
     ("standby priority", "The highest priority becomes the gateway"), ("preempt", "Take the place back after a failure"), ("vrrp <1-255> ip", "The address the computers know"), ("standby ip", "The address the computers know"), ("ipv4", "The address the computers know"), ("standby version", "Version of the messages"), ("<1-2>", "1 or 2"), ("<1-254>", "The highest wins"),
     ("rip", "RIP: routers tell their neighbours how many hops away a network is"), ("eigrp", "EIGRP: Cisco's protocol, it looks at the slowest line and all delays"), ("isis", "IS-IS: every router knows the whole map, like OSPF"), ("bandwidth", "Speed that EIGRP and OSPF count with, in kilobits a second"), ("delay", "Delay that EIGRP counts with, in tens of microseconds"), ("<1-10000000>", "Kilobits a second"), ("<1-16777215>", "A number"), ("<1-16777214>", "Cost"), ("<0-16777214>", "Metric the others get"), ("<1-63>", "Process number"), ("all-ip", "All addresses of this interface"), ("send", "What goes out here"), ("clns", "Neighbours in IS-IS"), ("topology", "All ways that EIGRP knows"), ("variance", "How much worse a way may be and still carry packets"), ("is-type", "On which levels this router works"), ("level-1", "Inside its own area"), ("level-2", "Between the areas"), ("level-2-only", "Between the areas"), ("level-1-2", "Both"), ("metric-style", "How large a metric may be"), ("wide", "Large metrics"), ("narrow", "Metrics up to 63"), ("net", "Address of this router: area, system ID and 00, like 49.0001.0000.0000.0001.00"), ("isis interface", "Interfaces that take part"), ("isis database", "The descriptions of all routers"), ("rip database", "All networks RIP knows"), ("iso", "Speak the language IS-IS uses"), ("level", "Level 1 inside an area, level 2 between areas"), ("level-capability", "On which levels this router works"), ("adjacency", "Neighbours"), ("wide-metrics-only", "Large metrics"), ("isis metric", "What the way through this interface costs"),
     ("show logging", "Messages of the device"), ("logging", "Messages of the device"), ("buffered", "Keep messages in the memory"), ("<4096-2147483647>", "How many bytes are kept"),
+    ("community-list", "Lists of communities: marks on routes"), ("bgp-community", "How communities are written"), ("new-format", "As two numbers, such as 65001:100"), ("ip community-list <1-99>", "A list with a number"), ("match community", "Which marks the route must have"), ("set community", "Mark the route"), ("community", "Marks of routes"),
     ("maximum-paths", "Use several equally good ways at once"), ("maximum-paths ebgp", "To other networks"), ("maximum-paths ibgp", "Inside the own network"), ("<1-64>", "How many at most"),
     ("spanning-tree", "Spanning tree: no loops between switches"), ("mode pvst", "One tree per VLAN"), ("rapid-pvst", "One tree per VLAN, faster"),
     ("mst", "Several VLANs share a tree"), ("spanning-tree mode", "Which spanning tree protocol"), ("extend", "The VLAN number is part of the bridge ID"),

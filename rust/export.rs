@@ -594,6 +594,7 @@ fn juniper(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             t.push(format!("{head} then {}", if r.permit { "accept" } else { "discard" }));
         }
     }
+    crate::fence::junos(d, &set, &mut t);
     for p in list {
         for (way, a) in [("input", &p.f.acl_in), ("output", &p.f.acl_out)] {
             if let Some(a) = a.as_ref().filter(|a| d.acls.get(*a).is_some_and(|x| !x.rules.is_empty()) && !p.f.ips.is_empty()) {
@@ -903,6 +904,7 @@ fn nokia(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             t.push(format!("{head} action {}", if r.permit { "accept" } else { "drop" }));
         }
     }
+    crate::fence::srl(d, &unit, &mut t);
     for p in list.iter().filter(|p| !p.f.ips.is_empty()) {
         for (way, a) in [("input", &p.f.acl_in), ("output", &p.f.acl_out)] {
             if let Some(a) = a.as_ref().filter(|a| d.acls.get(*a).is_some_and(|x| !x.rules.is_empty())) {
@@ -924,6 +926,7 @@ fn aruba(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
     }
     t.extend(crate::meet::config(d));
     t.extend(crate::acl::ios_config(d));
+    t.extend(crate::fence::config(d));
     t.extend(crate::services::pools_config(d));
     if d.kind.switches() {
         for (v, n) in d.vlans.iter().filter(|v| *v.0 != 1) {
@@ -1027,6 +1030,7 @@ fn aruba(d: &Device, list: &[Port], notes: &mut Vec<String>) -> Vec<String> {
             own.extend(crate::six::iface_config(d, i));
             own.extend(crate::gate::config(d, i));
             own.extend(crate::acl::ios_iface(d, i));
+            own.extend(crate::fence::iface(d, i));
             own.extend(crate::services::iface_config(d, i));
             own.extend(crate::igp::ios_iface(d, i));
         }

@@ -21,7 +21,7 @@ pub const NOT_YET: &str = "Error: netzy does not simulate this command yet.";
 // Devices: r router, s layer 2 switch, l layer 3 switch.
 pub static CMDS: &[Cmd] = crate::commands! {
     "U" "" "system-view" "system"
-    "USIVRALDBXKTYZWM68" "" "quit" "quit"
+    "USIVRALDBXKTYZWM689" "" "quit" "quit"
     "SIVRALDBXKTYZW68" "" "return" "return"
     "U" "" "save" "save"
     "U" "" "reset saved-configuration" "erase"
@@ -33,41 +33,41 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "U" "" "terminal monitor" "nothing"
     "U" "" "undo terminal monitor" "nothing"
     "U" "" "screen-length <0-512> temporary" "nothing"
-    "USIVRALDBXKTYZWM68" "" "ping LINE" "ping"
-    "USIVRALDBXKTYZWM68" "" "tracert A.B.C.D" "tracert"
-    "USIVRALDBXKTYZWM68" "" "display version" "d-ver"
-    "USIVRALDBXKTYZWM68" "" "display clock" "d-clock"
-    "USIVRALDBXKTYZWM68" "" "display history-command" "d-hist"
-    "USIVRALDBXKTYZWM68" "" "display current-configuration" "d-cur"
-    "USIVRALDBXKTYZWM68" "" "display current-configuration interface IFACE" "d-cur-if"
-    "USIVRALDBXKTYZWM68" "" "display saved-configuration" "d-saved"
+    "USIVRALDBXKTYZWM689" "" "ping LINE" "ping"
+    "USIVRALDBXKTYZWM689" "" "tracert A.B.C.D" "tracert"
+    "USIVRALDBXKTYZWM689" "" "display version" "d-ver"
+    "USIVRALDBXKTYZWM689" "" "display clock" "d-clock"
+    "USIVRALDBXKTYZWM689" "" "display history-command" "d-hist"
+    "USIVRALDBXKTYZWM689" "" "display current-configuration" "d-cur"
+    "USIVRALDBXKTYZWM689" "" "display current-configuration interface IFACE" "d-cur-if"
+    "USIVRALDBXKTYZWM689" "" "display saved-configuration" "d-saved"
     "SIVRALDBXKTYZW68" "" "display this" "d-this"
-    "USIVRALDBXKTYZWM68" "" "display interface" "d-int"
-    "USIVRALDBXKTYZWM68" "" "display interface IFACE" "d-int"
-    "USIVRALDBXKTYZWM68" "" "display interface brief" "d-int-brief"
-    "USIVRALDBXKTYZWM68" "" "display interface description" "d-int-desc"
-    "USIVRALDBXKTYZWM68" "" "display ip interface brief" "d-ip-brief"
-    "USIVRALDBXKTYZWM68" "" "display ip routing-table" "d-route"
-    "USIVRALDBXKTYZWM68" "" "display ip routing-table A.B.C.D" "d-route-to"
-    "USIVRALDBXKTYZWM68" "" "display ip routing-table protocol static" "d-route-s"
-    "USIVRALDBXKTYZWM68" "" "display ip routing-table protocol direct" "d-route-d"
-    "USIVRALDBXKTYZWM68" "rl" "display ip routing-table protocol ospf" "d-route-o"
-    "USIVRALDBXKTYZWM68" "rl" "display ospf peer" "d-ospf-peer"
-    "USIVRALDBXKTYZWM68" "rl" "display ospf peer brief" "d-ospf-brief"
-    "USIVRALDBXKTYZWM68" "rl" "display ospf interface" "d-ospf-if"
-    "USIVRALDBXKTYZWM68" "rl" "display ospf routing" "d-ospf-route"
-    "USIVRALDBXKTYZWM68" "sl" "display stp" "d-stp"
-    "USIVRALDBXKTYZWM68" "sl" "display stp brief" "d-stp-brief"
-    "USIVRALDBXKTYZWM68" "" "display arp" "d-arp"
-    "USIVRALDBXKTYZWM68" "" "display arp all" "d-arp"
-    "USIVRALDBXKTYZWM68" "sl" "display vlan" "d-vlan"
-    "USIVRALDBXKTYZWM68" "sl" "display vlan <1-4094>" "d-vlan"
-    "USIVRALDBXKTYZWM68" "sl" "display port vlan" "d-port"
-    "USIVRALDBXKTYZWM68" "sl" "display port vlan IFACE" "d-port"
-    "USIVRALDBXKTYZWM68" "sl" "display mac-address" "d-mac"
-    "USIVRALDBXKTYZWM68" "sl" "display mac-address dynamic" "d-mac"
-    "USIVRALDBXKTYZWM68" "sl" "display mac-address vlan <1-4094>" "d-mac-vlan"
-    "USIVRALDBXKTYZWM68" "sl" "display mac-address IFACE" "d-mac-if"
+    "USIVRALDBXKTYZWM689" "" "display interface" "d-int"
+    "USIVRALDBXKTYZWM689" "" "display interface IFACE" "d-int"
+    "USIVRALDBXKTYZWM689" "" "display interface brief" "d-int-brief"
+    "USIVRALDBXKTYZWM689" "" "display interface description" "d-int-desc"
+    "USIVRALDBXKTYZWM689" "" "display ip interface brief" "d-ip-brief"
+    "USIVRALDBXKTYZWM689" "" "display ip routing-table" "d-route"
+    "USIVRALDBXKTYZWM689" "" "display ip routing-table A.B.C.D" "d-route-to"
+    "USIVRALDBXKTYZWM689" "" "display ip routing-table protocol static" "d-route-s"
+    "USIVRALDBXKTYZWM689" "" "display ip routing-table protocol direct" "d-route-d"
+    "USIVRALDBXKTYZWM689" "rl" "display ip routing-table protocol ospf" "d-route-o"
+    "USIVRALDBXKTYZWM689" "rl" "display ospf peer" "d-ospf-peer"
+    "USIVRALDBXKTYZWM689" "rl" "display ospf peer brief" "d-ospf-brief"
+    "USIVRALDBXKTYZWM689" "rl" "display ospf interface" "d-ospf-if"
+    "USIVRALDBXKTYZWM689" "rl" "display ospf routing" "d-ospf-route"
+    "USIVRALDBXKTYZWM689" "sl" "display stp" "d-stp"
+    "USIVRALDBXKTYZWM689" "sl" "display stp brief" "d-stp-brief"
+    "USIVRALDBXKTYZWM689" "" "display arp" "d-arp"
+    "USIVRALDBXKTYZWM689" "" "display arp all" "d-arp"
+    "USIVRALDBXKTYZWM689" "sl" "display vlan" "d-vlan"
+    "USIVRALDBXKTYZWM689" "sl" "display vlan <1-4094>" "d-vlan"
+    "USIVRALDBXKTYZWM689" "sl" "display port vlan" "d-port"
+    "USIVRALDBXKTYZWM689" "sl" "display port vlan IFACE" "d-port"
+    "USIVRALDBXKTYZWM689" "sl" "display mac-address" "d-mac"
+    "USIVRALDBXKTYZWM689" "sl" "display mac-address dynamic" "d-mac"
+    "USIVRALDBXKTYZWM689" "sl" "display mac-address vlan <1-4094>" "d-mac-vlan"
+    "USIVRALDBXKTYZWM689" "sl" "display mac-address IFACE" "d-mac-if"
     "U" "sl" "reset mac-address" "reset-mac"
     "SIVRALDBXKTYZW68" "sl" "undo mac-address dynamic" "reset-mac"
 
@@ -261,8 +261,8 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "S" "rl" "ip ip-prefix WORD index <1-4294967295> deny A.B.C.D <0-32> greater-equal <0-32> less-equal <0-32>" "ru-pl-dsmgl"
     "S" "rl" "undo ip ip-prefix WORD" "ru-no-pl"
     "S" "rl" "undo ip ip-prefix WORD index <1-4294967295>" "ru-no-pl-s"
-    "USIVRALDBXKTYZWM68" "rl" "display ip ip-prefix" "rs-prefix"
-    "USIVRALDBXKTYZWM68" "rl" "display ip ip-prefix WORD" "rs-prefix"
+    "USIVRALDBXKTYZWM689" "rl" "display ip ip-prefix" "rs-prefix"
+    "USIVRALDBXKTYZWM689" "rl" "display ip ip-prefix WORD" "rs-prefix"
     "S" "rl" "ip prefix-list WORD permit A.B.C.D <0-32>" "ru-pl-pm"
     "S" "rl" "ip prefix-list WORD permit A.B.C.D <0-32> less-equal <0-32>" "ru-pl-pml"
     "S" "rl" "ip prefix-list WORD permit A.B.C.D <0-32> greater-equal <0-32>" "ru-pl-pmg"
@@ -281,8 +281,8 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "S" "rl" "ip prefix-list WORD index <1-4294967295> deny A.B.C.D <0-32> greater-equal <0-32> less-equal <0-32>" "ru-pl-dsmgl"
     "S" "rl" "undo ip prefix-list WORD" "ru-no-pl"
     "S" "rl" "undo ip prefix-list WORD index <1-4294967295>" "ru-no-pl-s"
-    "USIVRALDBXKTYZWM68" "rl" "display ip prefix-list" "rs-prefix"
-    "USIVRALDBXKTYZWM68" "rl" "display ip prefix-list WORD" "rs-prefix"
+    "USIVRALDBXKTYZWM689" "rl" "display ip prefix-list" "rs-prefix"
+    "USIVRALDBXKTYZWM689" "rl" "display ip prefix-list WORD" "rs-prefix"
     "S" "rl" "route-policy WORD permit node <0-65535>" "ru-map-p"
     "S" "rl" "route-policy WORD deny node <0-65535>" "ru-map-d"
     "S" "rl" "undo route-policy WORD" "ru-no-map"
@@ -307,29 +307,29 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "M" "rl" "undo apply ip-address next-hop" "ru-no-hop"
     "M" "rl" "apply next-hop A.B.C.D" "ru-hop"
     "M" "rl" "undo apply next-hop" "ru-no-hop"
-    "USIVRALDBXKTYZWM68" "rl" "display route-policy" "rs-map"
-    "USIVRALDBXKTYZWM68" "rl" "display route-policy WORD" "rs-map"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp peer verbose" "db-nei"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp peer A.B.C.D" "db-nei"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp peer A.B.C.D verbose" "db-nei"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp peer ipv4 verbose" "db-nei"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp peer ipv4 unicast verbose" "db-nei"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp peer ipv4 A.B.C.D verbose" "db-nei"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp peer ipv4 unicast A.B.C.D verbose" "db-nei"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp peer ipv4 unicast" "db-sum"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp routing-table A.B.C.D" "db-net"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp routing-table A.B.C.D <0-32>" "db-net"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp routing-table peer A.B.C.D advertised-routes" "db-adv"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp routing-table peer A.B.C.D received-routes" "db-rec"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp routing-table ipv4 A.B.C.D" "db-net"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp routing-table ipv4 A.B.C.D <0-32>" "db-net"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp routing-table ipv4 peer A.B.C.D advertised-routes" "db-adv"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp routing-table ipv4 peer A.B.C.D received-routes" "db-rec"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp routing-table ipv4 unicast A.B.C.D" "db-net"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp routing-table ipv4 unicast A.B.C.D <0-32>" "db-net"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp routing-table ipv4 unicast peer A.B.C.D advertised-routes" "db-adv"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp routing-table ipv4 unicast peer A.B.C.D received-routes" "db-rec"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp routing-table ipv4 unicast" "db-table"
+    "USIVRALDBXKTYZWM689" "rl" "display route-policy" "rs-map"
+    "USIVRALDBXKTYZWM689" "rl" "display route-policy WORD" "rs-map"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp peer verbose" "db-nei"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp peer A.B.C.D" "db-nei"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp peer A.B.C.D verbose" "db-nei"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp peer ipv4 verbose" "db-nei"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp peer ipv4 unicast verbose" "db-nei"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp peer ipv4 A.B.C.D verbose" "db-nei"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp peer ipv4 unicast A.B.C.D verbose" "db-nei"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp peer ipv4 unicast" "db-sum"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp routing-table A.B.C.D" "db-net"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp routing-table A.B.C.D <0-32>" "db-net"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp routing-table peer A.B.C.D advertised-routes" "db-adv"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp routing-table peer A.B.C.D received-routes" "db-rec"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp routing-table ipv4 A.B.C.D" "db-net"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp routing-table ipv4 A.B.C.D <0-32>" "db-net"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp routing-table ipv4 peer A.B.C.D advertised-routes" "db-adv"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp routing-table ipv4 peer A.B.C.D received-routes" "db-rec"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp routing-table ipv4 unicast A.B.C.D" "db-net"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp routing-table ipv4 unicast A.B.C.D <0-32>" "db-net"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp routing-table ipv4 unicast peer A.B.C.D advertised-routes" "db-adv"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp routing-table ipv4 unicast peer A.B.C.D received-routes" "db-rec"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp routing-table ipv4 unicast" "db-table"
     "U" "rl" "reset bgp all" "nothing"
     "U" "rl" "reset bgp A.B.C.D" "nothing"
     "U" "rl" "reset bgp all ipv4" "nothing"
@@ -356,24 +356,24 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "I" "" "lldp admin-status rx" "ll-only-rx"
     "I" "" "lldp admin-status txrx" "ll-both"
     "I" "" "undo lldp admin-status" "ll-both"
-    "USIVRALDBXKTYZWM68" "" "display lldp neighbor" "ls-detail"
-    "USIVRALDBXKTYZWM68" "" "display lldp neighbor brief" "ls-near"
-    "USIVRALDBXKTYZWM68" "" "display lldp neighbor interface IFACE" "ls-detail"
-    "USIVRALDBXKTYZWM68" "" "display lldp local" "ls-all"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp peer" "db-sum"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp peer ipv4" "db-sum"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp routing-table" "db-table"
-    "USIVRALDBXKTYZWM68" "rl" "display bgp routing-table ipv4" "db-table"
-    "USIVRALDBXKTYZWM68" "rl" "display ip routing-table protocol bgp" "d-route-b"
-    "USIVRALDBXKTYZWM68" "" "display ipv6 interface brief" "s6-brief"
-    "USIVRALDBXKTYZWM68" "" "display ipv6 interface" "s6-if"
-    "USIVRALDBXKTYZWM68" "" "display ipv6 interface IFACE" "s6-if"
-    "USIVRALDBXKTYZWM68" "" "display ipv6 routing-table" "s6-route"
-    "USIVRALDBXKTYZWM68" "" "display ipv6 neighbors" "s6-near"
-    "USIVRALDBXKTYZWM68" "" "display ipv6 neighbors all" "s6-near"
-    "USIVRALDBXKTYZWM68" "rl" "display ospfv3 peer" "s6-ospf-near"
-    "USIVRALDBXKTYZWM68" "" "tracert ipv6 X:X::X" "s6-trace"
-    "USIVRALDBXKTYZWM68" "" "tracert X:X::X" "s6-trace"
+    "USIVRALDBXKTYZWM689" "" "display lldp neighbor" "ls-detail"
+    "USIVRALDBXKTYZWM689" "" "display lldp neighbor brief" "ls-near"
+    "USIVRALDBXKTYZWM689" "" "display lldp neighbor interface IFACE" "ls-detail"
+    "USIVRALDBXKTYZWM689" "" "display lldp local" "ls-all"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp peer" "db-sum"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp peer ipv4" "db-sum"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp routing-table" "db-table"
+    "USIVRALDBXKTYZWM689" "rl" "display bgp routing-table ipv4" "db-table"
+    "USIVRALDBXKTYZWM689" "rl" "display ip routing-table protocol bgp" "d-route-b"
+    "USIVRALDBXKTYZWM689" "" "display ipv6 interface brief" "s6-brief"
+    "USIVRALDBXKTYZWM689" "" "display ipv6 interface" "s6-if"
+    "USIVRALDBXKTYZWM689" "" "display ipv6 interface IFACE" "s6-if"
+    "USIVRALDBXKTYZWM689" "" "display ipv6 routing-table" "s6-route"
+    "USIVRALDBXKTYZWM689" "" "display ipv6 neighbors" "s6-near"
+    "USIVRALDBXKTYZWM689" "" "display ipv6 neighbors all" "s6-near"
+    "USIVRALDBXKTYZWM689" "rl" "display ospfv3 peer" "s6-ospf-near"
+    "USIVRALDBXKTYZWM689" "" "tracert ipv6 X:X::X" "s6-trace"
+    "USIVRALDBXKTYZWM689" "" "tracert X:X::X" "s6-trace"
     "U" "" "reset ipv6 neighbors" "s6-clear"
     "U" "" "reset ipv6 neighbors all" "s6-clear"
     "S" "rl" "ipv6" "v6-routing"
@@ -430,8 +430,8 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "I" "rl" "ospfv3 cost <1-65535>" "v6i-cost"
     "I" "rl" "undo ospfv3 cost" "v6i-no-cost"
     "I" "rl" "undo ospfv3 cost <1-65535>" "v6i-no-cost"
-    "USIVRALDBXKTYZWM68" "rl" "display vrrp" "dv-vrrp"
-    "USIVRALDBXKTYZWM68" "rl" "display vrrp brief" "dv-vrrp-brief"
+    "USIVRALDBXKTYZWM689" "rl" "display vrrp" "dv-vrrp"
+    "USIVRALDBXKTYZWM689" "rl" "display vrrp brief" "dv-vrrp-brief"
     "I" "rl" "vrrp vrid <1-255> virtual-ip A.B.C.D" "vr-ip"
     "I" "rl" "undo vrrp vrid <1-255> virtual-ip" "vr-no-ip"
     "I" "rl" "undo vrrp vrid <1-255> virtual-ip A.B.C.D" "vr-no-ip"
@@ -488,8 +488,8 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "Y" "rl" "undo proposal" "vy-no-set"
     "Y" "rl" "pfs WORD" "vy-pfs"
     "Y" "rl" "undo pfs" "vy-no-pfs"
-    "USIVRALDBXKTYZWM68" "rl" "display ike sa" "vs-ike"
-    "USIVRALDBXKTYZWM68" "rl" "display ipsec sa" "vs-esp"
+    "USIVRALDBXKTYZWM689" "rl" "display ike sa" "vs-ike"
+    "USIVRALDBXKTYZWM689" "rl" "display ipsec sa" "vs-esp"
 
     "R" "rl" "area <0-4294967295>" "p-area"
     "R" "rl" "area A.B.C.D" "p-area"
@@ -523,7 +523,7 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "I" "" "traffic-filter outbound acl name WORD" "acl-out"
     "I" "" "undo traffic-filter inbound" "acl-no-in"
     "I" "" "undo traffic-filter outbound" "acl-no-out"
-    "USIVRALDBXKTYZWM68" "" "display acl all" "acl-show"
+    "USIVRALDBXKTYZWM689" "" "display acl all" "acl-show"
     "S" "" "dhcp enable" "sv-on"
     "S" "" "undo dhcp enable" "sv-off"
     "S" "" "ip pool WORD" "sv-pool"
@@ -557,8 +557,8 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "I" "" "mode lacp-static" "lg-lacp"
     "I" "" "mode manual load-balance" "lg-static"
     "I" "" "undo mode" "lg-static"
-    "USIVRALDBXKTYZWM68" "" "display eth-trunk" "ld-show"
-    "USIVRALDBXKTYZWM68" "" "display eth-trunk <1-128>" "ld-show"
+    "USIVRALDBXKTYZWM689" "" "display eth-trunk" "ld-show"
+    "USIVRALDBXKTYZWM689" "" "display eth-trunk <1-128>" "ld-show"
     "I" "rl" "nat server global A.B.C.D inside A.B.C.D" "dr-1"
     "I" "rl" "undo nat server global A.B.C.D inside A.B.C.D" "dr-no-1"
     "I" "rl" "nat server protocol tcp global A.B.C.D <1-65535> inside A.B.C.D <1-65535>" "dr-t"
@@ -569,16 +569,16 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "I" "rl" "undo nat server protocol tcp global current-interface <1-65535> inside A.B.C.D <1-65535>" "dr-no-ti"
     "I" "rl" "undo nat server protocol udp global A.B.C.D <1-65535> inside A.B.C.D <1-65535>" "dr-no-u"
     "I" "rl" "undo nat server protocol udp global current-interface <1-65535> inside A.B.C.D <1-65535>" "dr-no-ui"
-    "USIVRALDBXKTYZWM68" "rl" "display nat server" "dr-show"
+    "USIVRALDBXKTYZWM689" "rl" "display nat server" "dr-show"
     "I" "rl" "nat outbound <2000-3999>" "sv-out"
     "I" "rl" "undo nat outbound <2000-3999>" "sv-no-out"
-    "USIVRALDBXKTYZWM68" "" "display ip pool" "sv-show-pool"
-    "USIVRALDBXKTYZWM68" "" "display ip pool name WORD used" "sv-show-lease"
-    "USIVRALDBXKTYZWM68" "rl" "display nat session all" "sv-show-nat"
+    "USIVRALDBXKTYZWM689" "" "display ip pool" "sv-show-pool"
+    "USIVRALDBXKTYZWM689" "" "display ip pool name WORD used" "sv-show-lease"
+    "USIVRALDBXKTYZWM689" "rl" "display nat session all" "sv-show-nat"
     "U" "" "reset ip pool" "sv-clear-lease"
     "U" "rl" "reset nat session all" "sv-clear-nat"
-    "USIVRALDBXKTYZWM68" "" "display acl <2000-3999>" "acl-show"
-    "USIVRALDBXKTYZWM68" "" "display acl name WORD" "acl-show"
+    "USIVRALDBXKTYZWM689" "" "display acl <2000-3999>" "acl-show"
+    "USIVRALDBXKTYZWM689" "" "display acl name WORD" "acl-show"
     "A" "rl" "network A.B.C.D A.B.C.D" "p-net"
     "A" "rl" "undo network A.B.C.D A.B.C.D" "p-no-net"
 
@@ -700,6 +700,7 @@ fn letter(at: &At) -> char {
         At::Acl(_) => 'L',
         At::Pool(_) => 'D',
         At::Map(..) => 'M',
+        At::Acl6(_) => '9',
     }
 }
 
@@ -710,12 +711,12 @@ static COMWARE: &[Cmd] = crate::commands! {
     "I" "" "lldp enable" "ll-both"
     "I" "" "undo lldp enable" "ll-none"
     "I" "" "lldp admin-status disable" "ll-none"
-    "USIVRALDBXKTYZWM68" "" "display lldp neighbor-information" "ls-detail"
-    "USIVRALDBXKTYZWM68" "" "display lldp neighbor-information list" "ls-near"
-    "USIVRALDBXKTYZWM68" "" "display lldp neighbor-information verbose" "ls-detail"
-    "USIVRALDBXKTYZWM68" "" "display lldp neighbor-information interface IFACE" "ls-detail"
-    "USIVRALDBXKTYZWM68" "" "display lldp status" "ls-all"
-    "USIVRALDBXKTYZWM68" "" "display lldp local-information" "ls-all"
+    "USIVRALDBXKTYZWM689" "" "display lldp neighbor-information" "ls-detail"
+    "USIVRALDBXKTYZWM689" "" "display lldp neighbor-information list" "ls-near"
+    "USIVRALDBXKTYZWM689" "" "display lldp neighbor-information verbose" "ls-detail"
+    "USIVRALDBXKTYZWM689" "" "display lldp neighbor-information interface IFACE" "ls-detail"
+    "USIVRALDBXKTYZWM689" "" "display lldp status" "ls-all"
+    "USIVRALDBXKTYZWM689" "" "display lldp local-information" "ls-all"
     "I" "" "ipv6 address auto" "v6i-auto"
     "SIVRALDBXKTYZW68" "rl" "interface IFACE mode gre" "tm-gre"
     "SIVRALDBXKTYZW68" "rl" "interface IFACE mode ipsec" "tm-ipsec"
@@ -761,8 +762,8 @@ static COMWARE: &[Cmd] = crate::commands! {
     "I" "" "undo port link-aggregation group" "lg-no"
     "I" "" "link-aggregation mode dynamic" "lg-lacp"
     "I" "" "undo link-aggregation mode" "lg-static"
-    "USIVRALDBXKTYZWM68" "" "display link-aggregation summary" "ld-show"
-    "USIVRALDBXKTYZWM68" "" "display link-aggregation verbose" "ld-show"
+    "USIVRALDBXKTYZWM689" "" "display link-aggregation summary" "ld-show"
+    "USIVRALDBXKTYZWM689" "" "display link-aggregation verbose" "ld-show"
     "I" "" "packet-filter <2000-3999> inbound" "acl-in"
     "I" "" "packet-filter <2000-3999> outbound" "acl-out"
     "I" "" "packet-filter name WORD inbound" "acl-in"
@@ -788,15 +789,15 @@ static COMWARE: &[Cmd] = crate::commands! {
     "I" "" "undo dhcp relay server-address A.B.C.D" "sv-no-relay"
     "I" "rl" "nat outbound name WORD" "sv-out"
     "I" "rl" "undo nat outbound name WORD" "sv-no-out"
-    "USIVRALDBXKTYZWM68" "" "display dhcp server ip-in-use" "sv-show-lease"
-    "USIVRALDBXKTYZWM68" "" "display dhcp server pool" "sv-show-pool"
-    "USIVRALDBXKTYZWM68" "rl" "display nat session" "sv-show-nat"
+    "USIVRALDBXKTYZWM689" "" "display dhcp server ip-in-use" "sv-show-lease"
+    "USIVRALDBXKTYZWM689" "" "display dhcp server pool" "sv-show-pool"
+    "USIVRALDBXKTYZWM689" "rl" "display nat session" "sv-show-nat"
     "U" "" "reset dhcp server ip-in-use" "sv-clear-lease"
     "U" "rl" "reset nat session" "sv-clear-nat"
-    "USIVRALDBXKTYZWM68" "" "display ip routing-table statistics" "later"
-    "USIVRALDBXKTYZWM68" "sl" "display vlan brief" "d-vlan-brief"
-    "USIVRALDBXKTYZWM68" "sl" "display vlan all" "d-vlan"
-    "USIVRALDBXKTYZWM68" "sl" "display port trunk" "d-port"
+    "USIVRALDBXKTYZWM689" "" "display ip routing-table statistics" "later"
+    "USIVRALDBXKTYZWM689" "sl" "display vlan brief" "d-vlan-brief"
+    "USIVRALDBXKTYZWM689" "sl" "display vlan all" "d-vlan"
+    "USIVRALDBXKTYZWM689" "sl" "display port trunk" "d-port"
     "SV" "sl" "vlan <1-4094> to <1-4094>" "vlan-to"
     "S" "sl" "undo vlan <1-4094> to <1-4094>" "no-vlan-to"
     "S" "sl" "stp global enable" "p-stp-on"
@@ -871,6 +872,7 @@ pub fn prompt(d: &Device, s: &Session) -> String {
             _ => format!("[{h}-ike-keychain-{n}]"),
         },
         At::Area(p, a) => format!("[{h}-ospf-{p}-area-{}]", crate::proto::area_text(*a)),
+        At::Acl6(n) => format!("[{h}-acl{}-{n}]", if d.vendor == Vendor::Comware { "-ipv6-adv" } else { "6-adv" }),
         At::Acl(n) => format!("[{h}-acl-{}{}-{n}]", if d.vendor == Vendor::Comware { "ipv4-" } else { "" }, if d.acls.get(n).is_some_and(|a| a.basic) { "basic" } else { "adv" }),
         At::Map(n, _) => format!("[{h}-route-policy{}]", if d.vendor == Vendor::Comware { format!("-{n}-{}", if let At::Map(_, k) = &s.at { *k } else { 0 }) } else { String::new() }),
         At::Pool(n) => format!("[{h}-{}-{n}]", if d.vendor == Vendor::Comware { "dhcp-pool" } else { "ip-pool" }),
@@ -1011,6 +1013,7 @@ pub fn iface_config(d: &Device, i: usize) -> Vec<String> {
     crate::tunnel::iface_config(d, i).into_iter().for_each(&mut p);
     crate::gate::config(d, i).into_iter().for_each(&mut p);
     crate::acl::vrp_iface(d, i).into_iter().for_each(&mut p);
+    crate::fence::iface(d, i).into_iter().for_each(&mut p);
     crate::services::iface_config(d, i).into_iter().for_each(&mut p);
     crate::proto_cli::vrp_iface(d, i).into_iter().for_each(&mut p);
     crate::igp::vrp_iface(d, i).into_iter().for_each(&mut p);
@@ -1054,6 +1057,7 @@ pub fn config(d: &Device, compact: bool) -> Vec<String> {
     }
     t.extend(crate::meet::config(d));
     t.extend(crate::acl::vrp_config(d));
+    t.extend(crate::fence::config(d));
     t.extend(crate::services::pools_config(d));
     t.extend(crate::six::config(d));
     t.extend(crate::tunnel::config(d));
@@ -1150,14 +1154,14 @@ impl Lab {
         let table = |view| Table { cmds: available(dev.kind, view, dev.vendor), iface: &name, types: dev.iface_types() };
         let view = letter(&s.at);
         let mut m = table(view).find(line);
-        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Vpn(..) | At::Area(..) | At::Acl(_) | At::Pool(_) | At::Map(..)) {
+        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Vpn(..) | At::Area(..) | At::Acl(_) | At::Acl6(_) | At::Pool(_) | At::Map(..)) {
             let up = table('R').find(line);
             if let (At::Area(p, _), Match::Ok(..)) = (&s.at, &up) {
                 s.at = At::Router(*p);
                 m = up;
             }
         }
-        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Vpn(..) | At::Area(..) | At::Acl(_) | At::Pool(_) | At::Map(..)) {
+        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Vpn(..) | At::Area(..) | At::Acl(_) | At::Acl6(_) | At::Pool(_) | At::Map(..)) {
             let system = table('S').find(line);
             if matches!(system, Match::Ok(..)) {
                 s.at = At::Config;
@@ -1236,7 +1240,7 @@ impl Lab {
         let dev = &self.devices[d];
         let name = |x: &str| dev.iface_name(x);
         let go = |view| Table { cmds: available(dev.kind, view, dev.vendor), iface: &name, types: dev.iface_types() }.complete(line);
-        go(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Vpn(..) | At::Area(..) | At::Acl(_) | At::Pool(_) | At::Map(..)).then(|| go('S')).flatten())
+        go(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Vpn(..) | At::Area(..) | At::Acl(_) | At::Acl6(_) | At::Pool(_) | At::Map(..)).then(|| go('S')).flatten())
     }
 
     fn vrp_run(&mut self, d: usize, s: &mut Session, id: &str, a: &[String]) -> Reply {
@@ -1338,6 +1342,7 @@ impl Lab {
             _ if id.starts_with("dv-") => return self.gate_show(d, id),
             _ if id.starts_with("sv-") => return self.service_run(d, s, id, a),
             _ if id.starts_with("acl-") => return self.acl_run(d, s, id, a),
+            _ if id.starts_with("fe-") => return self.fence_run(d, s, id, a),
             _ if id.starts_with("p-") && !matches!(id, "p-access" | "p-trunk" | "p-hybrid" | "p-vlan") => return self.proto_run(d, s, id, a),
             _ if id.starts_with("d-stp") || id.starts_with("d-ospf") => return self.vrp_proto_display(d, id),
             _ if id.starts_with("d-") => return self.vrp_display(d, id, a),
@@ -2074,6 +2079,7 @@ fn dashed(m: Mac) -> String {
 }
 
 static HELP: &[(&str, &str)] = &[
+    ("community-filter", "Lists of communities: marks on routes"), ("community-list", "Lists of communities: marks on routes"), ("community", "Marks of routes"), ("advance", "Looks at both addresses, the protocol and the ports"),
     ("maximum", "How many at most"), ("load-balancing", "Use several equally good ways at once"), ("balance", "Use several equally good ways at once"), ("ebgp", "To other networks"), ("ibgp", "Inside the own network"), ("<1-64>", "How many at most"),
     ("rip", "RIP: routers tell their neighbours how many hops away a network is"), ("isis", "IS-IS: every router knows the whole map, like OSPF"), ("<1-16777214>", "Cost"), ("<0-16777214>", "Metric the others get"), ("database", "All networks it knows"), ("lsdb", "The descriptions of all routers"), ("cost-style", "How large a cost may be"), ("wide", "Large costs"), ("narrow", "Costs up to 63"), ("is-level", "On which levels this router works"), ("level-1", "Inside its own area"), ("level-2", "Between the areas"), ("level-1-2", "Both"), ("network-entity", "Address of this router: area, system ID and 00, like 49.0001.0000.0000.0001.00"), ("default-route", "The default route"), ("originate", "Announce the default route to the others"), ("isis silent", "Announce the network, but look for no neighbours there"),
     ("ip-prefix", "Networks by their address and length"), ("prefix-list", "Networks by their address and length"), ("index", "Its place in the order"), ("greater-equal", "This length or longer"), ("less-equal", "This length or shorter"), 
@@ -2264,12 +2270,13 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
             "ospf" | "bgp" | "rip" | "isis" => words(l, 2),
             "ipsec" if l.ends_with(" isakmp") => words(l, 3),
             "interface" if l.contains(" mode ") => words(l, 2),
+            "acl" if l.starts_with("acl ipv6 ") => l.trim_end_matches(" advance").into(),
             "acl" if l.contains(" name ") => l.split(" name ").nth(1).map(|n| format!("acl name {}", words(n, 1))).unwrap_or_default(),
             "acl" => format!("acl {}", l.rsplit(' ').next().unwrap_or("")),
             "sysname" | "header" => words(l, 1),
             "stp" => words(l, if l.contains(" instance ") { 4 } else { 2 }),
             "ip" if l.starts_with("ip pool ") => words(l, 3),
-            "ip" if l.starts_with("ip ip-prefix ") || l.starts_with("ip prefix-list ") => l.into(),
+            "ip" if l.starts_with("ip ip-prefix ") || l.starts_with("ip prefix-list ") || l.starts_with("ip community-") => l.into(),
             "ip" => words(l, 4),
             _ => l.to_string(),
         }
@@ -2302,7 +2309,7 @@ pub(crate) fn between(old: &[String], new: &[String]) -> Vec<String> {
         if l.starts_with("import-route ") && l.contains(" cost ") {
             return l.split(" cost ").next().unwrap().into();
         }
-        for s in ["balance ebgp", "balance ibgp", "balance", "maximum load-balancing ebgp", "maximum load-balancing ibgp", "maximum load-balancing", "network-entity", "is-level", "cost-style", "version", "isis cost", "tunnel-protocol", "source", "destination", "tunnel protection ipsec profile", "ipsec profile", "encapsulation-mode", "pre-shared-key", "ike-proposal", "remote-address", "ike-peer", "proposal", "pfs", "transform-set", "ike-profile", "keychain", "encryption-algorithm", "authentication-algorithm", "dh", "esp encryption-algorithm", "esp authentication-algorithm", "mode", "eth-trunk", "port link-aggregation group", "link-aggregation mode", "gateway-list", "network", "dns-list", "description", "name", "speed", "duplex", "port link-type", "port default vlan", "port access vlan", "port trunk pvid vlan", "port hybrid pvid vlan", "stp cost", "stp port priority", "stp edged-port", "ospf cost", "ospf dr-priority", "traffic-filter inbound", "traffic-filter outbound", "default-route-advertise", "import-route static", "import-route direct"] {
+        for s in ["balance ebgp", "balance ibgp", "balance", "maximum load-balancing ebgp", "maximum load-balancing ibgp", "maximum load-balancing", "network-entity", "is-level", "cost-style", "version", "isis cost", "tunnel-protocol", "source", "destination", "tunnel protection ipsec profile", "ipsec profile", "encapsulation-mode", "pre-shared-key", "ike-proposal", "remote-address", "ike-peer", "proposal", "pfs", "transform-set", "ike-profile", "keychain", "encryption-algorithm", "authentication-algorithm", "dh", "esp encryption-algorithm", "esp authentication-algorithm", "mode", "eth-trunk", "port link-aggregation group", "link-aggregation mode", "gateway-list", "network", "dns-list", "description", "name", "speed", "duplex", "port link-type", "port default vlan", "port access vlan", "port trunk pvid vlan", "port hybrid pvid vlan", "stp cost", "stp port priority", "stp edged-port", "ospf cost", "ospf dr-priority", "traffic-filter inbound ipv6 acl", "traffic-filter outbound ipv6 acl", "traffic-filter inbound", "traffic-filter outbound", "default-route-advertise", "import-route static", "import-route direct"] {
             if l == s || l.starts_with(&format!("{s} ")) {
                 return s.into();
             }

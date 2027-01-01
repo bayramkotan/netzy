@@ -108,6 +108,8 @@ pub struct Path {
     pub best: bool,
     /// As good as the best one and used beside it.
     pub beside: bool,
+    /// Its communities.
+    pub marks: Vec<u32>,
 }
 
 #[derive(Default)]
@@ -172,7 +174,7 @@ impl Lab {
                 self.choose(*d, l, &tables[d]);
                 let sums: Vec<Net> = self.devices[*d].bgp.as_ref().unwrap().sums.iter().map(|x| x.0).filter(|n| l.iter().any(|p| p.best && p.net.len > n.len && n.contains(p.net.ip))).collect();
                 if !sums.is_empty() {
-                    l.extend(sums.into_iter().map(|net| Path { net, next: Ip::UNSPECIFIED, path: vec![], weight: 32768, pref: 100, med: 0, origin: 'i', external: false, from: None, metric: 0, reach: true, best: false, beside: false }));
+                    l.extend(sums.into_iter().map(|net| Path { net, next: Ip::UNSPECIFIED, path: vec![], weight: 32768, pref: 100, med: 0, origin: 'i', external: false, from: None, metric: 0, reach: true, best: false, beside: false, marks: vec![] }));
                     self.choose(*d, l, &tables[d]);
                 }
             }
@@ -284,7 +286,7 @@ impl Lab {
         let mut out: Vec<Path> = vec![];
         let mut add = |r: &Route, origin: char| {
             if !out.iter().any(|p| p.net == r.net) {
-                out.push(Path { net: r.net, next: Ip::UNSPECIFIED, path: vec![], weight: 32768, pref: 100, med: r.metric, origin, external: false, from: None, metric: 0, reach: true, best: false, beside: false });
+                out.push(Path { net: r.net, next: Ip::UNSPECIFIED, path: vec![], weight: 32768, pref: 100, med: r.metric, origin, external: false, from: None, metric: 0, reach: true, best: false, beside: false, marks: vec![] });
             }
         };
         for n in &b.nets {
@@ -310,7 +312,7 @@ impl Lab {
             return vec![];
         }
         let base = |net: Net, next: Ip, path: Vec<u32>, origin: char, med: u32, pref: u32| Path {
-            net, next, path, weight: me.peers[&t.peer].weight.unwrap_or(0), pref, med, origin, external: t.external, from: Some((t.peer, id)), metric: 0, reach: false, best: false, beside: false,
+            net, next, path, weight: me.peers[&t.peer].weight.unwrap_or(0), pref, med, origin, external: t.external, from: Some((t.peer, id)), metric: 0, reach: false, best: false, beside: false, marks: vec![],
         };
         let mut out: Vec<Path> = best
             .iter()
@@ -319,13 +321,15 @@ impl Lab {
             // A route reflector does, for its clients.
             .filter(|p| t.external || p.from.is_none_or(|f| p.external || theirs.client || you.peers.get(&f.0).is_some_and(|x| x.client)))
             .filter(|p| p.from.is_none_or(|f| f.0 != mine))
+            .filter(|p| !(p.marks.contains(&crate::extra::NO_ADVERTISE) || t.external && p.marks.iter().any(|c| matches!(*c, crate::extra::NO_EXPORT | crate::extra::LOCAL_AS))))
             .filter(|p| !you.hidden(p.net, best))
             .filter(|p| theirs.prefix_out.is_empty() || self.devices[e].prefix_lets(&theirs.prefix_out, p.net))
             .filter_map(|p| {
                 let mut p = p.clone();
                 let mut hop = None;
                 if !theirs.map_out.is_empty() {
-                    let s = self.devices[e].policy(&theirs.map_out, p.net)?;
+                    let s = self.devices[e].policy(&theirs.map_out, p.net, &p.marks)?;
+                    mark(&mut p.marks, &s);
                     p.path.splice(0..0, s.prepend.iter().copied());
                     p.pref = s.pref.unwrap_or(p.pref);
                     hop = s.hop;
@@ -334,13 +338,16 @@ impl Lab {
                     }
                 }
                 let p = &p;
+                // Cisco and its like only send them when they are told to.
+                let marks = if theirs.community || self.devices[e].vendor.written() { p.marks.clone() } else { vec![] };
+                let with = |x: Path| Path { marks, ..x };
                 if t.external {
                     let path: Vec<u32> = [&[you.asn][..], &p.path].concat();
                     // The own number in it: this way leads in a circle.
-                    (!path.contains(&me.asn)).then(|| base(p.net, hop.unwrap_or(t.peer), path, p.origin, if p.from.is_none() { p.med } else { 0 }, 100))
+                    (!path.contains(&me.asn)).then(|| base(p.net, hop.unwrap_or(t.peer), path, p.origin, if p.from.is_none() { p.med } else { 0 }, 100)).map(with)
                 } else {
                     let next = hop.unwrap_or(if p.next == Ip::UNSPECIFIED || theirs.next_self { t.peer } else { p.next });
-                    Some(base(p.net, next, p.path.clone(), p.origin, p.med, p.pref))
+                    Some(with(base(p.net, next, p.path.clone(), p.origin, p.med, p.pref)))
                 }
             })
             .collect();
@@ -355,7 +362,8 @@ impl Lab {
                 if ours.map_in.is_empty() {
                     return true;
                 }
-                let Some(s) = self.devices[d].policy(&ours.map_in, p.net) else { return false };
+                let Some(s) = self.devices[d].policy(&ours.map_in, p.net, &p.marks) else { return false };
+                mark(&mut p.marks, &s);
                 p.path.splice(0..0, s.prepend.iter().copied());
                 p.pref = s.pref.unwrap_or(p.pref);
                 p.med = s.med.unwrap_or(p.med);
@@ -744,10 +752,14 @@ impl Lab {
                     let origin = match p.origin { 'i' => if vrp { "igp" } else { "IGP" }, _ => "incomplete" };
                     let how = if p.from.is_none() { if vrp { "local" } else { "sourced, local" } } else if p.external { "external" } else { "internal" };
                     let (from, id) = p.from.unwrap_or((Ip::UNSPECIFIED, me));
+                    let marks = crate::extra::texts(dev.vendor, &p.marks);
                     if vrp {
                         t.push(format!(" From: {from} ({id})\n Original nexthop: {}\n AS-path {}, origin {origin}, MED {}, localpref {}, pref-val {}, {}{how}{}\n", p.next, line(p), p.med, p.pref, if p.from.is_none() { 0 } else { p.weight }, if p.reach { "valid, " } else { "" }, if p.best { ", best" } else { "" }));
+                        if !marks.is_empty() {
+                            t.push(format!(" Community:<{}>", marks.replace(' ', ">, <")));
+                        }
                     } else {
-                        t.push(format!("  {}\n    {}{} from {from} ({id})\n      Origin {origin}, metric {}, localpref {}, weight {}, {}{how}{}", line(p), p.next, if p.reach { "" } else { " (inaccessible)" }, p.med, p.pref, p.weight, if p.reach { "valid, " } else { "" }, if p.best { ", best" } else { "" }));
+                        t.push(format!("  {}\n    {}{} from {from} ({id})\n      Origin {origin}, metric {}, localpref {}, weight {}, {}{how}{}{}", line(p), p.next, if p.reach { "" } else { " (inaccessible)" }, p.med, p.pref, p.weight, if p.reach { "valid, " } else { "" }, if p.best { ", best" } else { "" }, if marks.is_empty() { String::new() } else { format!("\n      Community: {marks}") }));
                     }
                 }
             }
@@ -787,6 +799,18 @@ impl Lab {
         let mut l = self.heard(e, d, back, st.paths.get(&d).map(Vec::as_slice).unwrap_or(&[]), st.ids.get(&d).copied().unwrap_or(x.peer), false);
         l.iter_mut().for_each(|p| (p.weight, p.best, p.beside) = (0, true, false));
         l
+    }
+}
+
+/// What a policy does to the communities of a route.
+fn mark(has: &mut Vec<u32>, s: &crate::rules::Step) {
+    if !s.marks.is_empty() {
+        if !s.add {
+            has.clear();
+        }
+        has.extend(s.marks.iter().copied());
+        has.sort();
+        has.dedup();
     }
 }
 
@@ -1028,6 +1052,24 @@ pub fn config(d: &Device) -> Vec<String> {
 /// `names`: old and new names of the interfaces.
 pub fn convert(n: &mut Device, from: Vendor, names: &[(String, String)], notes: &mut Vec<String>) {
     let to = n.vendor;
+    if n.uses_marks() && !to.marks() {
+        notes.push(format!("Rules for routes: communities were left out, and the steps that look for them: netzy does not write them for {} yet", to.language()));
+        n.communities.clear();
+        for l in n.policies.values_mut() {
+            l.retain(|s| s.comm.is_empty());
+            l.iter_mut().for_each(|s| (s.marks, s.add) = (vec![], false));
+        }
+    }
+    if to == Vendor::Juniper && n.communities.values().flatten().any(|m| !m.permit) {
+        notes.push("Rules for routes: lines of community lists that refuse were left out: Junos only has names for what is looked for".into());
+        n.communities.values_mut().for_each(|l| l.retain(|m| m.permit));
+        n.communities.retain(|_, l| !l.is_empty());
+    }
+    let marks = n.uses_marks();
+    if let Some(b) = n.bgp.as_mut().filter(|_| from.written() && !to.written() && marks) {
+        // There they are always sent along.
+        b.peers.values_mut().for_each(|p| p.community = true);
+    }
     let Some(b) = &mut n.bgp else {
         if matches!(to, Vendor::Aruba | Vendor::Zte) || to.written() {
             crate::policy::convert(n, notes);

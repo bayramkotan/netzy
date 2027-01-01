@@ -29,6 +29,11 @@ pub fn words(q: &Value, lab: &Lab) -> Vec<String> {
     };
     let one = |t: String| vec![t.trim_end().to_string()];
     match q["op"].as_str().unwrap_or("") {
+        "exam" if q["try"] == true => vec![],
+        "exam" if q["id"].is_string() => one(format!("nz exam {}{} --force", s("id"), opt("vendor", "--vendor"))),
+        "exam-answer" => one(format!("nz answer {}", q["task"].as_u64().unwrap_or(0) + 1)),
+        "exam-do" => one(format!("nz answer {} --do", q["task"].as_u64().unwrap_or(0) + 1)),
+        "leave-exam" => one("nz exam leave".into()),
         "new" => one(format!("nz new {} --force", s("template")).replace("  ", " ")),
         "six" => one(if q["try"] == true { String::new() } else { "nz six".into() }),
         "vpn" if q["try"] == true => vec![],

@@ -973,7 +973,7 @@ impl Lab {
                     } else if waits {
                         say("warn", "six_length", name, json!({"port": f.name, "length": f.six.nets[0].len}), none.clone());
                     }
-                    if f.acl_in.is_some() || f.acl_out.is_some() {
+                    if f.acl_in.is_some() && f.acl6_in.is_none() || f.acl_out.is_some() && f.acl6_out.is_none() {
                         say("warn", "six_open", name, json!({"port": f.name}), none.clone());
                     }
                 }

@@ -27,6 +27,8 @@ pub(crate) struct Policies {
     pub lists: BTreeMap<String, Vec<Prefix>>,
     /// Names under which a prefix list stands at a neighbour, when they are others.
     pub alias: BTreeMap<String, String>,
+    /// Lists of communities.
+    pub marks: BTreeMap<String, Vec<crate::extra::Marked>>,
 }
 
 /// A term of Junos or a statement of SR Linux.
@@ -73,6 +75,12 @@ fn list_of(nets: &[(Net, Option<u8>, Option<u8>)]) -> Vec<Prefix> {
 /// Policies of Junos. `imported`: the names that stand at an import.
 pub(crate) fn junos_read(rows: &[Row]) -> Policies {
     let mut all: BTreeMap<&String, Vec<Term>> = BTreeMap::new();
+    let mut marks: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+    for (_, _, a) in rows.iter().filter(|r| r.1 == "cm-def") {
+        marks.entry(a[0].clone()).or_default().extend(a[1].split_whitespace().filter_map(|w| crate::extra::read(crate::tree::unquote(w).trim())));
+    }
+    // Which communities a term looks for.
+    let mut looks: Vec<(String, String, String)> = vec![];
     for (_, id, a) in rows {
         let Some((head, what)) = id.split_once('-').filter(|x| matches!(x.0, "p" | "pt")) else { continue };
         let inside = head == "pt";
@@ -108,16 +116,46 @@ pub(crate) fn junos_read(rows: &[Row]) -> Policies {
             "path" => t.step.prepend = crate::tree::unquote(&a.join(" ")).split_whitespace().filter_map(|x| x.parse().ok()).collect(),
             "hop" => t.step.hop = a[0].parse().ok(),
             "self" => t.own = true,
+            "comm" => looks.push((name.clone(), term.to_string(), a[0].clone())),
+            "cset" | "cadd" => {
+                t.step.add |= what == "cadd" && t.step.marks.is_empty();
+                t.step.marks.extend(marks.get(&a[0]).into_iter().flatten().copied());
+            }
             "accept" => t.act = 'a',
             "reject" => t.act = 'r',
             "next" => t.act = 'n',
             _ => {}
         }
     }
+    let mut out = Policies::default();
+    for (name, term, c) in &looks {
+        let s = &mut all.get_mut(name).unwrap().iter_mut().find(|t| t.name == *term).unwrap().step;
+        if s.comm.is_empty() {
+            s.comm = c.clone();
+        }
+        let l = out.marks.entry(s.comm.clone()).or_default();
+        let m = crate::extra::Marked { permit: true, all: marks.get(c).cloned().unwrap_or_default() };
+        if !m.all.is_empty() && !l.contains(&m) {
+            l.push(m);
+        }
+    }
+    for (name, all) in &marks {
+        // A second line of a list has the name of the list and a number.
+        let inside = looks.iter().any(|l| l.2 == *name);
+        if !inside && *name != crate::extra::junos_name(all) && !all.is_empty() {
+            let m = crate::extra::Marked { permit: true, all: all.clone() };
+            let line = name.rsplit_once('-').and_then(|(b, n)| Some((b, n.parse::<usize>().ok().filter(|n| *n > 1)?)));
+            match line.and_then(|(b, n)| out.marks.get_mut(b).filter(|l| l.len() == n - 1 && !looks.iter().any(|x| x.2 == *b))) {
+                Some(l) => l.push(m),
+                None => {
+                    out.marks.insert(name.clone(), vec![m]);
+                }
+            }
+        }
+    }
     // What stands outside of the terms is asked last.
     all.values_mut().for_each(|l| l.sort_by_key(|t| t.name.is_empty()));
     let imported: Vec<&String> = rows.iter().filter(|r| matches!(r.1, "bp-in" | "bg-in")).filter_map(|r| r.2.last()).collect();
-    let mut out = Policies::default();
     for (name, terms) in all {
         let bare = |t: &Term| t.nets.is_empty() && t.uses.is_empty() && t.from.is_empty();
         let changes = |t: &Term| t.step != Step::default();
@@ -157,7 +195,7 @@ pub(crate) fn junos_read(rows: &[Row]) -> Policies {
             }
             steps.push(s);
         }
-        if !ends && steps.last().is_none_or(|s| !s.prefix.is_empty() || !s.permit) {
+        if !ends && steps.last().is_none_or(|s| !s.prefix.is_empty() || !s.comm.is_empty() || !s.permit) {
             // Without a last word BGP goes on with what it does by itself: it takes and tells.
             steps.push(Step { seq: steps.last().map(|s| s.seq).unwrap_or(0) + 10, permit: true, ..Default::default() });
         }
@@ -281,6 +319,7 @@ fn words(l: &[u32]) -> String {
 
 pub(crate) fn junos(d: &Device, t: &mut Vec<String>) {
     let p = "set policy-options policy-statement";
+    t.extend(crate::extra::junos_defs(d));
     for (name, l) in &d.prefixes {
         for x in l {
             let (a, b) = range(x);
@@ -300,6 +339,12 @@ pub(crate) fn junos(d: &Device, t: &mut Vec<String>) {
             let head = format!("{p} {name} term {}", s.seq);
             if !s.prefix.is_empty() {
                 t.push(format!("{head} from policy {}", s.prefix));
+            }
+            if let Some(l) = d.communities.get(&s.comm) {
+                t.extend(crate::extra::junos_lines(&s.comm, l).into_iter().map(|(n, _)| format!("{head} from community {n}")));
+            }
+            if !s.marks.is_empty() {
+                t.push(format!("{head} then community {} {}", if s.add { "add" } else { "set" }, crate::extra::junos_name(&s.marks)));
             }
             t.extend(s.pref.map(|x| format!("{head} then local-preference {x}")));
             t.extend(s.med.map(|x| format!("{head} then metric {x}")));

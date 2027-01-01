@@ -65,7 +65,7 @@ pub fn ports_text(p: Ports) -> String {
     if p.0 == p.1 { p.0.to_string() } else { format!("{}-{}", p.0, p.1) }
 }
 /// `eq 80`, `gt 1023`, `range 8000 8010`: what it says, and how many words it took. None: there is nothing about ports.
-fn compare(w: &[&str]) -> Result<Option<(Ports, usize)>, &'static str> {
+pub(crate) fn compare(w: &[&str]) -> Result<Option<(Ports, usize)>, &'static str> {
     let one = |k: usize| w.get(k).ok_or("incomplete").and_then(|x| port(x).ok_or("invalid"));
     Ok(Some(match w.first() {
         Some(&"eq") => ((one(1)?, one(1)?), 2),
@@ -83,7 +83,7 @@ fn compare(w: &[&str]) -> Result<Option<(Ports, usize)>, &'static str> {
     }))
 }
 /// The same the other way: how Cisco and Huawei write it.
-fn compared(v: Vendor, udp: bool, p: Ports) -> String {
+pub(crate) fn compared(v: Vendor, udp: bool, p: Ports) -> String {
     let name = |p: u16| {
         let known: &[u16] = if udp { &[53, 67, 68, 69, 123, 161, 162, 514] } else { &[21, 23, 25, 53, 80, 110] };
         let own = matches!(v, Vendor::Cisco | Vendor::Huawei | Vendor::Comware) && known.contains(&p) && !(v != Vendor::Cisco && p == 53);

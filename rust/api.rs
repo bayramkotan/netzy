@@ -75,7 +75,7 @@ impl Engine {
     /// Reads a saved lab. The second part lists configuration lines that did not work.
     pub fn load(v: &Value) -> Result<(Engine, Vec<Value>), String> {
         match v["netzy"].as_u64() {
-            Some(1..=16) => {}
+            Some(1..=17) => {}
             Some(_) => return Err("this lab was written by a newer netzy".into()),
             None => return Err("this is not a netzy lab".into()),
         }
@@ -115,6 +115,7 @@ impl Engine {
         }
         e.lab.give_addresses();
         e.lab.plan = v["plan"].clone();
+        e.lab.exam = v["exam"].as_str().unwrap_or("").into();
         e.lab.drawings = v["drawings"].as_array().cloned().unwrap_or_default();
         Ok((e, notes))
     }
@@ -207,7 +208,11 @@ impl Engine {
         let version = if l.devices.iter().any(|d| !d.igp.is_empty() || d.ifaces.iter().any(|f| f.bandwidth.is_some() || f.delay.is_some())) { 15 } else { version };
         let newer = |d: &Device| d.bgp.as_ref().is_some_and(|b| b.multi != (0, 0)) || d.acls.values().any(|a| a.rules.iter().any(|r| r.log)) || d.text.iter().chain(d.draft.iter().flatten()).any(|l| l.starts_with("deactivate "));
         let version = if l.devices.iter().any(newer) { 16 } else { version };
+        let version = if l.devices.iter().any(|d| d.uses_marks() || !d.acls6.is_empty()) { 17 } else { version };
         let mut v = json!({"netzy": version, "name": l.name, "devices": devices, "links": links});
+        if !l.exam.is_empty() {
+            v["exam"] = json!(l.exam);
+        }
         if !l.plan.is_null() {
             v["plan"] = l.plan.clone();
         }
@@ -230,7 +235,7 @@ impl Engine {
             .iter()
             .map(|k| json!({"a": l.label(k.a), "b": l.label(k.b), "latency_ms": k.us as f64 / 1000.0, "up": l.up(k.a.0, k.a.1)}))
             .collect();
-        json!({"name": l.name, "time_us": l.now, "devices": devices, "links": links, "drawings": l.drawings, "plan": l.plan})
+        json!({"name": l.name, "time_us": l.now, "devices": devices, "links": links, "drawings": l.drawings, "plan": l.plan, "exam": if l.exam.is_empty() { Value::Null } else { json!(l.exam) }})
     }
 
     fn device(&self, d: usize) -> Value {
@@ -268,7 +273,7 @@ impl Engine {
                     "description": f.desc, "addresses": f.ips.iter().map(|n| n.to_string()).collect::<Vec<_>>(),
                     "packets_in": f.count.rx, "packets_out": f.count.tx,
                     "peer": f.peer.map(|(pd, pi, _)| l.label((pd, pi))),
-                    "acl_in": f.acl_in, "acl_out": f.acl_out, "kind": match f.kind { PortKind::Physical => "physical", PortKind::Sub { .. } => "sub", PortKind::Svi(_) => "vlan", PortKind::Loopback => "loopback", PortKind::Lag(_) => "lag", PortKind::Tunnel(_) => "tunnel" }, "svi": match f.kind { PortKind::Svi(v) => Some(v), _ => None },
+                    "acl_in": f.acl_in, "acl_out": f.acl_out, "acl6_in": f.acl6_in, "acl6_out": f.acl6_out, "kind": match f.kind { PortKind::Physical => "physical", PortKind::Sub { .. } => "sub", PortKind::Svi(_) => "vlan", PortKind::Loopback => "loopback", PortKind::Lag(_) => "lag", PortKind::Tunnel(_) => "tunnel" }, "svi": match f.kind { PortKind::Svi(v) => Some(v), _ => None },
                     "serves": v.kind != Kind::Host && v.serves(i), "relay": f.relay.iter().map(|x| x.to_string()).collect::<Vec<_>>(), "dhcp": f.client, "nat": f.nat_side.map(|x| if x { "inside" } else { "outside" }),
                     "shutdown": f.shutdown, "speed": f.speed, "duplex": f.duplex,
                 });
@@ -603,6 +608,36 @@ impl Engine {
                 let g = self.lab.goals();
                 let missed = self.lab.copy().missed(&g);
                 Ok(json!(g.iter().enumerate().map(|(k, g)| json!({"from": g.from, "to": g.to, "reach": g.reach, "good": !missed.contains(&k)})).collect::<Vec<_>>()))
+            }
+            "exams" => Ok(crate::exam::list()),
+            "exam" => match q["id"].as_str() {
+                Some(id) => {
+                    let to = q["vendor"].as_str().map(Vendor::read).transpose()?;
+                    if q["try"] == true {
+                        let mut e = Engine::new("x");
+                        let r = e.start_exam(id, to)?;
+                        return Ok(json!({"exam": r, "lab": e.state()}));
+                    }
+                    self.start_exam(id, to)
+                }
+                None => self.exam(),
+            },
+            "exam-answer" => self.exam_answer(q["task"].as_u64().unwrap_or(0) as usize),
+            "exam-do" => {
+                let all = self.exam_answer(q["task"].as_u64().unwrap_or(0) as usize)?;
+                for a in all.as_array().into_iter().flatten() {
+                    for c in a["commands"].as_array().into_iter().flatten() {
+                        let r = self.call(&json!({"op": "exec", "device": a["device"], "command": c, "session": "answer"}));
+                        if !r["result"]["error"].is_null() {
+                            return Err(format!("{}: {c}: {}", a["device"].as_str().unwrap_or(""), r["result"]["output"].as_str().unwrap_or("")));
+                        }
+                    }
+                }
+                Ok(all)
+            }
+            "leave-exam" => {
+                self.lab.exam.clear();
+                done
             }
             "risks" => Ok(json!(self.lab.risks())),
             "whatif" => {
@@ -994,7 +1029,7 @@ pub const OPS: &[(&str, &str)] = &[
     ("exec", "device command (text or list) session?"), ("prompt", "device session?"), ("help", "device line? session?"),
     ("complete", "device line session?"), ("commands", "kind vendor?"), ("vendor", "device to"), ("convert", "text from? to? kind? ports?"),
     ("vendors", ""), ("wish", "device text (in Cisco's words)"), ("six", "try?"), ("vpn", "a b key? net? plain? try? remove?"), ("tunnels", ""), ("recipes", ""), ("recipe", "name values? to? ports? count?"), ("fill", "text values?"), ("whose", "text"), ("compare", "old new"), ("config", "device compact? to? ports?"), ("configure", "device text replace?"),
-    ("plan", "answers words? try?"), ("touched", ""), ("forget-plan", ""), ("goals", ""), ("risks", ""), ("whatif", "risk all?"), ("check", ""),
+    ("plan", "answers words? try?"), ("touched", ""), ("forget-plan", ""), ("goals", ""), ("exams", ""), ("exam", "id? vendor? try?"), ("exam-answer", "task"), ("exam-do", "task"), ("leave-exam", ""), ("risks", ""), ("whatif", "risk all?"), ("check", ""),
     ("ping", "from to count? size? source? trace? six?"), ("traceroute", "from to size? source? trace? udp? six?"),
     ("offer", "device interface from? to? gateway? dns? (Cisco's words for wish)"), ("share", "device interfaces (Cisco's words for wish)"),
     ("protocols", ""), ("pair", "protocol"), ("traffic", ""), ("record", "base64 | packet"), ("survey", "found"), ("decode", "seq"), ("talk", "protocol device? to? vlan? brief?"), ("capture", "since? until? device? interface?"),
@@ -1027,7 +1062,7 @@ pub fn commands(kind: Kind, vendor: Vendor) -> Vec<Value> {
         'R' | 'A' | 'B' | 'X' | 'M' => kind != Kind::Switch,
         'W' => kind != Kind::Switch && vendor == Vendor::Comware,
         'O' => kind != Kind::Switch && vendor == Vendor::Arista,
-        c @ '6'..='8' => kind != Kind::Switch && crate::igp::commands(vendor).iter().any(|x| x.modes.contains(c)),
+        c @ '6'..='9' => kind != Kind::Switch && crate::igp::commands(vendor).iter().any(|x| x.modes.contains(c)),
         'K' | 'T' | 'Y' | 'Z' => kind != Kind::Switch && vendor.encrypts(),
         _ => true,
     }) {

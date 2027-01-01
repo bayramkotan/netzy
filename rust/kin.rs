@@ -434,7 +434,7 @@ pub(crate) fn section(v: Vendor, kind: Kind, mode: char) -> bool {
         Kind::Switch => 's',
         _ => 'l',
     };
-    if matches!(mode, '6'..='8') {
+    if matches!(mode, '6'..='9') {
         return kind != Kind::Switch && crate::igp::commands(v).iter().any(|c| c.modes.contains(mode));
     }
     table(v).iter().any(|c| c.modes.len() <= 2 && c.modes.contains(mode) && (c.only.is_empty() || c.only.contains(k)))
@@ -995,7 +995,7 @@ fn stays(v: Vendor, h: &str, deep: bool) -> bool {
 
 fn opens(v: Vendor, h: &str, deep: bool) -> bool {
     let w = h.split(' ').next().unwrap_or("");
-    stays(v, h, deep) || matches!(w, "interface" | "router" | "vlan" | "ipv4-access-list" | "vrrp-group") || w == "route-map" && !deep || h.starts_with("ip access-list") || h.starts_with("crypto isakmp policy") || h.starts_with("crypto ipsec ") || h.starts_with("ip dhcp pool") || h.starts_with("ip pool ") || h.starts_with("ip dhcp policy ") || h.starts_with("ip dhcp relay server group ") || h == "ip dhcp server" || h.starts_with("ipv6 router")
+    stays(v, h, deep) || matches!(w, "interface" | "router" | "vlan" | "ipv4-access-list" | "vrrp-group") || w == "route-map" && !deep || h.starts_with("ip access-list") || h.starts_with("ipv6 access-list") || h.starts_with("crypto isakmp policy") || h.starts_with("crypto ipsec ") || h.starts_with("ip dhcp pool") || h.starts_with("ip pool ") || h.starts_with("ip dhcp policy ") || h.starts_with("ip dhcp relay server group ") || h == "ip dhcp server" || h.starts_with("ipv6 router")
         || v == Vendor::Dell && deep && (w == "pool" || h.starts_with("neighbor "))
 }
 
@@ -1024,10 +1024,10 @@ fn walk(v: Vendor, old: &[Node], new: &[Node], deep: bool, t: &mut Vec<String>) 
     }
     if !deep {
         // An interface goes before its VLAN, a list after everything that uses it.
-        let late = |l: &String| if l.starts_with("no vlan") || l.starts_with("no ip access-list") || l.starts_with("no ipv4-access-list") || l.starts_with("no route-map") || l.starts_with("no crypto") || l.starts_with("no ip prefix-list") { 1 } else { 0 };
+        let late = |l: &String| if l.starts_with("no vlan") || l.starts_with("no ip access-list") || l.starts_with("no ipv6 access-list") || l.starts_with("no ipv4-access-list") || l.starts_with("no route-map") || l.starts_with("no crypto") || l.starts_with("no ip prefix-list") { 1 } else { 0 };
         away.sort_by_key(late);
     }
-    let (now, later): (Vec<String>, Vec<String>) = if deep { (away, vec![]) } else { away.into_iter().partition(|l| !(l.starts_with("no ip access-list") || l.starts_with("no ipv4-access-list") || l.starts_with("no route-map") || l.starts_with("no crypto") || l.starts_with("no ip prefix-list"))) };
+    let (now, later): (Vec<String>, Vec<String>) = if deep { (away, vec![]) } else { away.into_iter().partition(|l| !(l.starts_with("no ip access-list") || l.starts_with("no ipv6 access-list") || l.starts_with("no ipv4-access-list") || l.starts_with("no route-map") || l.starts_with("no crypto") || l.starts_with("no ip prefix-list"))) };
     t.extend(now);
     for n in new {
         let was = old.iter().find(|o| o.text == n.text);

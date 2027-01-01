@@ -685,6 +685,9 @@ impl Lab {
         if p.dst.is_multicast() {
             return;
         }
+        if !self.passes6(d, i, true, &p) {
+            return if matches!(self.devices[d].vendor.kin(), Vendor::Cisco | Vendor::Arista) { self.complain6(d, i, &p, 1, 1) };
+        }
         if self.owns6(d, p.dst, if is_local(p.dst) { Some(i) } else { None }).is_some() {
             self.log(d, Some(i), "deliver", format!("{} for this device: {}", p.dst, p.text()), None);
             return self.deliver6(d, i, p);
@@ -700,6 +703,9 @@ impl Lab {
             Some(Route6 { out: Some(o), via, net, code, .. }) => {
                 let next = via.map(|v| format!("next hop {v}")).unwrap_or("directly connected".into());
                 self.log(d, Some(o), "route", format!("{} matches {code} {net}, {next}", p.dst), None);
+                if !self.passes6(d, o, false, &p) {
+                    return;
+                }
                 let hop = p.hop - 1;
                 self.via6(d, o, via.unwrap_or(p.dst), P6 { hop, ..p })
             }

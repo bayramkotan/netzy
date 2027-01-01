@@ -19,6 +19,8 @@ pub enum At {
     Area(u16, u32),
     /// An access list by its name.
     Acl(String),
+    /// And one for IPv6.
+    Acl6(String),
     /// A pool of addresses by its name; empty: the server around them.
     Pool(String),
     /// One step of a route-map or route policy: name and number.
@@ -176,9 +178,9 @@ pub static CMDS: &[Cmd] = crate::commands! {
     "UP" "sl" "show spanning-tree" "sh-stp"
     "UP" "sl" "show spanning-tree vlan <1-4094>" "sh-stp"
 
-    "CIVRLDMBXGKTYZO678" "" "end" "end"
-    "CIVRLDMBXGKTYZO678" "" "exit" "up"
-    "CIVRLDMBXGKTYZO678" "" "do LINE" "do"
+    "CIVRLDMBXGKTYZO6789" "" "end" "end"
+    "CIVRLDMBXGKTYZO6789" "" "exit" "up"
+    "CIVRLDMBXGKTYZO6789" "" "do LINE" "do"
     "C" "" "hostname WORD" "host"
     "C" "" "no hostname" "no-host"
     "C" "" "interface IFACE" "int"
@@ -832,6 +834,7 @@ pub fn prompt(d: &Device, s: &Session) -> String {
         At::Acl(n) => format!("{h}(config-{}-nacl)#", if d.acls.get(n).is_some_and(|a| a.basic) { "std" } else { "ext" }),
         At::Pool(_) => format!("{h}(dhcp-config)#"),
         At::Map(..) => format!("{h}(config-route-map)#"),
+        At::Acl6(_) => format!("{h}(config-ipv6-acl)#"),
         At::Vpn(c, _) if d.vendor == Vendor::Arista => format!("{h}(config-ipsec{})#", match c { 'K' => "-ike", 'T' => "-sa", 'Y' => "-profile", _ => "" }),
         At::Vpn(c, _) => format!("{h}({})#", match c { 'K' => "config-isakmp", 'T' => "cfg-crypto-trans", _ => "ipsec-profile" }),
         At::Kin(..) => format!("{h}(config)#"),
@@ -850,6 +853,7 @@ fn letter(at: &At) -> char {
         At::Acl(_) => 'L',
         At::Pool(_) => 'D',
         At::Map(..) => 'M',
+        At::Acl6(_) => '9',
         At::Bgp(_) => 'B',
         At::Ospf6(_) => 'X',
         At::Gate(..) => 'G',
@@ -1405,7 +1409,7 @@ impl Lab {
         };
         let mode = letter(&s.at);
         let mut m = find(mode);
-        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..) | At::Kin(..) | At::Igp(..)) {
+        if !matches!(m, Match::Ok(..)) && matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Acl6(_) | At::Pool(_) | At::Map(..) | At::Kin(..) | At::Igp(..)) {
             // Global commands work inside a section and leave it.
             let global = find('C');
             if matches!(global, Match::Ok(..)) {
@@ -1444,7 +1448,7 @@ impl Lab {
             _ => {}
         }
         let later = LATER.iter().any(|(ms, w)| ms.contains(mode) && starts(w, first))
-            || matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..) | At::Kin(..) | At::Igp(..)) && LATER.iter().any(|(ms, w)| *ms == "C" && starts(w, first));
+            || matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Acl6(_) | At::Pool(_) | At::Map(..) | At::Kin(..) | At::Igp(..)) && LATER.iter().any(|(ms, w)| *ms == "C" && starts(w, first));
         if mode == 'B' && first.len() >= 3 && "neighbor".starts_with(first) && known.split_whitespace().nth(2).is_some_and(|w| w.len() >= 3 && starts(PEER_LATER, w)) {
             return err("unsupported", NOT_YET);
         }
@@ -1483,7 +1487,7 @@ impl Lab {
             return self.ios_help(d, &Session { at: At::Priv, ..Default::default() }, line);
         }
         let table = Table { cmds: available(dev.kind, letter(&s.at), dev.vendor), iface: &|x: &str| dev.iface_name(x), types: dev.iface_types() };
-        let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..) | At::Kin(..) | At::Igp(..)).then(|| line.trim_start().strip_prefix("do ")).flatten();
+        let doing = matches!(s.at, At::Config | At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Acl6(_) | At::Pool(_) | At::Map(..) | At::Kin(..) | At::Igp(..)).then(|| line.trim_start().strip_prefix("do ")).flatten();
         if let Some(rest) = doing {
             return self.ios_help(d, &Session { at: At::Priv, ..Default::default() }, rest);
         }
@@ -1508,7 +1512,7 @@ impl Lab {
         if let (Some(rest), false) = (line.strip_prefix("do "), matches!(s.at, At::User | At::Priv)) {
             return self.ios_complete(d, &Session { at: At::Priv, ..Default::default() }, rest).map(|x| format!("do {x}"));
         }
-        try_mode(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Pool(_) | At::Map(..) | At::Kin(..) | At::Igp(..)).then(|| try_mode('C')).flatten())
+        try_mode(letter(&s.at)).or_else(|| matches!(s.at, At::If(_) | At::Vlan(_) | At::Router(_) | At::Bgp(_) | At::Ospf6(_) | At::Gate(..) | At::Vpn(..) | At::Acl(_) | At::Acl6(_) | At::Pool(_) | At::Map(..) | At::Kin(..) | At::Igp(..)).then(|| try_mode('C')).flatten())
     }
 
     pub(crate) fn ios_run(&mut self, d: usize, s: &mut Session, id: &str, a: &[String]) -> Reply {
@@ -1611,6 +1615,7 @@ impl Lab {
             _ if id.starts_with("sv-") => return self.service_run(d, s, id, a),
             _ if id.starts_with("fw-") => return self.guard_run(d, s, id, a),
             _ if id.starts_with("acl-") => return self.acl_run(d, s, id, a),
+            _ if id.starts_with("fe-") => return self.fence_run(d, s, id, a),
             _ if id.starts_with("lg-") => return self.lag_run(d, s, id, a),
             _ if id.starts_with("ld-") => return self.lag_show(d, id),
             _ if id.starts_with("dr-") => return self.door_run(d, s, id, a),

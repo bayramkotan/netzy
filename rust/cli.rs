@@ -84,6 +84,9 @@ const FILE: &str = "lab.netzy.json";
 /// name, arguments, explanation
 const COMMANDS: &[(&str, &str, &str)] = &[
     ("new", "[TEMPLATE]", "start a lab in this folder, empty or from a template"),
+    ("exams", "", "labs to practise for an exam, by level"),
+    ("exam", "[NAME [--vendor V] | leave]", "starts such a lab, in the words of any vendor; without a name: which tasks are done"),
+    ("answer", "N [--do]", "what to type for task N; --do types it"),
     ("plan", "[DEPT=PEOPLE...] [--branch NAME=PEOPLE] [--guests] [--two-lines] [--sturdy] [--six] [--vendor V]", "a whole network from a few answers, with the reasons; V can be mixed"),
     ("check", "", "look for mistakes in this lab, and test whether everybody reaches whom they should"),
     ("whatif", "[DEVICE | DEVICE DEVICE]", "what stops working when this device fails or this cable breaks; without a name: every one of them"),
@@ -181,11 +184,13 @@ struct Args {
     old: bool,
     draw: bool,
     community: Option<String>,
+    /// Types an answer instead of showing it.
+    does: bool,
     snmp: u16,
 }
 
 fn parse(list: &[String]) -> Result<Args, String> {
-    let mut a = Args { words: vec![], key: None, net: None, plain: false, remove: false, json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None, baud: 9600, save: false, yes: false, set: vec![], branch: vec![], guests: false, two_lines: false, sturdy: false, at: None, area: None, color: None, id: None, speed: None, step: false, udp: false, six: false, via: None, packets: false, packet: None, old: false, draw: false, community: None, snmp: 161 };
+    let mut a = Args { words: vec![], does: false, key: None, net: None, plain: false, remove: false, json: false, replace: false, all: false, cold: false, force: false, check: false, help: false, file: None, ports: None, vendor: None, to: None, kind: None, count: None, size: None, latency: None, baud: 9600, save: false, yes: false, set: vec![], branch: vec![], guests: false, two_lines: false, sturdy: false, at: None, area: None, color: None, id: None, speed: None, step: false, udp: false, six: false, via: None, packets: false, packet: None, old: false, draw: false, community: None, snmp: 161 };
     let mut i = 0;
     let mut plain = false;
     while i < list.len() {
@@ -234,6 +239,7 @@ fn parse(list: &[String]) -> Result<Args, String> {
             "--packet" => a.packet = Some(num(k, value()?)?),
             "--old" => a.old = true,
             "--draw" => a.draw = true,
+            "--do" => a.does = true,
             "--community" => a.community = Some(value()?),
             "--snmp-port" => a.snmp = num(k, value()?)?,
             "--speed" => a.speed = Some(value()?),
@@ -768,6 +774,71 @@ impl App<'_> {
                 self.save()?;
                 if !a.json {
                     self.planned(&result);
+                }
+            }
+            ("exams", []) => {
+                // The list needs no lab in this folder.
+                result = Engine::default().call(&json!({"op": "exams"}))["result"].take();
+                if !a.json {
+                    for (k, level) in crate::exam::LEVELS.iter().enumerate() {
+                        self.say(&self.paint("1", level));
+                        for x in result.as_array().into_iter().flatten().filter(|x| x["level"] == k + 1) {
+                            self.say(&format!("  {:<18}{:>2} tasks  {}", x["id"].as_str().unwrap_or(""), x["tasks"], x["about"].as_str().unwrap_or("")));
+                        }
+                    }
+                    self.say("Start one: nz exam NAME, for another vendor nz exam NAME --vendor huawei");
+                }
+            }
+            ("exam", ["leave"]) => {
+                self.call(json!({"op": "leave-exam"}))?;
+                self.save()?;
+            }
+            ("exam", [id]) => {
+                if self.h.exists(&self.file) && !a.force {
+                    return Err(format!("{} already exists; --force replaces it, -f NAME uses another file", self.file));
+                }
+                let mut e = Engine::default();
+                let mut q = json!({"op": "exam", "id": id});
+                if let Some(v) = &a.vendor {
+                    q["vendor"] = json!(v);
+                }
+                let mut r = e.call(&q);
+                if r["ok"] != true {
+                    return Err(r["error"].as_str().unwrap_or("").into());
+                }
+                result = r["result"].take();
+                self.e = Some(e);
+                self.saved.clear();
+                self.save()?;
+                if !a.json {
+                    self.tasks(&result);
+                }
+            }
+            ("exam", []) => {
+                result = self.call(json!({"op": "exam"}))?;
+                if result.is_null() {
+                    return Err("this is no lab to practise; nz exams lists them".into());
+                }
+                if !a.json {
+                    self.tasks(&result);
+                }
+            }
+            ("answer", [n]) => {
+                let k: usize = n.parse().ok().filter(|n| *n > 0).ok_or(format!("{n} is not the number of a task"))?;
+                result = self.call(json!({"op": if a.does { "exam-do" } else { "exam-answer" }, "task": k - 1}))?;
+                if a.does {
+                    self.save()?;
+                }
+                if !a.json {
+                    for d in result.as_array().into_iter().flatten() {
+                        self.say(&self.paint("1", d["device"].as_str().unwrap_or("")));
+                        for c in d["commands"].as_array().into_iter().flatten() {
+                            self.say(&format!("  {}", c.as_str().unwrap_or("")));
+                        }
+                    }
+                    if result.as_array().is_some_and(|l| l.is_empty()) {
+                        self.say("nothing of its own: the tasks before it do it");
+                    }
                 }
             }
             ("check", []) => {
@@ -1391,6 +1462,15 @@ impl App<'_> {
     // ---- output for people ----
 
     /// Why the network looks the way it does.
+    fn tasks(&mut self, x: &Value) {
+        self.say(&self.paint("1", &format!("{}: {}", x["id"].as_str().unwrap_or(""), x["about"].as_str().unwrap_or(""))));
+        for (k, t) in x["tasks"].as_array().into_iter().flatten().enumerate() {
+            let mark = if t["done"] == true { self.paint("32", "done") } else { self.paint("33", "open") };
+            self.say(&format!("  {:>2}  {mark}  {}", k + 1, t["text"].as_str().unwrap_or("")));
+        }
+        self.say(&if x["finished"] == true { "All of it works. Well done!".to_string() } else { format!("{} of {} done. nz exam looks again, nz answer N shows how.", x["good"], x["tasks"].as_array().map(Vec::len).unwrap_or(0)) });
+    }
+
     fn planned(&mut self, p: &Value) {
         let c = &p["count"];
         let title = self.paint("1", &format!("{} devices, {} cables, {} networks for {} people", c["devices"], c["cables"], c["networks"], c["people"]));

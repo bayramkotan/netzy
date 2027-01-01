@@ -1283,18 +1283,18 @@ pub fn commands(v: Vendor) -> &'static [crate::grammar::Cmd] {
     T[v as usize].get_or_init(|| if v.family() == Vendor::Huawei { vrp_words(v) } else { ios_words(v) })
 }
 
-struct Words(Vec<crate::grammar::Cmd>, &'static str);
+pub(crate) struct Words(Vec<crate::grammar::Cmd>, &'static str);
 impl Words {
-    fn one(&mut self, modes: &str, pat: &str, id: &str) {
+    pub(crate) fn one(&mut self, modes: &str, pat: &str, id: &str) {
         let keep = |s: &str| -> &'static str { Box::leak(s.to_string().into_boxed_str()) };
         self.0.push(crate::grammar::Cmd { modes: keep(modes), only: "rl", pat: keep(pat), id: keep(&format!("ig-{id}")) });
     }
     /// And how it is taken back.
-    fn both(&mut self, modes: &str, pat: &str, id: &str) {
+    pub(crate) fn both(&mut self, modes: &str, pat: &str, id: &str) {
         self.one(modes, pat, id);
         self.one(modes, &format!("{} {pat}", self.1), &format!("no-{id}"));
     }
-    fn see(&mut self, modes: &str, pat: &str, id: &str) {
+    pub(crate) fn see(&mut self, modes: &str, pat: &str, id: &str) {
         self.one(modes, pat, "x");
         self.0.last_mut().unwrap().id = Box::leak(id.to_string().into_boxed_str());
     }
@@ -1467,12 +1467,13 @@ fn ios_words(v: Vendor) -> Vec<crate::grammar::Cmd> {
         w.see("B", &format!("no {x}"), &format!("bg-no-{id}"));
         w.see("B", &format!("no {x} <1-64>"), &format!("bg-no-{id}"));
     }
+    crate::extra::words(&mut w, v);
     w.0
 }
 
 fn vrp_words(v: Vendor) -> Vec<crate::grammar::Cmd> {
     let hp = v == Vendor::Comware;
-    let all = "USIVRALDBXKTYZWM68";
+    let all = "USIVRALDBXKTYZWM689";
     let mut w = Words(vec![], "undo");
     for (p, m) in [("rip", "6"), ("isis", "8")] {
         w.both("S", p, p);
@@ -1539,6 +1540,7 @@ fn vrp_words(v: Vendor) -> Vec<crate::grammar::Cmd> {
     w.one("I", "undo isis cost", "no-cost-isis");
     w.one("I", "isis silent", "hush-isis");
     w.one("I", "undo isis silent", "no-hush-isis");
+    crate::extra::words(&mut w, v);
     w.0
 }
 

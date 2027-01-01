@@ -41,6 +41,7 @@ impl Lab {
         l.links = self.links.clone();
         l.now = self.now;
         l.plan = self.plan.clone();
+        l.exam = self.exam.clone();
         l
     }
 
@@ -59,7 +60,7 @@ impl Lab {
             let l = l.trim_start().strip_prefix("no ").unwrap_or(l.trim_start());
             ["router rip", "router isis", "router eigrp", "ip router isis", "isis ", "redistribute rip", "redistribute isis", "redistribute eigrp"].iter().any(|w| l.starts_with(w))
         };
-        let arista = dev.vendor == Vendor::Arista && lines.iter().any(|l| services(l) || igp(l));
+        let arista = dev.vendor == Vendor::Arista && lines.iter().any(|l| services(l) || igp(l) || l.contains("ipv6 traffic-filter ") || l.contains("ipv6 access-list "));
         if !wished(dev.vendor) && !arista {
             // Cisco and Arista are spoken to as they are; only tried out.
             let mut lab = self.copy();
@@ -78,6 +79,7 @@ impl Lab {
                 if dev.vendor == Vendor::Arista {
                     let k = usize::from(w.first() == Some(&"no"));
                     match w.get(k..).unwrap_or(&[]) {
+                        ["spanning-tree", "vlan", v, "priority", p] => return format!("{}spanning-tree {}priority {p}", if k > 0 { "no " } else { "" }, if *v == "1" { "" } else { "mst 0 " }),
                         ["vrrp", _, "ip", ..] => return l.replacen(" ip", " ipv4", 1),
                         ["vrrp", _, "priority", ..] => return l.replacen(" priority", " priority-level", 1),
                         ["bgp", "router-id", ..] => return l.replacen("bgp ", "", 1),

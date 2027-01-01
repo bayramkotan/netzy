@@ -531,7 +531,7 @@ impl Lab {
             let works = |r: &Static| {
                 r.distance < 255
                     && match &r.out {
-                        Some(n) if n.eq_ignore_ascii_case("null0") => true,
+                        Some(n) if n.eq_ignore_ascii_case("null0") || n.eq_ignore_ascii_case(dev.vendor.null()) => true,
                         Some(n) => dev.iface(n).is_some_and(|i| self.up(d, i)),
                         None => r.via.is_some_and(|v| (0..dev.ifaces.len()).any(|i| self.up(d, i) && dev.ifaces[i].ips.iter().any(|n| n.contains(v)))),
                     }

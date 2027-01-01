@@ -274,6 +274,8 @@ pub struct Iface {
     pub inspect_out: Option<String>,
     pub acl_in: Option<String>,
     pub acl_out: Option<String>,
+    pub acl6_in: Option<String>,
+    pub acl6_out: Option<String>,
     /// Gives addresses to who asks here, where a vendor wants that said.
     pub serve: bool,
     /// Servers that questions for an address are passed on to.
@@ -352,6 +354,8 @@ pub struct Device {
     pub bgp: Option<crate::bgp::Bgp>,
     pub vpn: crate::tunnel::Vpn,
     pub acls: BTreeMap<String, crate::acl::Acl>,
+    pub acls6: BTreeMap<String, Vec<crate::fence::Rule6>>,
+    pub hits6: BTreeMap<(String, u32), u64>,
     /// How many packets a rule decided about: list and number of the rule.
     pub hits: BTreeMap<(String, u32), u64>,
     /// Messages of the device, the newest last. Gone with a restart.
@@ -369,6 +373,8 @@ pub struct Device {
     /// Route policies and prefix lists.
     pub policies: BTreeMap<String, Vec<crate::rules::Step>>,
     pub prefixes: BTreeMap<String, Vec<crate::rules::Prefix>>,
+    /// Lists of communities by name.
+    pub communities: BTreeMap<String, Vec<crate::extra::Marked>>,
     /// LLDP, where somebody has said something about it; CDP only when it is switched off.
     pub lldp: Option<bool>,
     pub no_cdp: bool,
@@ -436,6 +442,8 @@ impl Device {
             bgp: None,
             vpn: Default::default(),
             acls: BTreeMap::new(),
+            acls6: BTreeMap::new(),
+            hits6: BTreeMap::new(),
             hits: BTreeMap::new(),
             journal: vec![],
             dhcp_on: false,
@@ -448,6 +456,7 @@ impl Device {
             nat_table: vec![],
             policies: BTreeMap::new(),
             prefixes: BTreeMap::new(),
+            communities: BTreeMap::new(),
             lldp: None,
             no_cdp: false,
             text: vec![],
@@ -504,6 +513,7 @@ impl Device {
         self.no_cdp = false;
         self.vpn = Default::default();
         self.acls.clear();
+        self.acls6.clear();
         self.inspect.clear();
         self.off.clear();
         self.no_services();
@@ -558,6 +568,7 @@ impl Device {
         self.doors.clear();
         self.policies.clear();
         self.prefixes.clear();
+        self.communities.clear();
     }
 
     pub fn forget(&mut self) {
@@ -569,6 +580,7 @@ impl Device {
         self.near6.clear();
         self.waiting6.clear();
         self.hits.clear();
+        self.hits6.clear();
         self.journal.clear();
     }
 
@@ -600,6 +612,8 @@ impl Device {
             inspect_out: None,
             acl_in: None,
             acl_out: None,
+            acl6_in: None,
+            acl6_out: None,
             edge: false,
             serve: false,
             relay: vec![],
@@ -643,6 +657,7 @@ impl Device {
         }
         n.routes.clear();
         n.acls.clear();
+        n.acls6.clear();
         n.no_services();
         n.no_six();
         n.gateway = None;
@@ -910,6 +925,8 @@ pub struct Lab {
     pub drawings: Vec<serde_json::Value>,
     /// What a planned network was planned from, see `plan`.
     pub plan: serde_json::Value,
+    /// The lab of `exam` this is; empty: none.
+    pub exam: String,
     /// Number of the last question for an address.
     pub(crate) dhcp_id: u32,
     pub(crate) memo: std::sync::Mutex<crate::proto::Memo>,
@@ -932,6 +949,7 @@ impl Lab {
             sim: Default::default(),
             drawings: vec![],
             plan: serde_json::Value::Null,
+            exam: String::new(),
             dhcp_id: 0,
             memo: Default::default(),
             fixed: None,

@@ -130,6 +130,7 @@ pub fn convert(d: &Device, to: Vendor) -> (Device, Vec<String>) {
     crate::proto_cli::convert(&mut n, from, &mut notes);
     crate::igp::convert(&mut n, from, &mut notes);
     crate::acl::convert(&mut n, from, &mut notes);
+    crate::fence::convert(&mut n, from, &mut notes);
     crate::services::convert(&mut n, d, &mut notes);
     crate::door::convert(&mut n, d, &mut notes);
     crate::tunnel::convert(&mut n, from, &names, &mut notes);

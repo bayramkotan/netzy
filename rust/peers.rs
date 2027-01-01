@@ -47,6 +47,7 @@ pub(crate) fn read(n: &mut Device, rows: &[Row], behind: &dyn Fn(&Device, &str) 
     let policies = &known.sources;
     n.policies = known.maps.clone();
     n.prefixes = known.lists.clone();
+    n.communities = known.marks.clone();
     let last = |id: &str| rows.iter().rev().find(|r| r.1 == id);
     let peers: Vec<&Row> = rows.iter().filter(|r| r.1 == "b-peer" || r.1.starts_with("bp-")).collect();
     let mine = last("b-as");

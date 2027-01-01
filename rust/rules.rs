@@ -31,6 +31,11 @@ pub struct Step {
     pub weight: Option<u16>,
     pub prepend: Vec<u32>,
     pub hop: Option<Ip>,
+    /// A list of communities the route must have.
+    pub comm: String,
+    /// Communities it gets; `add`: beside those it has.
+    pub marks: Vec<u32>,
+    pub add: bool,
 }
 
 impl Prefix {
@@ -60,7 +65,7 @@ impl Device {
     }
 
     /// The step of a policy that decides over a route. None: the route is refused.
-    pub fn policy(&self, name: &str, n: Net) -> Option<Step> {
+    pub fn policy(&self, name: &str, n: Net, marks: &[u32]) -> Option<Step> {
         let Some(l) = self.policies.get(name) else {
             // Huawei lets everything through when the policy does not exist, Cisco nothing.
             return (self.vendor.family() == Vendor::Huawei).then(Step::default);
@@ -69,7 +74,7 @@ impl Device {
             Some(a) => a.rules.iter().find(|r| r.src.contains(n.ip)).map(|r| r.permit).unwrap_or(false),
             None => true,
         };
-        let s = l.iter().find(|s| (s.list.is_empty() || listed(&s.list)) && (s.prefix.is_empty() || self.prefix_lets(&s.prefix, n)))?;
+        let s = l.iter().find(|s| (s.list.is_empty() || listed(&s.list)) && (s.prefix.is_empty() || self.prefix_lets(&s.prefix, n)) && (s.comm.is_empty() || self.marked(&s.comm, marks)))?;
         s.permit.then(|| s.clone())
     }
 
@@ -92,6 +97,7 @@ pub fn config(d: &Device) -> Vec<String> {
                     t.push("!".into());
                 }
             }
+            t.extend(crate::extra::lists(d));
             for (n, l) in &d.policies {
                 for s in l {
                     t.push(format!("route-map {n} {} {}", if s.permit { "permit" } else { "deny" }, s.seq));
@@ -105,6 +111,7 @@ pub fn config(d: &Device) -> Vec<String> {
                     if !s.out.is_empty() {
                         p(format!("match interface {}", s.out));
                     }
+                    crate::extra::step(d.vendor, s).into_iter().for_each(&mut p);
                     s.pref.iter().for_each(|x| p(format!("set local-preference {x}")));
                     s.med.iter().for_each(|x| p(format!("set metric {x}")));
                     s.weight.iter().for_each(|x| p(format!("set weight {x}")));
@@ -125,6 +132,7 @@ pub fn config(d: &Device) -> Vec<String> {
                 t.extend(l.iter().map(|p| format!("{word} {n} index {} {}", p.seq, p.text(true))));
                 t.push("#".into());
             }
+            t.extend(crate::extra::lists(d));
             for (n, l) in &d.policies {
                 for s in l {
                     t.push(format!("route-policy {n} {} node {}", if s.permit { "permit" } else { "deny" }, s.seq));
@@ -135,6 +143,7 @@ pub fn config(d: &Device) -> Vec<String> {
                     if !s.prefix.is_empty() {
                         p(format!("if-match {} {}", if hp { "ip address prefix-list" } else { "ip-prefix" }, s.prefix));
                     }
+                    crate::extra::step(d.vendor, s).into_iter().for_each(&mut p);
                     s.pref.iter().for_each(|x| p(format!("apply local-preference {x}")));
                     s.med.iter().for_each(|x| p(format!("apply cost {x}")));
                     s.weight.iter().for_each(|x| p(format!("apply preferred-value {x}")));
@@ -184,6 +193,23 @@ impl Lab {
             return ok();
         }
         match id {
+            "ru-cl" | "ru-cl-d" | "ru-no-cl-l" => {
+                let Some(all) = a[1].split_whitespace().map(crate::extra::read).collect::<Option<Vec<u32>>>().filter(|l| !l.is_empty()) else { return no("A community is two numbers, such as 65001:100.") };
+                let m = crate::extra::Marked { permit: id != "ru-cl-d", all };
+                let l = dev.communities.entry(a[0].clone()).or_default();
+                l.retain(|x| x.all != m.all);
+                if id != "ru-no-cl-l" {
+                    l.push(m);
+                }
+                if l.is_empty() {
+                    dev.communities.remove(&a[0]);
+                }
+            }
+            "ru-no-cl" => {
+                if dev.communities.remove(&a[0]).is_none() {
+                    return no("There is no such community list.");
+                }
+            }
             "ru-no-pl" => {
                 if dev.prefixes.remove(&a[0]).is_none() {
                     return no("There is no such prefix list.");
@@ -236,6 +262,20 @@ impl Lab {
                     "med" => x.med = num,
                     "weight" => x.weight = num.map(|n| n as u16),
                     "hop" => x.hop = (!off).then(|| first.parse().ok()).flatten(),
+                    "seen" => x.comm = if off { String::new() } else { first },
+                    "marks" => {
+                        (x.marks, x.add) = (vec![], false);
+                        for w in first.split_whitespace().filter(|_| !off) {
+                            match crate::extra::read(w) {
+                                _ if w == "additive" => x.add = true,
+                                Some(c) => x.marks.push(c),
+                                None => {
+                                    (x.marks, x.add) = (vec![], false);
+                                    return no("A community is two numbers, such as 65001:100.");
+                                }
+                            }
+                        }
+                    }
                     "path" => {
                         x.prepend.clear();
                         for w in first.split_whitespace().filter(|w| !off && *w != "additive") {
@@ -262,7 +302,12 @@ impl Lab {
         let vrp = dev.vendor.family() == Vendor::Huawei;
         let want = |n: &str| a.first().is_none_or(|x| x == n);
         let mut t: Vec<String> = vec![];
-        if id == "rs-prefix" {
+        if id == "rs-marks" {
+            for (n, l) in dev.communities.iter().filter(|x| want(x.0)) {
+                t.push(if vrp { format!("Community filter {n}") } else { format!("Named Community standard list {n}") });
+                t.extend(l.iter().map(|m| format!("    {} {}", if m.permit { "permit" } else { "deny" }, crate::extra::texts(dev.vendor, &m.all))));
+            }
+        } else if id == "rs-prefix" {
             for (n, l) in dev.prefixes.iter().filter(|x| want(x.0)) {
                 t.push(if vrp { format!("Prefix-list {n}\nPermitted 0\nDenied 0") } else { format!("ip prefix-list {n}: {} entries", l.len()) });
                 t.extend(l.iter().map(|p| if vrp { format!("        index: {:<21}{}", p.seq, p.text(true)) } else { format!("   seq {} {}", p.seq, p.text(false)) }));
@@ -277,6 +322,7 @@ impl Lab {
                     let mut one = dev.clone();
                     one.policies = [(n.clone(), vec![s.clone()])].into();
                     one.prefixes.clear();
+                    one.communities.clear();
                     let lines: Vec<String> = config(&one).into_iter().filter(|x| x.starts_with(' ')).map(|x| x.trim().to_string()).collect();
                     if vrp {
                         t.push(format!("  {how} : {}", s.seq));
@@ -298,7 +344,7 @@ impl Lab {
             }
         }
         if t.is_empty() && !a.is_empty() {
-            return Reply { out: if vrp { "Error: It does not exist.".into() } else { format!("% {} not found", if id == "rs-prefix" { "Prefix list" } else { "route-map" }) }, error: Some("rejected"), closed: false };
+            return Reply { out: if vrp { "Error: It does not exist.".into() } else { format!("% {} not found", if id == "rs-prefix" { "Prefix list" } else if id == "rs-marks" { "Community list" } else { "route-map" }) }, error: Some("rejected"), closed: false };
         }
         Reply { out: t.join("\n"), ..Default::default() }
     }

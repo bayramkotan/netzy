@@ -143,20 +143,33 @@ static JUNOS: &[Cmd] = crate::commands! {
     "1" "sl" "protocols mstp interface WORD priority <0-240>" "s-port"
     "" "" "protocols lldp interface WORD" "-"
     "1" "" "interfaces IFACE unit <0-16385> family inet filter input WORD" "f-in"
+    "1" "" "interfaces IFACE unit <0-16385> family inet6 filter input WORD" "f6-in"
     "1" "" "interfaces IFACE unit <0-16385> family inet filter output WORD" "f-out"
+    "1" "" "interfaces IFACE unit <0-16385> family inet6 filter output WORD" "f6-out"
     "" "" "firewall family inet filter WORD term WORD" "f-term"
+    "" "" "firewall family inet6 filter WORD term WORD" "f6-term"
     "" "" "firewall family inet filter WORD term WORD from source-address PREFIX" "f-src"
+    "" "" "firewall family inet6 filter WORD term WORD from source-address X:X::X/N" "f6-src"
     "" "" "firewall family inet filter WORD term WORD from destination-address PREFIX" "f-dst"
+    "" "" "firewall family inet6 filter WORD term WORD from destination-address X:X::X/N" "f6-dst"
     "1" "" "firewall family inet filter WORD term WORD from protocol icmp" "f-icmp"
+    "1" "" "firewall family inet6 filter WORD term WORD from next-header icmp6" "f6-icmp"
     "1" "" "firewall family inet filter WORD term WORD from protocol tcp" "f-tcp"
+    "1" "" "firewall family inet6 filter WORD term WORD from next-header tcp" "f6-tcp"
     "1" "" "firewall family inet filter WORD term WORD from protocol udp" "f-udp"
+    "1" "" "firewall family inet6 filter WORD term WORD from next-header udp" "f6-udp"
     "1" "" "firewall family inet filter WORD term WORD from protocol gre" "f-gre"
     "1" "" "firewall family inet filter WORD term WORD from protocol esp" "f-esp"
     "" "" "firewall family inet filter WORD term WORD from source-port WORD" "f-sport"
+    "" "" "firewall family inet6 filter WORD term WORD from source-port WORD" "f6-sport"
     "" "" "firewall family inet filter WORD term WORD from destination-port WORD" "f-dport"
+    "" "" "firewall family inet6 filter WORD term WORD from destination-port WORD" "f6-dport"
     "1" "" "firewall family inet filter WORD term WORD then accept" "f-accept"
+    "1" "" "firewall family inet6 filter WORD term WORD then accept" "f6-accept"
     "1" "" "firewall family inet filter WORD term WORD then discard" "f-drop"
+    "1" "" "firewall family inet6 filter WORD term WORD then discard" "f6-drop"
     "1" "" "firewall family inet filter WORD term WORD then reject" "f-drop"
+    "1" "" "firewall family inet6 filter WORD term WORD then reject" "f6-drop"
     "" "" "system services dhcp-local-server group WORD interface WORD" "x-serve"
     "1" "" "access address-assignment pool WORD family inet network PREFIX" "x-net"
     "1" "" "access address-assignment pool WORD family inet range WORD low A.B.C.D" "x-low"
@@ -219,6 +232,13 @@ static JUNOS: &[Cmd] = crate::commands! {
     "1" "rl" "policy-options policy-statement WORD then as-path-prepend LINE" "p-path"
     "1" "rl" "policy-options policy-statement WORD then next-hop A.B.C.D" "p-hop"
     "" "rl" "policy-options policy-statement WORD then next policy" "p-next"
+    "" "rl" "policy-options community WORD members LINE" "cm-def"
+    "" "rl" "policy-options policy-statement WORD from community WORD" "p-comm"
+    "" "rl" "policy-options policy-statement WORD then community add WORD" "p-cadd"
+    "1" "rl" "policy-options policy-statement WORD then community set WORD" "p-cset"
+    "" "rl" "policy-options policy-statement WORD term WORD from community WORD" "pt-comm"
+    "" "rl" "policy-options policy-statement WORD term WORD then community add WORD" "pt-cadd"
+    "1" "rl" "policy-options policy-statement WORD term WORD then community set WORD" "pt-cset"
     "" "rl" "routing-options aggregate route PREFIX" "r-agg"
     "" "rl" "routing-options aggregate route PREFIX discard" "r-agg"
     "1" "rl" "protocols bgp group WORD cluster A.B.C.D" "bg-client"
@@ -294,25 +314,42 @@ static SRL: &[Cmd] = crate::commands! {
     "" "" "network-instance WORD" "ni"
     "1" "" "network-instance WORD type default" "ni"
     "" "" "acl acl-filter WORD type ipv4" "-"
+    "" "" "acl acl-filter WORD type ipv6" "-"
     "" "" "acl acl-filter WORD type ipv4 entry <1-65535>" "f-term"
+    "" "" "acl acl-filter WORD type ipv6 entry <1-65535>" "f6-term"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match ipv4 source-ip prefix PREFIX" "f-src"
+    "1" "" "acl acl-filter WORD type ipv6 entry <1-65535> match ipv6 source-ip prefix X:X::X/N" "f6-src"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match ipv4 destination-ip prefix PREFIX" "f-dst"
+    "1" "" "acl acl-filter WORD type ipv6 entry <1-65535> match ipv6 destination-ip prefix X:X::X/N" "f6-dst"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match ipv4 protocol icmp" "f-icmp"
+    "1" "" "acl acl-filter WORD type ipv6 entry <1-65535> match ipv6 next-header icmp6" "f6-icmp"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match ipv4 protocol tcp" "f-tcp"
+    "1" "" "acl acl-filter WORD type ipv6 entry <1-65535> match ipv6 next-header tcp" "f6-tcp"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match ipv4 protocol udp" "f-udp"
+    "1" "" "acl acl-filter WORD type ipv6 entry <1-65535> match ipv6 next-header udp" "f6-udp"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match ipv4 protocol gre" "f-gre"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match ipv4 protocol esp" "f-esp"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match transport source-port value WORD" "f-sport"
+    "1" "" "acl acl-filter WORD type ipv6 entry <1-65535> match transport source-port value WORD" "f6-sport"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match transport source-port range start WORD" "f-slow"
+    "1" "" "acl acl-filter WORD type ipv6 entry <1-65535> match transport source-port range start WORD" "f6-slow"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match transport source-port range end WORD" "f-shigh"
+    "1" "" "acl acl-filter WORD type ipv6 entry <1-65535> match transport source-port range end WORD" "f6-shigh"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match transport destination-port value WORD" "f-dport"
+    "1" "" "acl acl-filter WORD type ipv6 entry <1-65535> match transport destination-port value WORD" "f6-dport"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match transport destination-port range start WORD" "f-dlow"
+    "1" "" "acl acl-filter WORD type ipv6 entry <1-65535> match transport destination-port range start WORD" "f6-dlow"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> match transport destination-port range end WORD" "f-dhigh"
+    "1" "" "acl acl-filter WORD type ipv6 entry <1-65535> match transport destination-port range end WORD" "f6-dhigh"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> action accept" "f-accept"
+    "1" "" "acl acl-filter WORD type ipv6 entry <1-65535> action accept" "f6-accept"
     "1" "" "acl acl-filter WORD type ipv4 entry <1-65535> action drop" "f-drop"
+    "1" "" "acl acl-filter WORD type ipv6 entry <1-65535> action drop" "f6-drop"
     "" "" "acl interface WORD" "-"
     "" "" "acl interface WORD input acl-filter WORD type ipv4" "f-at-in"
+    "" "" "acl interface WORD input acl-filter WORD type ipv6" "f6-at-in"
     "" "" "acl interface WORD output acl-filter WORD type ipv4" "f-at-out"
+    "" "" "acl interface WORD output acl-filter WORD type ipv6" "f6-at-out"
     "" "rl" "routing-policy prefix-set WORD prefix PREFIX mask-length-range exact" "y-set"
     "" "rl" "routing-policy prefix-set WORD prefix PREFIX mask-length-range WORD" "y-range"
     "1" "rl" "routing-policy policy WORD default-action policy-result next-policy" "y-rest-next"
@@ -900,6 +937,7 @@ pub(crate) fn settle(d: &Device, text: &[String]) -> (Device, Bad) {
     crate::peers::read(&mut n, &rows, &behind, &mut bad);
     crate::igp::settle_multi(&mut n, &rows);
     filters(&mut n, &rows, &mut bad);
+    crate::fence::read(&mut n, &rows, &behind, &mut bad);
     services(&mut n, &rows, &mut bad);
     bad.sort();
     (n, bad)
@@ -2660,13 +2698,15 @@ pub(crate) fn between(v: Vendor, kind: Kind, old: &[String], goal: &[String], go
         }
     }
     // Terms are asked in the order of the text, and new ones always come last: then the filter is written anew.
-    let terms = |t: &[String], name: &str| -> Vec<String> { t.iter().filter(|l| under(l, &format!("firewall family inet filter {name}"))).cloned().collect() };
-    let mut names: Vec<String> = goal.iter().filter_map(|l| l.strip_prefix("firewall family inet filter ")?.split(' ').next().map(String::from)).collect();
-    names.dedup();
-    for name in names.iter().filter(|n| terms(&now, n) != terms(&goal, n)) {
-        out.retain(|l| !l.contains(&format!("firewall family inet filter {name} ")));
-        out.push(format!("delete firewall family inet filter {name}"));
-        out.extend(terms(&goal, name).iter().map(|l| format!("{h}{l}")));
+    for kind in ["firewall family inet filter", "firewall family inet6 filter"] {
+        let terms = |t: &[String], name: &str| -> Vec<String> { t.iter().filter(|l| under(l, &format!("{kind} {name}"))).cloned().collect() };
+        let mut names: Vec<String> = goal.iter().filter_map(|l| l.strip_prefix(&format!("{kind} "))?.split(' ').next().map(String::from)).collect();
+        names.dedup();
+        for name in names.iter().filter(|n| terms(&now, n) != terms(&goal, n)) {
+            out.retain(|l| !l.contains(&format!("{kind} {name} ")));
+            out.push(format!("delete {kind} {name}"));
+            out.extend(terms(&goal, name).iter().map(|l| format!("{h}{l}")));
+        }
     }
     // The same goes for the policies of routes, and for the order in which a neighbour asks them.
     let mut heads: Vec<(String, bool)> = vec![];

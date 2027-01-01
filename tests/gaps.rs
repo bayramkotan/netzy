@@ -387,3 +387,100 @@ fn ipsec_in_their_own_words() {
     has(&into(&mut e, "S", "cisco"), &["crypto isakmp key abc address 100.0.0.1", "set pfs group14", "esp-aes 256 esp-sha256-hmac", "tunnel protection ipsec profile up"]);
 }
 
+
+const MARKS: &[&str] = &["cisco", "arista", "ruijie", "dell", "huawei", "comware", "juniper"];
+
+#[test]
+fn communities_are_wished_for() {
+    for v in MARKS.iter().filter(|v| !matches!(**v, "cisco" | "arista")) {
+        wishes(v, "router", &[
+            "ip community-list standard GOOD permit 65002:100|ip community-list standard GOOD permit 65002:200 no-export",
+            "route-map IN permit 10|match community GOOD|set local-preference 200",
+            "route-map IN permit 20|set community 65001:7 65001:8 additive",
+            "ip community-list standard GOOD permit 65002:300",
+            "route-map IN permit 20|set community 65001:9",
+            "route-map IN permit 20|no set community",
+            "route-map IN permit 10|no match community",
+            "no route-map IN",
+        ]);
+    }
+}
+
+/// C marks its routes, D prefers the marked one, and what is not to be exported goes no further.
+#[test]
+fn communities_work() {
+    for v in MARKS {
+        let mut e = Engine::new("x");
+        add(&mut e, "router", "D", v);
+        add(&mut e, "router", "C", "cisco");
+        add(&mut e, "router", "E", "cisco");
+        let (a, a2, b) = (port(&mut e, "D", 1), port(&mut e, "D", 2), port(&mut e, "C", 1));
+        call(&mut e, json!({"op": "link", "a": format!("D:{a}"), "b": format!("C:{b}")}));
+        call(&mut e, json!({"op": "link", "a": format!("D:{a2}"), "b": format!("E:{b}")}));
+        run(&mut e, "C", &["enable", "conf t", "interface g0/0", "ip address 10.0.0.2 255.255.255.0", "no shutdown", "exit", "ip route 20.1.0.0 255.255.0.0 Null0", "ip route 20.2.0.0 255.255.0.0 Null0", "ip prefix-list ONE permit 20.1.0.0/16", "route-map OUT permit 10", "match ip address prefix-list ONE", "set community 65002:100 no-export", "route-map OUT permit 20", "set community 65002:200", "router bgp 65002", "neighbor 10.0.0.1 remote-as 65001", "neighbor 10.0.0.1 send-community", "neighbor 10.0.0.1 route-map OUT out", "redistribute static", "end"]);
+        run(&mut e, "E", &["enable", "conf t", "interface g0/0", "ip address 10.0.9.2 255.255.255.0", "no shutdown", "router bgp 65003", "neighbor 10.0.9.1 remote-as 65001", "end"]);
+        for w in [
+            "interface %1|no shutdown|ip address 10.0.0.1 255.255.255.0",
+            "interface %2|no shutdown|ip address 10.0.9.1 255.255.255.0",
+            "router bgp 65001|neighbor 10.0.0.2 remote-as 65002|neighbor 10.0.9.2 remote-as 65003|neighbor 10.0.9.2 send-community",
+            "ip community-list standard SEEN permit 65002:200|route-map IN permit 10|match community SEEN|set local-preference 250|set community 65001:5 additive|exit|route-map IN permit 20|exit|router bgp 65001|neighbor 10.0.0.2 route-map IN in",
+        ] {
+            wish(&mut e, "D", w);
+        }
+        let t = run(&mut e, "E", &["show ip bgp", "show ip bgp 20.2.0.0"]);
+        assert!(!t.contains("20.1.0.0"), "{v}: no-export: {t}\n{}", text(&mut e, "D"));
+        has(&t, &["20.2.0.0", "Community: 65001:5 65002:200"]);
+    }
+}
+
+const FENCES: &[&str] = &["cisco", "arista", "ruijie", "dell", "huawei", "comware", "aruba", "juniper", "nokia"];
+
+#[test]
+fn lists_for_ipv6_are_wished_for() {
+    for v in FENCES.iter().filter(|v| !matches!(**v, "cisco" | "arista")) {
+        let (kind, first) = if *v == "aruba" { ("l3switch", "interface %1|no switchport|ip address 10.0.0.1 255.255.255.0|ipv6 address 2001:db8:1::1/64") } else { ("router", "interface %1|no shutdown|ip address 10.0.0.1 255.255.255.0|ipv6 address 2001:db8:1::1/64") };
+        wishes(v, kind, &[
+            first,
+            "ipv6 access-list SIX|deny ipv6 2001:db8:5::/64 any|permit tcp any host 2001:db8:2::2 eq 443|permit udp any gt 1023 any range 100 200|deny icmp any any|permit ipv6 any any",
+            "interface %1|ipv6 traffic-filter SIX in",
+            "ipv6 access-list SIX|no deny icmp any any",
+            "ipv6 access-list SIX|sequence 15 deny tcp any any eq 23",
+            "ip access-list extended FOUR|deny tcp any any eq 23|permit ip any any|exit|interface %1|ip access-group FOUR in",
+            "interface %1|no ipv6 traffic-filter SIX in",
+            "no ipv6 access-list SIX",
+        ]);
+    }
+}
+
+#[test]
+fn lists_for_ipv6_work() {
+    for v in FENCES {
+        let mut e = Engine::new("x");
+        let kind = if *v == "aruba" { "l3switch" } else { "router" };
+        add(&mut e, kind, "D", v);
+        for (k, pc) in ["A", "B"].iter().enumerate() {
+            call(&mut e, json!({"op": "add", "kind": "host", "name": pc}));
+            let (a, b) = (port(&mut e, "D", k + 1), port(&mut e, pc, 1));
+            call(&mut e, json!({"op": "link", "a": format!("D:{a}"), "b": format!("{pc}:{b}")}));
+            let up = if *v == "aruba" { "no switchport" } else { "no shutdown" };
+            wish(&mut e, "D", &format!("ipv6 unicast-routing|interface %{}|{up}|ipv6 address 2001:db8:{}::1/64", k + 1, k + 1));
+            run(&mut e, pc, &[&format!("ipv6 2001:db8:{}::2/64 2001:db8:{}::1", k + 1, k + 1)]);
+        }
+        let go = |e: &mut Engine| { ping(e, "A", "2001:db8:2::2"); ping(e, "A", "2001:db8:2::2") };
+        assert!(go(&mut e) >= 4, "{v}\n{}", text(&mut e, "D"));
+        wish(&mut e, "D", "ipv6 access-list SIX|deny icmp host 2001:db8:1::2 any|permit ipv6 any any|exit|interface %1|ipv6 traffic-filter SIX in");
+        assert_eq!(go(&mut e), 0, "{v}\n{}", text(&mut e, "D"));
+        wish(&mut e, "D", "interface %1|no ipv6 traffic-filter SIX in|interface %2|ipv6 traffic-filter SIX out");
+        assert_eq!(go(&mut e), 0, "{v} out\n{}", text(&mut e, "D"));
+        wish(&mut e, "D", "interface %2|no ipv6 traffic-filter SIX out");
+        assert!(go(&mut e) >= 4, "{v} again");
+        for to in FENCES.iter().filter(|t| (**t == "aruba") == (*v == "aruba")) {
+            let mut f = Engine::new("y");
+            let lab = call(&mut e, json!({"op": "dump"}));
+            call(&mut f, json!({"op": "load", "lab": lab}));
+            wish(&mut f, "D", "interface %1|ipv6 traffic-filter SIX in");
+            call(&mut f, json!({"op": "vendor", "device": "D", "to": to}));
+            assert_eq!(go(&mut f), 0, "{v} to {to}\n{}", text(&mut f, "D"));
+        }
+    }
+}
