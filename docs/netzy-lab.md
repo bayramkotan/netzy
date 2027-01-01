@@ -19,6 +19,10 @@ One click builds it, with addresses, VLANs, routes, rules and encrypted tunnels.
 
 ![The network is built: three branches reach the head office through encrypted tunnels, and seven checks are green](images/lab/built.png)
 
+The vendors can be mixed, as in real life. Here Juniper stands at the edge, Arista in the middle, Aruba on the floors and MikroTik in the branches:
+
+![A company with two internet lines and two branches, built from the devices of five vendors](images/lab/mixed.png)
+
 ## One network, four modes
 
 Nothing is locked. The mode changes how you work, and you can change it at any time.
@@ -32,7 +36,17 @@ Nothing is locked. The mode changes how you work, and you can change it at any t
 
 ![A Juniper router in a ring of eight vendors shows the routes it learned from OSPF](images/lab/terminal.png)
 
-![The same work by clicking: the VPN of a router, with its key and ciphers](images/lab/vpn.png)
+Every vendor answers in its own words. The same question, asked on Huawei, Nokia and MikroTik:
+
+![Huawei VRP: display ospf peer brief](images/lab/terminal-huawei.png)
+
+![Nokia SR Linux: show network-instance default protocols ospf neighbor](images/lab/terminal-nokia.png)
+
+![MikroTik RouterOS: /routing ospf neighbor print](images/lab/terminal-mikrotik.png)
+
+The same work by clicking looks alike for all of them:
+
+![The VPN of a Huawei router, with its key and ciphers](images/lab/vpn-huawei.png)
 
 ## Look inside 35 protocols
 
@@ -42,25 +56,45 @@ From ARP and Wi-Fi to TLS, QUIC, IS-IS, BGP and IPsec. Watch a conversation trav
 
 ## Prepare for an exam
 
-43 networks with tasks, sorted by exam: CCNA, CCNP and CCIE, HCIA to HCIE, JNCIA to JNCIE, and those of Nokia, HPE Aruba, MikroTik and CompTIA. Work at leisure or against the clock, or take a mixed test of three labs. It also says what an exam asks that is not simulated here.
+43 networks with tasks for the exams of seven makers, not of one alone. Work at leisure or against the clock, or take a mixed test of three labs. It also says what an exam asks that is not simulated here.
 
-![The exams of Cisco with their codes, and the labs for CCNA sorted by subject](images/lab/exams.png)
+| Maker | Exams |
+|---|---|
+| Cisco | CCNA (200-301), CCNP Enterprise (350-401 ENCOR, 300-410 ENARSI), CCNP Service Provider (350-501 SPCOR, 300-510 SPRI), CCIE Enterprise Infrastructure, CCIE Service Provider |
+| Huawei | HCIA-Datacom (H12-811), HCIP-Datacom (H12-821, H12-831), HCIE-Datacom (H12-891) |
+| Juniper | JNCIA-Junos (JN0-106), JNCIS-ENT (JN0-352), JNCIP-ENT (JN0-650), JNCIE-ENT (JPR-946) |
+| Nokia | NRS I (4A0-100), NRS II (4A0-112, 4A0-113, 4A0-114, 4A0-103, 4A0-104) |
+| HPE Aruba | ACA Campus Access (HPE6-A85), ACA Switching (HPE6-A86), ACP Campus Access (HPE7-A01) |
+| MikroTik | MTCNA, MTCRE |
+| CompTIA | Network+ (N10-009) |
 
-What the network does decides whether a task is done, not how you typed it. Every task can be explained or solved, in the words of the vendor you chose.
+![The labs for Huawei: HCIA, HCIP and HCIE](images/lab/exams-huawei.png)
 
-![A lab: the network on the bench, its tasks beside it](images/lab/tasks.png)
+![The labs for Juniper: JNCIA, JNCIS, JNCIP and JNCIE](images/lab/exams-juniper.png)
 
-Questions about addresses, routes, ports and configurations are made anew each time. Netzy has no ties to the makers of these exams, and none of this is a real exam question.
+![The labs for Cisco: CCNA, CCNP and CCIE](images/lab/exams.png)
+
+What the network does decides whether a task is done, not how you typed it. A lab opens on the devices of any vendor that can do it, and every task can be explained or solved in the words of that vendor:
+
+![OSPF in three areas on Juniper routers; the first task is explained in Junos](images/lab/lab-juniper.png)
+
+![Two providers, one of them preferred, on Nokia routers](images/lab/lab-nokia.png)
+
+Codes are as of 1 January 2027; ask the maker before you book. Questions about addresses, routes, ports and configurations are made anew each time. Netzy has no ties to the makers of these exams, and none of this is a real exam question.
 
 ## Look things up
 
 Small examples of what is typed most often, in the words of two vendors side by side:
 
-![Two cables as one: the same job for Cisco and for Huawei](images/lab/examples.png)
+![A VLAN and a port in it: the same job for Juniper and for MikroTik](images/lab/examples-juniper-mikrotik.png)
+
+A whole configuration can be translated too, between any two of the eleven. What does not carry over is listed:
+
+![A Huawei configuration on the left becomes one for Nokia on the right](images/lab/translate.png)
 
 Every command that works here, with what its words mean, and a calculator for IPv4 and IPv6 that is never more than a click away:
 
-![The commands of a Cisco router about routing protocols](images/lab/commands.png)
+![The commands of a Huawei router about routing protocols, with the words of one of them explained](images/lab/commands-huawei.png)
 
 ![The calculator: network, mask, first and last address, and smaller networks](images/lab/calculator.png)
 

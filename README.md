@@ -10,18 +10,50 @@ netzy is a network engine in one small program. Routers and switches of eleven v
 
 ## Netzy Lab
 
-Prefer to see it? Netzy Lab is the graphical program around this engine: a bench with real sockets, the terminals of eleven vendors, 43 labs to prepare for CCNA, CCNP, CCIE and others, and an explanation for every packet.
+Prefer to see it? Netzy Lab is the graphical program around this engine, for the devices of every vendor here: Cisco, Huawei, Juniper, Nokia, Arista, Aruba, H3C/HPE, MikroTik, Ruijie, Dell and ZTE. They stand on one bench with their real sockets, each with its own command language, and every packet is explained.
 
 [![Netzy Lab: a small company at work, with an explanation of the packet on the cable](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/simulation.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md)
 
-| | | |
-|:-:|:-:|:-:|
-| [![A network planned from a few answers](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/built.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) | [![One packet of an HTTPS conversation, byte by byte](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/protocols.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) | [![Labs sorted by exam](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/exams.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) |
-| From answers to a network | Every packet, byte by byte | Labs for exams |
-
 **[Everything it can do, with pictures](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md)** · **[Download for Windows, macOS and Linux](https://github.com/bayramkotan/netzy/releases?q=lab-v&expanded=true)** · or `nz gui`
 
-The apps for Android and iOS will be offered on [kotan.tech](https://kotan.tech). It is closed source and free of charge on computers; this engine stays open source.
+| | |
+|:-:|:-:|
+| [![One company with Juniper, Arista, Aruba, MikroTik and Cisco in it](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/mixed.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) | [![From a few answers to a network that works](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/built.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) |
+| One company with Juniper, Arista, Aruba, MikroTik and Cisco in it | From a few answers to a network that works |
+| [![Huawei VRP](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/terminal-huawei.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) | [![Nokia SR Linux](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/terminal-nokia.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) |
+| Huawei VRP | Nokia SR Linux |
+| [![Juniper Junos](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/terminal.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) | [![MikroTik RouterOS](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/terminal-mikrotik.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) |
+| Juniper Junos | MikroTik RouterOS |
+| [![Labs for HCIA, HCIP and HCIE](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/exams-huawei.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) | [![Labs for JNCIA, JNCIS, JNCIP and JNCIE](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/exams-juniper.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) |
+| Labs for HCIA, HCIP and HCIE | Labs for JNCIA, JNCIS, JNCIP and JNCIE |
+| [![A lab on Juniper routers, with the answer in Junos](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/lab-juniper.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) | [![A lab on Nokia routers](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/lab-nokia.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) |
+| A lab on Juniper routers, with the answer in Junos | A lab on Nokia routers |
+| [![The same job for Juniper and for MikroTik](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/examples-juniper-mikrotik.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) | [![A Huawei configuration becomes one for Nokia](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/translate.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) |
+| The same job for Juniper and for MikroTik | A Huawei configuration becomes one for Nokia |
+| [![Every command, here those of Huawei](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/commands-huawei.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) | [![A VPN by clicking, on a Huawei router](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/vpn-huawei.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) |
+| Every command, here those of Huawei | A VPN by clicking, on a Huawei router |
+| [![One packet, byte by byte](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/protocols.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) | [![The calculator for IPv4 and IPv6](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/calculator.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) |
+| One packet, byte by byte | The calculator for IPv4 and IPv6 |
+| [![Labs for CCNA, CCNP and CCIE](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/exams.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) | [![Seven colours, light and dark](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/dark.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md) |
+| Labs for CCNA, CCNP and CCIE | Seven colours, light and dark |
+
+It also prepares for the exams of seven makers, 43 labs on the devices of whichever vendor you choose:
+
+| Maker | Exams |
+|---|---|
+| Cisco | CCNA (200-301), CCNP Enterprise (350-401 ENCOR, 300-410 ENARSI), CCNP Service Provider (350-501 SPCOR, 300-510 SPRI), CCIE Enterprise Infrastructure, CCIE Service Provider |
+| Huawei | HCIA-Datacom (H12-811), HCIP-Datacom (H12-821, H12-831), HCIE-Datacom (H12-891) |
+| Juniper | JNCIA-Junos (JN0-106), JNCIS-ENT (JN0-352), JNCIP-ENT (JN0-650), JNCIE-ENT (JPR-946) |
+| Nokia | NRS I (4A0-100), NRS II (4A0-112, 4A0-113, 4A0-114, 4A0-103, 4A0-104) |
+| HPE Aruba | ACA Campus Access (HPE6-A85), ACA Switching (HPE6-A86), ACP Campus Access (HPE7-A01) |
+| MikroTik | MTCNA, MTCRE |
+| CompTIA | Network+ (N10-009) |
+
+On the phone:
+
+[![Netzy Lab on a phone: the first screen, a running simulation, the exams, and the calculator](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/phone.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md)
+
+The apps for Android and iOS will be offered on [kotan.tech](https://kotan.tech). Netzy Lab is closed source and free of charge on computers; this engine stays open source. Codes of exams are as of 1 January 2027; netzy has no ties to their makers.
 
 ## What it is good for
 
