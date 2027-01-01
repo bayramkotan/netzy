@@ -2,7 +2,7 @@
 <h1 align="center">Netzy Lab</h1>
 <p align="center"><b>Put routers on a bench, plug the cables in, and see what every packet does and why.</b></p>
 <p align="center">
-  <a href="https://github.com/bayramkotan/netzy/releases/tag/lab-v0.2.7"><b>Download for Windows, macOS and Linux</b></a>
+  <a href="https://github.com/bayramkotan/netzy/releases/tag/lab-v0.2.8"><b>Download for Windows, macOS and Linux</b></a>
 </p>
 
 ![A small company at work. A laptop on the Wi-Fi asks for an address; the firewall offers one, and the panel explains the packet on the cable](images/lab/simulation.png)
@@ -120,7 +120,7 @@ Every command that works here, with what its words mean, and a calculator for IP
 
 ![The commands of a Huawei router about routing protocols, with the words of one of them explained](images/lab/commands-huawei.png)
 
-![The calculator: network, mask, first and last address, and smaller networks](images/lab/calculator.png)
+![The calculator: tap an example or say how many devices there are, and the answer stands in a sentence](images/lab/calculator.png)
 
 ## And then the real device
 
@@ -155,7 +155,7 @@ The apps for Android and iOS are not among the packages here. They will be offer
 | Arch, CachyOS | `..._linux-x86_64.pkg.tar.zst` |
 | any Linux with GTK 3 | `..._linux-x86_64.AppImage` |
 
-**[All packages](https://github.com/bayramkotan/netzy/releases/tag/lab-v0.2.7)** have a tag that begins with `lab-v`. A system that is missing in a release could not be built for it.
+**[All packages](https://github.com/bayramkotan/netzy/releases/tag/lab-v0.2.8)** have a tag that begins with `lab-v`. A system that is missing in a release could not be built for it.
 
 On Windows and Linux it is one command when netzy is there already; it installs Netzy Lab, keeps it up to date and opens it with the lab of the folder:
 

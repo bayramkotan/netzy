@@ -14,7 +14,7 @@ Prefer to see it? Netzy Lab is the graphical program around this engine, for the
 
 [![Netzy Lab: a small company at work, with an explanation of the packet on the cable](https://raw.githubusercontent.com/bayramkotan/netzy/main/docs/images/lab/simulation.png)](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md)
 
-**[Everything it can do, with pictures](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md)** · **[Download for Windows, macOS and Linux](https://github.com/bayramkotan/netzy/releases/tag/lab-v0.2.7)** · or `nz gui`
+**[Everything it can do, with pictures](https://github.com/bayramkotan/netzy/blob/main/docs/netzy-lab.md)** · **[Download for Windows, macOS and Linux](https://github.com/bayramkotan/netzy/releases/tag/lab-v0.2.8)** · or `nz gui`
 
 | | |
 |:-:|:-:|
